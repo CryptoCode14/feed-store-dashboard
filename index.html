@@ -146,6 +146,8 @@ button:focus-visible { outline: 3px solid #3B82F6; outline-offset: 2px; }
 }
 .line-row { display: flex; gap: 12px; margin-bottom: 12px; align-items: end; }
 .line-row input { flex: 1; }
+.line-row .feed-select { flex: 1; min-width: 0; }
+.line-row .bags-input { flex: 0 0 110px; }
 .switch { position: relative; display: inline-block; width: 60px; height: 32px; }
 .switch input { opacity: 0; width: 0; height: 0; }
 .slider { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background: var(--border); border-radius: 16px; transition: .2s; }
@@ -670,7 +672,10 @@ function renderScheduled(){
     const bm = document.createElement('button'); bm.textContent='Move to board'; bm.style.marginRight='6px'; bm.style.padding='4px 8px'; bm.style.background='var(--filling)'; bm.style.color='#fff'; bm.style.border='none'; bm.style.borderRadius='4px'; bm.dataset.action='move'; bm.dataset.id=o.id;
     const be = document.createElement('button'); be.textContent='Edit'; be.style.marginRight='6px'; be.style.padding='4px 8px'; be.style.background='var(--border)'; be.style.color='#fff'; be.style.border='none'; be.style.borderRadius='4px'; be.dataset.action='edit'; be.dataset.id=o.id;
     const bc = document.createElement('button'); bc.textContent='Cancel'; bc.style.padding='4px 8px'; bc.style.background='var(--error)'; bc.style.color='#fff'; bc.style.border='none'; bc.style.borderRadius='4px'; bc.dataset.action='cancel'; bc.dataset.id=o.id;
-    card.appendChild(bm); card.appendChild(be); card.appendChild(bc);
+    const btns = document.createElement('div');
+    btns.style.marginTop = '10px';
+    btns.appendChild(bm); btns.appendChild(be); btns.appendChild(bc);
+    card.appendChild(btns);
     box.appendChild(card);
   });
 }
@@ -708,9 +713,12 @@ function saveSettings(){
 }
 
 function router(name){
-  document.querySelectorAll('section').forEach(s=>s.style.display='none');
+  document.querySelectorAll('section').forEach(s=>s.classList.remove('active-view'));
+  document.querySelectorAll('.tab').forEach(t=>t.classList.remove('active'));
   const t = document.getElementById('view-'+name);
-  if(t) t.style.display='block';
+  if(t) t.classList.add('active-view');
+  const tab = document.querySelector('.tab[data-view="'+name+'"]');
+  if(tab) tab.classList.add('active');
   location.hash = name;
   if(name==='tv') renderBoard();
   else if(name==='entry') renderEntry && renderEntry();
