@@ -1,0 +1,790 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>West Slope Farm and Ranch — Order Board</title>
+<style>
+:root {
+  --bg: #0B0C0E;
+  --surface: #16181B;
+  --text: #FFFFFF;
+  --muted: #9AA0A6;
+  --border: #3A3F46;
+  --toPull: #F59E0B;
+  --filling: #3B82F6;
+  --ready: #10B981;
+  --delivery: #EF4444;
+  --missed: #8B5CF6;
+  --error: #EF4444;
+  --success: #10B981;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-weight: 600;
+  height: 100%;
+}
+body { line-height: 1.5; font-size: 20px; }
+header {
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.header-top { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
+.page-title { font-size: 48px; font-weight: 700; }
+.clock { font-size: 20px; color: var(--muted); font-weight: 600; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+nav {
+  display: flex;
+  gap: 8px;
+  padding: 24px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+.tab {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 0 24px;
+  height: 64px;
+  font-size: 20px;
+  font-weight: 600;
+  border-radius: 0;
+  cursor: pointer;
+  min-height: 64px;
+}
+.tab:hover { background: rgba(255,255,255,0.05); }
+.tab.active {
+  background: var(--text);
+  color: var(--bg);
+}
+main { padding: 24px; display: flex; flex-direction: column; gap: 24px; min-height: calc(100vh - 200px); }
+section { display: none; width: 100%; }
+section.active-view { display: block; }
+h2 { font-size: 28px; font-weight: 700; margin-bottom: 24px; color: var(--text); }
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 24px;
+  min-height: 60px;
+}
+.banner {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  padding: 24px;
+  border-radius: 8px;
+  color: var(--text);
+}
+.flash { animation: pulse 2s ease-in-out; }
+@keyframes pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(245,158,11,0.4); }
+  50% { box-shadow: 0 0 0 8px rgba(245,158,11,0); }
+}
+.tag {
+  display: inline-block;
+  padding: 4px 12px;
+  font-size: 22px;
+  font-weight: 700;
+  border-radius: 4px;
+  color: #000;
+}
+.tag-delivery { background: var(--delivery); }
+.tag-missed { background: var(--missed); color: var(--text); }
+.column-header { font-size: 28px; font-weight: 700; margin-bottom: 16px; }
+.column { display: flex; flex-direction: column; gap: 16px; }
+.board-wrapper { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; align-items: start; }
+.ticket-card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 24px; position: relative; }
+.ticket-card.to-pull { border-top: 4px solid var(--toPull); }
+.ticket-card.filling { border-top: 4px solid var(--filling); }
+.ticket-card.ready { border-top: 4px solid var(--ready); }
+.ticket-header { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 12px; }
+.ticket-name { font-size: 24px; font-weight: 700; }
+.ticket-number { font-size: 16px; color: var(--muted); font-weight: 600; margin-left: 8px; }
+.ticket-tag { position: absolute; top: 12px; left: 24px; }
+.ticket-missed { position: absolute; top: 12px; right: 24px; font-size: 16px; font-weight: 700; color: var(--missed); }
+.feed-line { font-size: 20px; font-weight: 600; margin-bottom: 8px; }
+.total-net { font-size: 72px; font-weight: 700; color: var(--text); margin: 16px 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.waiting { font-size: 16px; color: var(--muted); font-weight: 600; }
+.btn-row { display: flex; gap: 12px; margin-top: 16px; flex-wrap: wrap; }
+button {
+  background: var(--text);
+  color: var(--bg);
+  border: none;
+  padding: 0 24px;
+  height: 64px;
+  font-size: 20px;
+  font-weight: 700;
+  cursor: pointer;
+  border-radius: 4px;
+  min-height: 64px;
+}
+button.secondary { background: var(--surface); color: var(--text); border: 1px solid var(--border); }
+button.cancel { background: var(--error); color: var(--text); }
+button:focus-visible { outline: 3px solid #3B82F6; outline-offset: 2px; }
+.btn-ready { background: var(--ready); color: #000; }
+.btn-start { background: var(--filling); color: #fff; }
+.btn-complete { background: var(--success); color: #000; }
+.completed-strip { margin-top: 24px; border-top: 1px solid var(--border); padding-top: 16px; }
+.entry-form { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 24px; max-width: 700px; }
+.field { margin-bottom: 20px; }
+.field label { display: block; font-size: 16px; color: var(--muted); font-weight: 600; margin-bottom: 8px; }
+.field input, .field select {
+  width: 100%;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 12px 16px;
+  font-size: 20px;
+  font-weight: 600;
+  border-radius: 4px;
+}
+.line-row { display: flex; gap: 12px; margin-bottom: 12px; align-items: end; }
+.line-row input { flex: 1; }
+.switch { position: relative; display: inline-block; width: 60px; height: 32px; }
+.switch input { opacity: 0; width: 0; height: 0; }
+.slider { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background: var(--border); border-radius: 16px; transition: .2s; }
+.switch input:checked + .slider { background: var(--delivery); }
+.slider:before { position: absolute; content: ""; height: 24px; width: 24px; left: 4px; bottom: 4px; background: var(--text); border-radius: 50%; transition: .2s; }
+.switch input:checked + .slider:before { transform: translateX(28px); }
+.toast-container { position: fixed; top: 24px; right: 24px; z-index: 1000; display: flex; flex-direction: column; gap: 12px; pointer-events: none; }
+.toast { padding: 16px 24px; border-radius: 4px; font-size: 20px; font-weight: 700; color: #fff; pointer-events: auto; box-shadow: 0 4px 12px rgba(0,0,0,0.3); }
+.toast.success { background: var(--success); color: #000; }
+.toast.error { background: var(--error); }
+.ticket-management { margin-top: 24px; max-width: 700px; }
+.mgmt-item { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 16px 24px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.mgmt-name { font-size: 20px; font-weight: 700; }
+.part2-placeholder { color: var(--muted); font-size: 20px; font-weight: 600; padding: 40px 24px; border: 2px dashed var(--border); border-radius: 8px; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <div class="header-top">
+    <div class="page-title">West Slope Farm and Ranch — Order Board</div>
+    <div class="clock" id="clock">--:--:--</div>
+  </div>
+</header>
+<nav>
+  <button type="button" class="tab active" data-view="tv" onclick="router('tv')">TV Board</button>
+  <button type="button" class="tab" data-view="entry" onclick="router('entry')">Order Entry</button>
+  <button type="button" class="tab" data-view="capture" onclick="router('capture')">Scale Capture</button>
+  <button type="button" class="tab" data-view="scheduled" onclick="router('scheduled')">Scheduled</button>
+  <button type="button" class="tab" data-view="settings" onclick="router('settings')">Settings</button>
+</nav>
+<main>
+  <section id="view-tv" class="active-view">
+    <h2>Order Board</h2>
+    <div class="board-wrapper" id="board-columns">
+      <div class="column">
+        <div class="column-header" style="color:var(--toPull)">TO PULL</div>
+        <div class="column" id="col-toPull"></div>
+      </div>
+      <div class="column">
+        <div class="column-header" style="color:var(--filling)">FILLING NOW</div>
+        <div class="column" id="col-filling"></div>
+      </div>
+      <div class="column">
+        <div class="column-header" style="color:var(--ready)">READY</div>
+        <div class="column" id="col-ready"></div>
+      </div>
+    </div>
+    <div class="completed-strip" id="completed-strip"></div>
+    <div class="toast-container" id="toast-container"></div>
+  </section>
+  <section id="view-entry">
+    <h2>Order Entry</h2>
+    <form id="entry-form" class="entry-form" onsubmit="return handleEntrySubmit(event)">
+      <div class="field">
+        <label>Customer name</label>
+        <input type="text" id="input-customer-name">
+      </div>
+      <div class="field">
+        <label>Customer number</label>
+        <input type="number" id="input-customer-number" value="21" min="1" required>
+      </div>
+      <div class="field">
+        <label>Feed lines</label>
+        <div id="feed-lines-container">
+          <div class="line-row">
+            <select class="feed-select">
+              <option value="7">7 Cracked Corn</option>
+              <option value="8">8 Barley</option>
+              <option value="9">9 Layer Pellets</option>
+              <option value="10">10 Sweet Feed</option>
+              <option value="11">11 Alfalfa Pellets</option>
+            </select>
+            <input type="number" class="bags-input" placeholder="bags" min="1" value="1">
+            <button type="button" class="secondary cancel" onclick="removeLine(this)">Remove</button>
+          </div>
+        </div>
+        <button type="button" class="secondary" onclick="addLine()" style="width:100%; margin-top:8px;">Add feed line</button>
+      </div>
+      <div class="field" style="display:flex; align-items:center; gap:12px;">
+        <label class="switch" style="margin:0;">
+          <input type="checkbox" id="input-delivery">
+          <span class="slider"></span>
+        </label>
+        <span style="font-size:20px; font-weight:600; color:var(--text);">Delivery</span>
+      </div>
+      <button type="submit" class="btn-ready" style="width:100%; margin-top:16px;">Add Order</button>
+    </form>
+    <div class="ticket-management" id="ticket-management"></div>
+    <div class="toast-container" id="toast-container-entry"></div>
+  </section>
+  <section id="view-capture">
+<h2 style="margin-top:0">Scale Capture</h2>
+<div id="capture-error" style="background:var(--error);color:#fff;padding:8px;display:none;border-radius:4px"></div>
+<div style="display:flex;gap:12px;margin:12px 0">
+  <div id="capture-customers" style="display:flex;gap:8px;flex-wrap:wrap"></div>
+</div>
+<div style="display:flex;gap:16px">
+  <div style="flex:1;display:flex;flex-direction:column;gap:10px">
+    <div style="display:flex;gap:8px">
+      <label style="color:var(--muted);font-size:12px">Customer</label>
+      <input id="cap-customer" type="number" style="flex:1;padding:6px;background:#0e1013;color:#fff;border:1px solid var(--border)">
+      <label style="color:var(--muted);font-size:12px">Feed</label>
+      <input id="cap-feed" type="number" style="width:70px;padding:6px;background:#0e1013;color:#fff;border:1px solid var(--border)">
+    </div>
+    <div id="scale-readout" style="font-size:48px;font-weight:bold;text-align:center">210 lb</div>
+    <div style="display:flex;justify-content:center;gap:6px">
+      <button data-weight="210">210</button>
+      <button data-weight="340">340</button>
+      <button data-weight="485">485</button>
+      <button data-weight="610">610</button>
+    </div>
+    <label style="display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px"><input id="scale-moving" type="checkbox"> Scale moving</label>
+    <div style="display:flex;gap:8px">
+      <button id="btn-tare" style="flex:1;padding:10px;background:var(--border);color:#fff;border:none;border-radius:4px">Save Tare</button>
+      <button id="btn-capture" style="flex:1;padding:10px;background:var(--success);color:#fff;border:none;border-radius:4px;min-height:64px">Capture</button>
+    </div>
+  </div>
+  <div style="flex:1;min-width:240px;display:flex;flex-direction:column;gap:10px">
+    <div id="cap-tare" style="padding:10px;background:var(--surface);border:1px solid var(--border);border-radius:4px"><strong style="color:var(--muted)">Tare</strong><div style="font-size:20px" id="cap-tare-val">-</div></div>
+    <div id="cap-last" style="padding:10px;background:var(--surface);border:1px solid var(--border);border-radius:4px"><strong style="color:var(--muted)">Last Weight</strong><div style="font-size:20px" id="cap-last-val">-</div></div>
+    <div id="cap-full" style="padding:10px;background:var(--surface);border:1px solid var(--border);border-radius:4px"><strong style="color:var(--muted)">Full Weight</strong><div style="font-size:20px" id="cap-full-val">-</div></div>
+    <div id="cap-net" style="padding:10px;background:var(--surface);border:1px solid var(--border);border-radius:4px"><strong style="color:var(--muted)">Net</strong><div style="font-size:20px" id="cap-net-val">-</div></div>
+    <div id="cap-lines" style="flex:1;overflow:auto"></div>
+    <div id="cap-total" style="padding:8px;background:var(--surface);border:1px solid var(--border);border-radius:4px"><strong>Running total</strong>: <span id="cap-total-val">0 lb</span></div>
+    <button id="btn-undo" style="padding:8px;background:var(--border);color:#fff;border:none;border-radius:4px">Undo last capture</button>
+  </div>
+</div>
+<div id="capture-toast" style="background:var(--success);color:#fff;padding:8px;margin-top:12px;border-radius:4px;display:none"></div>
+<p style="font-size:12px;color:var(--muted);margin-top:12px">Keypad: Enter = confirm. NumLock must be on.</p>
+<p style="font-size:12px;color:var(--muted)">Demo with mock data — no Pi or scale connected.</p>
+</section>
+  <section id="view-scheduled">
+<h2 style="margin-top:0">Scheduled Deliveries</h2>
+<div id="scheduled-list"></div>
+<p style="font-size:12px;color:var(--muted);margin-top:12px">Delivery orders taken during the week show on the board Tuesday at the show time.</p>
+<p style="font-size:12px;color:var(--muted)">Demo with mock data — no Pi or scale connected.</p>
+</section>
+  <section id="view-settings">
+<h2 style="margin-top:0">Settings</h2>
+<div style="display:flex;align-items:center;gap:12px;margin-bottom:12px">
+  <label>Tuesday show time</label>
+  <input id="set-showtime" type="time" value="08:00">
+</div>
+<p style="font-size:12px;color:var(--muted);margin-bottom:16px">All Tuesday deliveries show on the board at this time.</p>
+<div id="feed-editor"></div>
+<button id="btn-add-feed" style="padding:8px;background:var(--border);color:#fff;border:none;border-radius:4px;margin-bottom:12px">Add feed</button>
+<button id="btn-save-settings" style="padding:10px;background:var(--success);color:#fff;border:none;border-radius:4px">Save settings</button>
+<p style="font-size:12px;color:var(--muted);margin-top:12px">Feed names are placeholders — confirm the real feed list before going live.</p>
+<p style="font-size:12px;color:var(--muted)">Demo with mock data — no Pi or scale connected.</p>
+</section>
+</main>
+<script>
+let feeds = { 7:"Cracked Corn", 8:"Barley", 9:"Layer Pellets", 10:"Sweet Feed", 11:"Alfalfa Pellets" };
+const settings = { tuesdayShowTime:"08:00" };
+let tickets = [
+  { id:16, name:"J. Miller", status:"filling", tare:210, lastWeight:610, delivery:false, lines:[
+    {feed:7, full:340, net:130, bags:null},
+    {feed:8, full:485, net:145, bags:null},
+    {feed:9, full:610, net:125, bags:null}
+  ], totalNet:400, waiting:12 },
+  { id:17, name:"A. Garcia", status:"toPull", tare:null, lastWeight:null, delivery:true, lines:[
+    {feed:7, bags:2}, {feed:9, bags:1}
+  ], totalNet:null, waiting:22 },
+  { id:18, name:"R. Thompson", status:"toPull", tare:null, lastWeight:null, delivery:false, lines:[
+    {feed:8, bags:3}
+  ], totalNet:null, waiting:6 },
+  { id:19, name:"S. Patel", status:"ready", tare:null, lastWeight:null, delivery:false, lines:[
+    {feed:7, net:180, bags:null}, {feed:9, net:80, bags:null}
+  ], totalNet:260, waiting:31 }
+];
+let completed = [
+  { id:14, name:"Customer 14", feed:7, net:150 },
+  { id:15, name:"Customer 15", feed:8, net:220 }
+];
+let scheduled = [
+  { id:20, name:"M. Johnson", delivery:true, lines:[
+    {feed:7, bags:2}, {feed:8, bags:1}
+  ], note:"Scheduled for Tuesday" }
+];
+let nextCustomer = 21;
+let captureState = {};
+
+function router(name) {
+  document.querySelectorAll('section').forEach(s => s.classList.remove('active-view'));
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  const view = document.getElementById('view-' + name);
+  if (view) view.classList.add('active-view');
+  const tab = document.querySelector('.tab[data-view="' + name + '"]');
+  if (tab) tab.classList.add('active');
+  location.hash = name;
+  if (name === 'tv') renderBoard();
+  if (name === 'entry') renderEntry();
+}
+
+function initClock() {
+  function tick() {
+    const now = new Date();
+    document.getElementById('clock').textContent = now.toLocaleTimeString('en-US', { hour12:false });
+  }
+  tick();
+  setInterval(tick, 1000);
+}
+
+function toast(msg, type) {
+  const container = document.getElementById('toast-container') || document.getElementById('toast-container-entry');
+  if (!container) return;
+  const el = document.createElement('div');
+  el.className = 'toast ' + (type === 'error' ? 'error' : 'success');
+  el.textContent = msg;
+  container.appendChild(el);
+  setTimeout(() => { el.remove(); }, 3000);
+}
+
+function fmtWeight(n) { return n + ' lb'; }
+function fmtWait(m) { return m + ' min'; }
+function escapeHtml(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+function renderBoard() {
+  const cols = { toPull: document.getElementById('col-toPull'), filling: document.getElementById('col-filling'), ready: document.getElementById('col-ready') };
+  Object.values(cols).forEach(c => c.innerHTML = '');
+  tickets.forEach(t => {
+    const card = document.createElement('div');
+    card.className = 'ticket-card ' + t.status;
+    const isMissed = t.waiting >= 15;
+    let html = '';
+    if (t.delivery) html += '<span class="ticket-tag tag tag-delivery">DELIVERY</span>';
+    if (isMissed) html += '<span class="ticket-missed">Missed</span>';
+    html += '<div class="ticket-header"><span class="ticket-name">' + escapeHtml(t.name) + '</span><span class="ticket-number">Customer ' + t.id + '</span></div>';
+    t.lines.forEach(line => {
+      if (line.bags !== null) {
+        html += '<div class="feed-line">' + escapeHtml(feeds[line.feed]) + ' x ' + line.bags + ' bags</div>';
+      } else if (line.net !== undefined) {
+        html += '<div class="feed-line">' + escapeHtml(feeds[line.feed]) + ' Net ' + fmtWeight(line.net) + '</div>';
+      } else {
+        html += '<div class="feed-line">' + escapeHtml(feeds[line.feed]) + ' Full ' + fmtWeight(line.full) + ' Net ' + fmtWeight(line.net) + '</div>';
+      }
+    });
+    if (t.totalNet !== null) {
+      html += '<div class="total-net">' + fmtWeight(t.totalNet) + '</div>';
+    }
+    html += '<div class="waiting">Waiting ' + fmtWait(t.waiting) + '</div>';
+    html += '<div class="btn-row">';
+    if (t.status === 'toPull') html += '<button type="button" class="btn-start" data-id="' + t.id + '" data-action="start">Start Filling</button>';
+    if (t.status === 'filling') html += '<button type="button" class="btn-ready" data-id="' + t.id + '" data-action="ready">Mark Ready</button>';
+    if (t.status === 'ready') html += '<button type="button" class="btn-complete" data-id="' + t.id + '" data-action="complete">Complete</button>';
+    html += '<button type="button" class="secondary cancel" data-id="' + t.id + '" data-action="cancel">Cancel</button>';
+    html += '</div>';
+    card.innerHTML = html;
+    cols[t.status].appendChild(card);
+  });
+  const strip = document.getElementById('completed-strip');
+  strip.innerHTML = '';
+  if (completed.length) {
+    const h = document.createElement('div');
+    h.className = 'column-header';
+    h.textContent = 'Completed';
+    strip.appendChild(h);
+    completed.forEach(c => {
+      const d = document.createElement('div');
+      d.className = 'card';
+      d.innerHTML = '<div><span class="ticket-name">' + escapeHtml(c.name) + '</span> <span class="ticket-number">Customer ' + c.id + '</span></div><div class="feed-line">' + escapeHtml(feeds[c.feed]) + ' Net ' + fmtWeight(c.net) + '</div>';
+      strip.appendChild(d);
+    });
+  }
+}
+
+function boardAction(id, action) {
+  const idx = tickets.findIndex(t => t.id === id);
+  if (idx === -1) return;
+  const t = tickets[idx];
+  if (action === 'start') { t.status = 'filling'; toast('Started filling — Customer ' + id); }
+  else if (action === 'ready') { t.status = 'ready'; toast('Marked ready — Customer ' + id); }
+  else if (action === 'complete') { completed.push({ id:t.id, name:t.name, feed:t.lines[0] && t.lines[0].feed ? t.lines[0].feed : 7, net:t.totalNet || 0 }); tickets.splice(idx,1); toast('Completed — Customer ' + id); }
+  else if (action === 'cancel') { tickets.splice(idx,1); toast('Cancelled — Customer ' + id, 'error'); }
+  renderBoard();
+}
+
+function renderEntry() {
+  const container = document.getElementById('ticket-management');
+  container.innerHTML = '';
+  tickets.forEach(t => {
+    const item = document.createElement('div');
+    item.className = 'mgmt-item';
+    let advanceLabel = 'Move';
+    if (t.status === 'toPull') advanceLabel = 'Move to Filling';
+    if (t.status === 'filling') advanceLabel = 'Move to Ready';
+    if (t.status === 'ready') advanceLabel = 'Move to Complete';
+    item.innerHTML = '<span class="mgmt-name">' + escapeHtml(t.name) + ' <span class="ticket-number">Customer ' + t.id + '</span></span><div style="display:flex; gap:8px; flex-wrap:wrap;"><button type="button" data-id="' + t.id + '" data-action="advance">' + escapeHtml(advanceLabel) + '</button><button type="button" class="cancel" data-id="' + t.id + '" data-action="cancel">Cancel</button></div>';
+    container.appendChild(item);
+  });
+}
+
+function entryAction(id, action) {
+  const idx = tickets.findIndex(t => t.id === id);
+  if (idx === -1) return;
+  const t = tickets[idx];
+  if (action === 'advance') {
+    if (t.status === 'toPull') t.status = 'filling';
+    else if (t.status === 'filling') t.status = 'ready';
+    else if (t.status === 'ready') { completed.push({ id:t.id, name:t.name, feed:t.lines[0] && t.lines[0].feed ? t.lines[0].feed : 7, net:t.totalNet || 0 }); tickets.splice(idx,1); }
+  } else if (action === 'cancel') {
+    tickets.splice(idx,1);
+  }
+  renderEntry();
+  renderBoard();
+}
+
+function addLine() {
+  const container = document.getElementById('feed-lines-container');
+  const row = document.createElement('div');
+  row.className = 'line-row';
+  row.innerHTML = '<select class="feed-select">' + Object.entries(feeds).map(([k,v]) => '<option value="' + k + '">' + k + ' ' + escapeHtml(v) + '</option>').join('') + '</select><input type="number" class="bags-input" placeholder="bags" min="1" value="1"><button type="button" class="secondary cancel" onclick="removeLine(this)">Remove</button>';
+  container.appendChild(row);
+}
+
+function removeLine(btn) {
+  const row = btn.closest('.line-row');
+  if (row) row.remove();
+  const container = document.getElementById('feed-lines-container');
+  if (container.children.length === 0) addLine();
+}
+
+function handleEntrySubmit(e) {
+  e.preventDefault();
+  const nameInput = document.getElementById('input-customer-name');
+  const numInput = document.getElementById('input-customer-number');
+  const deliveryInput = document.getElementById('input-delivery');
+  let name = nameInput.value.trim();
+  const customerNumber = parseInt(numInput.value, 10) || nextCustomer;
+  const delivery = deliveryInput.checked;
+  const rows = document.querySelectorAll('#feed-lines-container .line-row');
+  const lines = [];
+  rows.forEach(row => {
+    const feedVal = parseInt(row.querySelector('.feed-select').value, 10);
+    const bagCount = parseInt(row.querySelector('.bags-input').value, 10) || 1;
+    lines.push({ feed: feedVal, bags: bagCount });
+  });
+
+  if (!name) name = "Walk-in";
+  const entry = { id: customerNumber, name, lines, waiting: 0 };
+
+  if (delivery) {
+    entry.delivery = true;
+    entry.note = "Scheduled for Tuesday";
+    scheduled.push(entry);
+    toast("Scheduled for Tuesday", "success");
+    nextCustomer = customerNumber + 1;
+  } else {
+    entry.delivery = false;
+    entry.status = "toPull";
+    tickets.push(entry);
+    toast("Order added — Customer " + customerNumber, "success");
+    renderBoard();
+    renderEntry();
+    const card = document.getElementById("card-" + customerNumber);
+    if (card) card.classList.add("flash");
+  }
+
+  nameInput.value = "";
+  numInput.value = nextCustomer;
+  deliveryInput.checked = false;
+  document.getElementById("feed-lines-container").innerHTML = "";
+  addLine();
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  initClock();
+  const hash = location.hash.replace("#", "") || "tv";
+  router(hash);
+  renderBoard();
+  renderEntry();
+});
+
+window.addEventListener("hashchange", () => {
+  const hash = location.hash.replace("#", "") || "tv";
+  router(hash);
+});
+
+document.getElementById('board-columns').addEventListener('click', function(e) {
+  var b = e.target.closest('button[data-action]');
+  if (b) boardAction(parseInt(b.dataset.id, 10), b.dataset.action);
+});
+
+document.getElementById('ticket-management').addEventListener('click', function(e) {
+  var b = e.target.closest('button[data-action]');
+  if (b) entryAction(parseInt(b.dataset.id, 10), b.dataset.action);
+});
+
+captureState[16] = {tare:210, lastWeight:610, lines:[{feed:7,full:340,net:130},{feed:8,full:485,net:145},{feed:9,full:610,net:125}]};
+let simWeight = 210, simMoving = false, selectedCustomer = 16;
+
+function renderScale(){
+  const r = document.getElementById('scale-readout'), s = document.getElementById('scale-status');
+  if(!r) return;
+  r.textContent = simWeight + ' lb';
+  if(s){
+    s.textContent = simMoving ? 'Moving' : 'Stable';
+    s.style.color = simMoving ? varGet('--delivery') : varGet('--ready');
+  }
+}
+function varGet(v){ return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+
+function renderCapture(){
+  const box = document.getElementById('capture-customers');
+  if(!box) return;
+  box.innerHTML = '';
+  [16,17,18].forEach(id=>{
+    const b = document.createElement('button');
+    b.textContent = 'C' + id;
+    b.style.padding = '6px 10px';
+    b.style.background = id===selectedCustomer ? varGet('--filling') : 'var(--surface)';
+    b.style.color = '#fff';
+    b.style.border = '1px solid var(--border)';
+    b.style.borderRadius = '4px';
+    b.dataset.id = id;
+    box.appendChild(b);
+  });
+  const st = captureState[selectedCustomer] || {tare:null,lastWeight:null,lines:[]};
+  const el = (id,v)=> { const e=document.getElementById(id); if(e) e.textContent = v === null || v === undefined ? '-' : v; };
+  el('cap-tare-val', st.tare);
+  el('cap-last-val', st.lastWeight);
+  const full = st.lines.length ? st.lines[st.lines.length-1].full : null;
+  el('cap-full-val', full);
+  const net = st.lines.reduce((a,l)=>a+l.net,0);
+  el('cap-net-val', net === 0 && !st.lines.length ? '-' : net + ' lb');
+  document.getElementById('cap-customer').value = selectedCustomer;
+  document.getElementById('cap-feed').value = '';
+  const list = document.getElementById('cap-lines');
+  if(list){
+    list.innerHTML = '';
+    st.lines.forEach(l=>{
+      const d = document.createElement('div');
+      d.style.padding = '6px';
+      d.style.borderBottom = '1px solid var(--border)';
+      d.textContent = 'Feed ' + l.feed + ' — Full Weight ' + l.full + ' lb, Net ' + l.net + ' lb';
+      list.appendChild(d);
+    });
+  }
+  const tot = document.getElementById('cap-total-val');
+  if(tot) tot.textContent = net + ' lb';
+}
+
+function findTicket(cid){ return tickets.find(t=>t.id==cid); }
+
+function showError(msg){
+  const e = document.getElementById('capture-error');
+  if(!e) return;
+  e.textContent = msg;
+  e.style.display = 'block';
+  clearTimeout(e._t);
+  e._t = setTimeout(()=>e.style.display='none',4000);
+}
+
+function saveTare(){
+  const cid = Number(document.getElementById('cap-customer').value);
+  if(!cid){ showError("Which customer?"); return; }
+  const feed = Number(document.getElementById('cap-feed').value) || null;
+  captureState[cid] = {tare:simWeight, lastWeight:simWeight, lines:[]};
+  const t = findTicket(cid);
+  if(t){ t.tare = simWeight; t.lastWeight = simWeight; t.lines = []; t.totalNet = 0; }
+  const f = feed ? ' Next feed ' + feed + ' ready.' : '.';
+  const el = document.getElementById('capture-toast');
+  if(el){ el.textContent = 'Tare saved for Customer ' + cid + ' — ' + simWeight + ' lb' + f; el.style.display='block'; }
+  renderCapture();
+}
+
+function doCapture(){
+  const cid = Number(document.getElementById('cap-customer').value);
+  if(!cid){ showError("Which customer?"); return; }
+  const fid = Number(document.getElementById('cap-feed').value);
+  if(!fid){ showError("Which feed?"); return; }
+  if(!feeds[fid]){ showError("Feed number not recognised."); return; }
+  if(simMoving){ showError("Scale moving, wait."); return; }
+  const st = captureState[cid];
+  if(!st || st.tare === null){ showError("Save the tare first."); return; }
+  const net = simWeight - st.lastWeight;
+  if(net <= 0){ showError("Weight has not gone up — check the scale."); return; }
+  const line = {feed:fid, full:simWeight, net:net};
+  st.lines.push(line);
+  st.lastWeight = simWeight;
+  const t = findTicket(cid);
+  if(t){
+    if(!t.lines) t.lines = [];
+    t.lines.push(line);
+    t.lastWeight = simWeight;
+    t.totalNet = (t.totalNet||0) + net;
+  }
+  const el = document.getElementById('capture-toast');
+  if(el){ el.textContent = 'Customer ' + cid + ', Feed ' + fid + ' — Full Weight ' + simWeight + ' lb, Tare ' + st.tare + ' lb, Net ' + net + ' lb.'; el.style.display='block'; }
+  toast('Customer ' + cid + ' captured ' + net + ' lb','success');
+  renderCapture();
+  renderBoard();
+}
+
+function undoCapture(){
+  const cid = Number(document.getElementById('cap-customer').value);
+  if(!cid){ showError("Which customer?"); return; }
+  const st = captureState[cid];
+  if(!st || !st.lines.length){ showError("Nothing to undo."); return; }
+  const removed = st.lines.pop();
+  st.lastWeight = st.lines.length ? st.lines[st.lines.length-1].full : st.tare;
+  const t = findTicket(cid);
+  if(t && t.lines && t.lines.length){
+    t.lines.pop();
+    t.lastWeight = t.lines.length ? t.lines[t.lines.length-1].full : (t.tare||0);
+    t.totalNet = (t.totalNet||0) - removed.net;
+    if(t.totalNet<0) t.totalNet=0;
+  }
+  toast('Last capture undone','success');
+  renderCapture();
+  renderBoard();
+}
+
+function renderScheduled(){
+  const box = document.getElementById('scheduled-list');
+  if(!box) return;
+  box.innerHTML = '';
+  scheduled.forEach((o,i)=>{
+    const card = document.createElement('div');
+    card.style.padding='10px'; card.style.background='var(--surface)'; card.style.border='1px solid var(--border)'; card.style.borderRadius='4px'; card.style.marginBottom='8px';
+    card.innerHTML = '<strong>Customer ' + o.id + ' ' + escapeHtml(o.name) + '</strong> <span style="background:var(--delivery);color:#fff;padding:2px 6px;border-radius:4px;font-size:11px">DELIVERY</span><br>' + o.lines.map(l=>'Feed '+l.feed+' x '+l.bags+' bags').join(', ') + '<br><small>Scheduled for Tuesday — Shows ' + settings.tuesdayShowTime + '</small>';
+    const bm = document.createElement('button'); bm.textContent='Move to board'; bm.style.marginRight='6px'; bm.style.padding='4px 8px'; bm.style.background='var(--filling)'; bm.style.color='#fff'; bm.style.border='none'; bm.style.borderRadius='4px'; bm.dataset.action='move'; bm.dataset.id=o.id;
+    const be = document.createElement('button'); be.textContent='Edit'; be.style.marginRight='6px'; be.style.padding='4px 8px'; be.style.background='var(--border)'; be.style.color='#fff'; be.style.border='none'; be.style.borderRadius='4px'; be.dataset.action='edit'; be.dataset.id=o.id;
+    const bc = document.createElement('button'); bc.textContent='Cancel'; bc.style.padding='4px 8px'; bc.style.background='var(--error)'; bc.style.color='#fff'; bc.style.border='none'; bc.style.borderRadius='4px'; bc.dataset.action='cancel'; bc.dataset.id=o.id;
+    card.appendChild(bm); card.appendChild(be); card.appendChild(bc);
+    box.appendChild(card);
+  });
+}
+
+function renderSettings(){
+  const box = document.getElementById('feed-editor');
+  if(!box) return;
+  box.innerHTML = '';
+  Object.entries(feeds).forEach(([num,name])=>{
+    const row = document.createElement('div');
+    row.style.display='flex'; row.style.gap='6px'; row.style.marginBottom='6px'; row.style.alignItems='center';
+    const n = document.createElement('input'); n.type='number'; n.value=num; n.className='feed-num'; n.style.width='60px'; n.style.padding='4px'; n.style.background='#0e1013'; n.style.color='#fff'; n.style.border='1px solid var(--border)';
+    const nm = document.createElement('input'); nm.type='text'; nm.value=name; nm.className='feed-name'; nm.style.flex='1'; nm.style.padding='4px'; nm.style.background='#0e1013'; nm.style.color='#fff'; nm.style.border='1px solid var(--border)';
+    const rb = document.createElement('button'); rb.textContent='Remove'; rb.style.padding='4px 8px'; rb.style.background='var(--error)'; rb.style.color='#fff'; rb.style.border='none'; rb.style.borderRadius='4px'; rb.dataset.action='remove-feed'; rb.dataset.num=num;
+    row.appendChild(n); row.appendChild(nm); row.appendChild(rb);
+    box.appendChild(row);
+  });
+  document.getElementById('set-showtime').value = settings.tuesdayShowTime;
+}
+
+function saveSettings(){
+  const v = document.getElementById('set-showtime').value;
+  if(v) settings.tuesdayShowTime = v;
+  const newFeeds = {};
+  document.querySelectorAll('#feed-editor > div').forEach(row=>{
+    const num = Number(row.querySelector('.feed-num').value);
+    const name = row.querySelector('.feed-name').value.trim();
+    if(num && name) newFeeds[num] = name;
+  });
+  Object.keys(newFeeds).length && (feeds = newFeeds);
+  toast('Settings saved','success');
+  renderSettings();
+  renderScheduled();
+  renderEntry && renderEntry();
+}
+
+function router(name){
+  document.querySelectorAll('section').forEach(s=>s.style.display='none');
+  const t = document.getElementById('view-'+name);
+  if(t) t.style.display='block';
+  location.hash = name;
+  if(name==='tv') renderBoard();
+  else if(name==='entry') renderEntry && renderEntry();
+  else if(name==='capture') renderCapture();
+  else if(name==='scheduled') renderScheduled();
+  else if(name==='settings') renderSettings();
+}
+
+document.getElementById('view-capture').addEventListener('click',e=>{
+  const b = e.target.closest('[data-weight]');
+  if(b){ simWeight = Number(b.dataset.weight); simMoving=false; renderScale(); return; }
+  if(e.target.id==='btn-tare'){ saveTare(); return; }
+  if(e.target.id==='btn-capture'){ doCapture(); return; }
+  if(e.target.id==='btn-undo'){ undoCapture(); return; }
+  const c = e.target.closest('[data-id]');
+  if(c && e.target.closest('#capture-customers')){ selectedCustomer = Number(c.dataset.id); renderCapture(); }
+});
+document.getElementById('scale-moving').addEventListener('change',e=>{ simMoving = e.target.checked; renderScale(); });
+document.getElementById('btn-add-feed').addEventListener('click',()=>{
+  const box = document.getElementById('feed-editor');
+  const row = document.createElement('div');
+  row.style.display='flex'; row.style.gap='6px'; row.style.marginBottom='6px'; row.style.alignItems='center';
+  const n = document.createElement('input'); n.type='number'; n.className='feed-num'; n.style.width='60px'; n.style.padding='4px'; n.style.background='#0e1013'; n.style.color='#fff'; n.style.border='1px solid var(--border)';
+  const nm = document.createElement('input'); nm.type='text'; nm.className='feed-name'; nm.placeholder='New feed'; nm.style.flex='1'; nm.style.padding='4px'; nm.style.background='#0e1013'; nm.style.color='#fff'; nm.style.border='1px solid var(--border)';
+  const rb = document.createElement('button'); rb.textContent='Remove'; rb.style.padding='4px 8px'; rb.style.background='var(--error)'; rb.style.color='#fff'; rb.style.border='none'; rb.style.borderRadius='4px'; rb.dataset.action='remove-feed';
+  row.appendChild(n); row.appendChild(nm); row.appendChild(rb);
+  box.appendChild(row);
+});
+document.getElementById('btn-save-settings').addEventListener('click',saveSettings);
+document.getElementById('scheduled-list').addEventListener('click',e=>{
+  const b = e.target.closest('[data-action]');
+  if(!b) return;
+  const id = Number(b.dataset.id);
+  const idx = scheduled.findIndex(o=>o.id===id);
+  if(idx<0) return;
+  if(b.dataset.action==='move'){
+    const o = scheduled[idx];
+    tickets.push({id:o.id,name:o.name,lines:o.lines,delivery:true,status:'toPull',waiting:0});
+    scheduled.splice(idx,1);
+    toast('Moved to board — Customer ' + id,'success');
+    renderBoard(); renderScheduled();
+  } else if(b.dataset.action==='edit'){
+    const card = b.closest('div');
+    if(card.querySelector('.edit-inline')) return;
+    const o = scheduled[idx];
+    const wrap = document.createElement('div'); wrap.className='edit-inline'; wrap.style.marginTop='8px'; wrap.style.display='flex'; wrap.style.gap='6px'; wrap.style.alignItems='center';
+    const fs = document.createElement('select'); fs.className='feed-select';
+    Object.entries(feeds).forEach(([num,name])=>{
+      const op = document.createElement('option'); op.value=num; op.textContent=name; fs.appendChild(op);
+    });
+    const bs = document.createElement('input'); bs.type='number'; bs.value=o.lines[0]&&o.lines[0].bags||1; bs.style.width='50px'; bs.style.padding='4px';
+    const sv = document.createElement('button'); sv.textContent='Save'; sv.style.padding='4px 8px'; sv.style.background='var(--success)'; sv.style.color='#fff'; sv.style.border='none'; sv.style.borderRadius='4px';
+    const cv = document.createElement('button'); cv.textContent='Cancel'; cv.style.padding='4px 8px'; cv.style.background='var(--border)'; cv.style.color='#fff'; cv.style.border='none'; cv.style.borderRadius='4px';
+    wrap.appendChild(fs); wrap.appendChild(bs); wrap.appendChild(sv); wrap.appendChild(cv);
+    card.appendChild(wrap);
+    sv.onclick=()=>{
+      o.lines=[{feed:Number(fs.value),bags:Number(bs.value)||1}];
+      card.removeChild(wrap);
+      renderScheduled();
+    };
+    cv.onclick=()=>card.removeChild(wrap);
+  } else if(b.dataset.action==='cancel'){
+    scheduled.splice(idx,1);
+    toast('Scheduled order cancelled','success');
+    renderScheduled();
+  }
+});
+document.getElementById('feed-editor').addEventListener('click',e=>{
+  const b = e.target.closest('[data-action="remove-feed"]');
+  if(!b) return;
+  const num = Number(b.dataset.num);
+  delete feeds[num];
+  b.closest('div').remove();
+});
+</script>
+</body>
+</html>
