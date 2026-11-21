@@ -1,0 +1,118 @@
+"""Deterministic command parser for the feed-store Telegram bot.
+
+Mirrors lib/voice.ts in the Next.js app exactly — same rules, same words,
+same one-short-question replies. No AI, no guessing.
+
+Terminology sheet rules:
+- customer: "customer 16" / "cust 16" / "ticket 16" / bare leading number
+- feed: "feed 7" / "feed number 7" / "feed code 7" / "product 7"
+- action: tare / empty / full weight / final / gross / total / capture / weigh it
+- delivery: "delivery" / "it's a delivery" / "deliver it" / "for delivery"
+- quantity: "<n> pounds" / "<n> lb"
+- number words: sixteen, sixty, etc. Ambiguous pairs are flagged, never guessed.
+"""
+
+import re
+
+NUMBER_WORDS = {
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
+    "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11,
+    "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15,
+    "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19,
+    "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60,
+    "seventy": 70, "eighty": 80, "ninety": 90, "hundred": 100,
+}
+
+AMBIGUOUS_PAIRS = [
+    ("sixteen", "sixty"),
+    ("seventeen", "seventy"),
+    ("eighteen", "eighty"),
+    ("nineteen", "ninety"),
+    ("fifteen", "fifty"),
+    ("fourteen", "forty"),
+    ("thirteen", "thirty"),
+]
+
+
+def _words_to_number(text: str):
+    text = text.lower().replace("-", " ")
+    m = re.search(r"\d+", text)
+    if m:
+        return int(m.group(0))
+    total = 0
+    seen = False
+    for w in text.split():
+        if w in NUMBER_WORDS:
+            total += NUMBER_WORDS[w]
+            seen = True
+    return total if seen else None
+
+
+def parse_command(raw: str) -> dict:
+    """Parse one command. Returns a dict with keys:
+    customer_number, feed_number, quantity_lb, action ("tare"/"full"/None),
+    delivery (bool), question (str|None), ambiguous (str|None), raw."""
+    text = (raw or "").lower().strip()
+    out = {
+        "customer_number": None,
+        "feed_number": None,
+        "quantity_lb": None,
+        "action": None,
+        "delivery": False,
+        "question": None,
+        "ambiguous": None,
+        "raw": raw or "",
+    }
+
+    # Ambiguous number words — flag, do not guess (only when no digits pin it down)
+    if not re.search(r"\d", text):
+        for a, b in AMBIGUOUS_PAIRS:
+            if a in text or b in text:
+                out["ambiguous"] = f"Did you say {a} or {b}?"
+                break
+
+    if re.search(r"\b(deliver|delivery|for delivery|it'?s a delivery)\b", text):
+        out["delivery"] = True
+
+    if re.search(r"\b(tare|empty|empty weight|tare weight)\b", text):
+        out["action"] = "tare"
+    elif re.search(r"\b(full weight|final weight|gross|total weight|capture|weigh it|get weight|full|weigh)\b", text):
+        out["action"] = "full"
+
+    cust = re.search(
+        r"(?:customer|cust|ticket)(?:\s+number)?\s+(\d+|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)",
+        text,
+    )
+    if cust:
+        out["customer_number"] = _words_to_number(cust.group(1))
+    else:
+        lead = re.match(r"^(\d+)\s+(\d+)", text)
+        if lead:
+            out["customer_number"] = int(lead.group(1))
+            out["feed_number"] = int(lead.group(2))
+
+    feed = re.search(
+        r"(?:feed|product)(?:\s+(?:number|code))?\s+(\d+|seven|eight|nine|ten|eleven)",
+        text,
+    )
+    if feed:
+        out["feed_number"] = _words_to_number(feed.group(1))
+
+    qty = re.search(r"(\d+)\s*(?:pounds?|lbs?)\b", text)
+    if qty:
+        out["quantity_lb"] = int(qty.group(1))
+
+    # The one short question when something is missing
+    if out["customer_number"] is None:
+        out["question"] = "Which customer?"
+    elif out["action"] == "full" and out["feed_number"] is None:
+        out["question"] = "Which feed?"
+    elif out["action"] is None:
+        out["question"] = "Tare or full weight?"
+
+    return out
+
+
+def net_weight(full_weight_lb: float, last_weight_lb: float) -> float:
+    """Net = Full Weight - Last Weight (terminology sheet)."""
+    return full_weight_lb - last_weight_lb

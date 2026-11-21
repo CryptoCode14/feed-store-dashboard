@@ -1,0 +1,17 @@
+[Unit]
+Description=Feed store Telegram capture bot (West Slope Farm & Ranch)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/opt/feedstore/telegram
+EnvironmentFile=/etc/feedstore.env
+ExecStart=/opt/feedstore/venv/bin/python /opt/feedstore/telegram/bot.py
+Restart=always
+RestartSec=10
+# One poller only: a second copy on the same token causes a 409 conflict.
+
+[Install]
+WantedBy=multi-user.target

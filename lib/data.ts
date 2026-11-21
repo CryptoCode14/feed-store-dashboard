@@ -1,0 +1,207 @@
+// West Slope Farm & Ranch Delta — order board + scale capture
+// Mock data layer. This is the Supabase seam: every screen reads through
+// the functions in this file. When the Supabase project exists, swap the
+// in-memory store here for Supabase queries — no screen code changes.
+// ALL feed names and prices below are PLACEHOLDERS. No real price list
+// exists yet; prices are editable in Settings.
+
+export type OrderStatus = "incoming" | "weighing" | "ready" | "done";
+
+export interface FeedLine {
+  feedNumber: number;
+  feedName: string;
+  qtyLb: number;
+  /** placeholder price per lb, editable in Settings */
+  pricePerLb: number;
+}
+
+export interface Order {
+  id: string;
+  customerNumber: number;
+  customerName: string;
+  lines: FeedLine[];
+  status: OrderStatus;
+  delivery: boolean;
+  scheduled: boolean;
+  /** minutes since the order came in */
+  ageMin: number;
+  /** minutes since marked done (done orders only) */
+  doneMinAgo?: number;
+  acknowledged: boolean;
+  /** weight capture lines, per terminology sheet */
+  tareLb?: number;
+  fullWeightLb?: number;
+  netLb?: number;
+}
+
+export interface ScheduledOrder {
+  id: string;
+  customerNumber: number;
+  customerName: string;
+  lines: FeedLine[];
+  delivery: true;
+  day: string;
+  showTime: string;
+}
+
+export interface FeedItem {
+  feedNumber: number;
+  feedName: string;
+  /** placeholder price per lb */
+  pricePerLb: number;
+}
+
+export interface Settings {
+  role: "tv" | "front" | "phone";
+  tuesdayShowTime: string;
+  soundOn: boolean;
+  voiceEndpoint: string;
+}
+
+export const PLACEHOLDER_FEEDS: FeedItem[] = [
+  { feedNumber: 7, feedName: "Cracked Corn", pricePerLb: 0.32 },
+  { feedNumber: 8, feedName: "Barley", pricePerLb: 0.28 },
+  { feedNumber: 9, feedName: "Layer Pellets", pricePerLb: 0.41 },
+  { feedNumber: 10, feedName: "Sweet Feed", pricePerLb: 0.36 },
+  { feedNumber: 11, feedName: "Alfalfa Pellets", pricePerLb: 0.3 },
+];
+
+export function feedName(n: number): string {
+  return PLACEHOLDER_FEEDS.find((f) => f.feedNumber === n)?.feedName ?? `Feed ${n}`;
+}
+
+export function feedPrice(n: number): number {
+  return PLACEHOLDER_FEEDS.find((f) => f.feedNumber === n)?.pricePerLb ?? 0;
+}
+
+/** Customer 16 exactly per the terminology sheet:
+ *  tare 210, Feed 7 Full 340 -> Net 130, Feed 8 Full 485 -> Net 145,
+ *  Feed 9 Full 610 -> Net 125, total feed 400 lb. */
+export const CUSTOMER_16_CAPTURE = {
+  customerNumber: 16,
+  tareLb: 210,
+  captures: [
+    { feedNumber: 7, fullWeightLb: 340, netLb: 130 },
+    { feedNumber: 8, fullWeightLb: 485, netLb: 145 },
+    { feedNumber: 9, fullWeightLb: 610, netLb: 125 },
+  ],
+  totalFeedLb: 400,
+};
+
+export const INITIAL_ORDERS: Order[] = [
+  {
+    id: "ord-16",
+    customerNumber: 16,
+    customerName: "Customer 16",
+    lines: [
+      { feedNumber: 7, feedName: "Cracked Corn", qtyLb: 130, pricePerLb: 0.32 },
+      { feedNumber: 8, feedName: "Barley", qtyLb: 145, pricePerLb: 0.28 },
+      { feedNumber: 9, feedName: "Layer Pellets", qtyLb: 125, pricePerLb: 0.41 },
+    ],
+    status: "weighing",
+    delivery: false,
+    scheduled: false,
+    ageMin: 6,
+    acknowledged: true,
+    tareLb: 210,
+    fullWeightLb: 610,
+    netLb: 400,
+  },
+  {
+    id: "ord-17",
+    customerNumber: 17,
+    customerName: "A. Garcia",
+    lines: [{ feedNumber: 7, feedName: "Cracked Corn", qtyLb: 200, pricePerLb: 0.32 }],
+    status: "incoming",
+    delivery: true,
+    scheduled: false,
+    ageMin: 22,
+    acknowledged: false,
+  },
+  {
+    id: "ord-18",
+    customerNumber: 18,
+    customerName: "R. Thompson",
+    lines: [{ feedNumber: 10, feedName: "Sweet Feed", qtyLb: 150, pricePerLb: 0.36 }],
+    status: "incoming",
+    delivery: false,
+    scheduled: false,
+    ageMin: 3,
+    acknowledged: false,
+  },
+  {
+    id: "ord-19",
+    customerNumber: 19,
+    customerName: "S. Patel",
+    lines: [{ feedNumber: 11, feedName: "Alfalfa Pellets", qtyLb: 260, pricePerLb: 0.3 }],
+    status: "ready",
+    delivery: false,
+    scheduled: false,
+    ageMin: 31,
+    acknowledged: true,
+    fullWeightLb: 260,
+    netLb: 260,
+  },
+  {
+    id: "ord-14",
+    customerNumber: 14,
+    customerName: "Customer 14",
+    lines: [{ feedNumber: 8, feedName: "Barley", qtyLb: 180, pricePerLb: 0.28 }],
+    status: "done",
+    delivery: false,
+    scheduled: false,
+    ageMin: 58,
+    doneMinAgo: 12,
+    acknowledged: true,
+    netLb: 180,
+  },
+  {
+    id: "ord-15",
+    customerNumber: 15,
+    customerName: "Customer 15",
+    lines: [{ feedNumber: 9, feedName: "Layer Pellets", qtyLb: 90, pricePerLb: 0.41 }],
+    status: "done",
+    delivery: true,
+    scheduled: false,
+    ageMin: 74,
+    doneMinAgo: 25,
+    acknowledged: true,
+    netLb: 90,
+  },
+];
+
+export const INITIAL_SCHEDULED: ScheduledOrder[] = [
+  {
+    id: "sch-20",
+    customerNumber: 20,
+    customerName: "M. Johnson",
+    lines: [{ feedNumber: 7, feedName: "Cracked Corn", qtyLb: 300, pricePerLb: 0.32 }],
+    delivery: true,
+    day: "Tuesday",
+    showTime: "8:00 AM",
+  },
+];
+
+export const DEFAULT_SETTINGS: Settings = {
+  role: "front",
+  tuesdayShowTime: "8:00 AM",
+  soundOn: true,
+  voiceEndpoint: "",
+};
+
+export function orderTotalLb(o: Order): number {
+  return o.lines.reduce((s, l) => s + l.qtyLb, 0);
+}
+
+export function orderCost(o: Order): number {
+  return o.lines.reduce((s, l) => s + l.qtyLb * l.pricePerLb, 0);
+}
+
+export function money(n: number): string {
+  return `$${n.toFixed(2)}`;
+}
+
+/** Missed flag: ticket waiting 15+ minutes and not ready/done. */
+export function isMissed(o: Order): boolean {
+  return o.status !== "ready" && o.status !== "done" && o.ageMin >= 15;
+}

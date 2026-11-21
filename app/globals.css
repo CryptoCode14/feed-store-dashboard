@@ -1,0 +1,76 @@
+@import "tailwindcss";
+
+@theme {
+  --color-maroon: #862835;
+  --color-maroon-deep: #5f1d26;
+  --color-maroon-dark: #6a1d22;
+  --color-maroon-tv: #a63a44;
+  --color-paper: #faf7f2;
+  --color-ink: #2b2622;
+  --color-ink-soft: #5a534c;
+  --color-taupe: #b3aba9;
+  --color-line: #e3dcd6;
+  --color-night: #141210;
+  --color-tan: #91684a;
+  --color-delivery: #d9a441;
+  --color-success: #2e7d32;
+  --color-warning: #b7791f;
+  --color-danger: #b3261e;
+  --font-sans: "Roboto", system-ui, sans-serif;
+  --font-display: "Roboto Slab", Georgia, serif;
+  --font-label: "Montserrat", "Roboto", sans-serif;
+}
+
+:root {
+  --background: #faf7f2;
+  --foreground: #2b2622;
+}
+
+html,
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: "Roboto", system-ui, sans-serif;
+}
+
+/* tabular figures so weights/prices never jitter */
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+/* new-order flash on the TV: 2 pulses max, then solid */
+@keyframes flashPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(227, 179, 65, 0);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(227, 179, 65, 0.55);
+  }
+}
+.new-flash {
+  animation: flashPulse 400ms ease-out 2;
+}
+
+/* listening ring on the voice card */
+@keyframes listenRing {
+  0% {
+    box-shadow: 0 0 0 0 rgba(134, 40, 53, 0.45);
+  }
+  100% {
+    box-shadow: 0 0 0 18px rgba(134, 40, 53, 0);
+  }
+}
+.listening-ring {
+  animation: listenRing 1.2s ease-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .new-flash,
+  .listening-ring {
+    animation: none;
+  }
+  * {
+    transition-duration: 0ms !important;
+  }
+}
