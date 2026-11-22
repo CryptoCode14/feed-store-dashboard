@@ -28,8 +28,12 @@ export default function FrontApp() {
 
   const [weigh, setWeigh] = useState({ customerNumber: "", feedNumber: "", handWeight: "", scaleWeight: "210" });
   const [weighError, setWeighError] = useState<string | null>(null);
-  const [weighRecords, setWeighRecords] = useState<Record<number, { lastWeight: number; lines: { feed: number; full: number; net: number }[] }>>({});
-  const [exampleQueue, setExampleQueue] = useState<number[]>([]);
+  // tareLb is the empty-pallet weight the nets are chained from — it must
+  // survive undos and deletes, so it lives on the record, not in a field
+  // that captures overwrite. lines are never mutated in place: every
+  // capture/undo/delete builds a new array, so React sees the change.
+  const [weighRecords, setWeighRecords] = useState<Record<number, { tareLb: number; lastWeight: number; lines: { feed: number; full: number; net: number }[] }>>({});
+  const [exampleQueue, setExampleQueue] = useState<{ feed: number; full: number }[]>([]);
 
   const confirmCancelIndex = useState<number | null>(null);
   const [confirmCancel, setConfirmCancel] = confirmCancelIndex;
@@ -81,14 +85,28 @@ export default function FrontApp() {
     setTimeout(() => setSentCard(null), 4000);
   };
 
+  // Re-chain nets from the tare after a line is removed: Net = Full -
+  // the previous line's Full (or the tare for the first line).
+  const rechained = (tareLb: number, lines: { feed: number; full: number; net: number }[]) => {
+    let last = tareLb;
+    return lines.map((l) => {
+      const net = netWeight(l.full, last);
+      last = l.full;
+      return { ...l, net };
+    });
+  };
+
   const saveTare = () => {
     const cust = parseInt(weigh.customerNumber, 10);
     if (!weigh.customerNumber) { setWeighError("Which customer?"); return; }
     if (!weigh.scaleWeight) { setWeighError("Enter a weight first."); return; }
     setWeighError(null);
+    const tare = parseFloat(weigh.scaleWeight);
+    // A fresh tare starts a fresh chain — old lines were netted against
+    // the old tare and would be wrong now.
     setWeighRecords((prev) => ({
       ...prev,
-      [cust]: { lastWeight: parseFloat(weigh.scaleWeight), lines: prev[cust]?.lines ?? [] },
+      [cust]: { tareLb: tare, lastWeight: tare, lines: [] },
     }));
   };
 
@@ -103,16 +121,22 @@ export default function FrontApp() {
     setWeighError(null);
     const net = netWeight(full, record.lastWeight);
     setWeighRecords((prev) => {
-      const next = { ...prev[cust] };
-      next.lines.push({ feed: parseInt(weigh.feedNumber, 10), full, net });
-      next.lastWeight = full;
-      return { ...prev, [cust]: next };
+      const rec = prev[cust];
+      if (!rec) return prev;
+      return {
+        ...prev,
+        [cust]: {
+          ...rec,
+          lines: [...rec.lines, { feed: parseInt(weigh.feedNumber, 10), full, net }],
+          lastWeight: full,
+        },
+      };
     });
     setWeigh((prev) => ({ ...prev, handWeight: "" }));
     if (exampleQueue.length > 0) {
       const nextQueue = exampleQueue.slice(1);
       setExampleQueue(nextQueue);
-      if (nextQueue.length > 0) setWeigh((prev) => ({ ...prev, handWeight: String(nextQueue[0]) }));
+      if (nextQueue.length > 0) setWeigh((prev) => ({ ...prev, feedNumber: String(nextQueue[0].feed), handWeight: String(nextQueue[0].full) }));
     }
   };
 
@@ -120,19 +144,32 @@ export default function FrontApp() {
     const cust = parseInt(weigh.customerNumber, 10);
     const record = weighRecords[cust];
     if (!record || record.lines.length === 0) return;
-    const last = record.lines[record.lines.length - 1];
     setWeighRecords((prev) => {
-      const next = { ...prev[cust] };
-      next.lines.pop();
-      next.lastWeight = prev[cust].lines.length > 1 ? prev[cust].lines[prev[cust].lines.length - 2].full : prev[cust].lastWeight;
-      return { ...prev, [cust]: next };
+      const rec = prev[cust];
+      if (!rec || rec.lines.length === 0) return prev;
+      const lines = rec.lines.slice(0, -1);
+      return {
+        ...prev,
+        [cust]: {
+          ...rec,
+          lines,
+          lastWeight: lines.length > 0 ? lines[lines.length - 1].full : rec.tareLb,
+        },
+      };
     });
   };
 
   const runCustomer16Example = () => {
     setWeigh((prev) => ({ ...prev, customerNumber: "16", feedNumber: "7", handWeight: "340", scaleWeight: "210" }));
-    setWeighRecords((prev) => ({ ...prev, 16: { lastWeight: 210, lines: [] } }));
-    setExampleQueue([340, 485, 610]);
+    setWeighRecords((prev) => ({ ...prev, 16: { tareLb: 210, lastWeight: 210, lines: [] } }));
+    // Terminology sheet: Feed 7 → 340, Feed 8 → 485, Feed 9 → 610.
+    // The queue carries the feed with the weight so each capture
+    // advances to the right feed instead of repeating Feed 7.
+    setExampleQueue([
+      { feed: 7, full: 340 },
+      { feed: 8, full: 485 },
+      { feed: 9, full: 610 },
+    ]);
   };
 
   const totalWeighLb = currentRecord ? currentRecord.lines.reduce((sum, line) => sum + line.net, 0) : 0;
@@ -346,13 +383,25 @@ export default function FrontApp() {
                     <span className="tnum">Full Weight {line.full} lbs, Net {line.net} lbs</span>
                     <button
                       className="icon-btn"
+                      aria-label={`Delete Feed ${line.feed} capture`}
                       style={{ color: "var(--color-danger)" }}
                       onClick={() => {
                         const cust = parseInt(weigh.customerNumber, 10);
                         setWeighRecords((prev) => {
-                          const next = { ...prev[cust] };
-                          next.lines.splice(index, 1);
-                          return { ...prev, [cust]: next };
+                          const rec = prev[cust];
+                          if (!rec) return prev;
+                          // Never mutate in place: drop the line, re-chain
+                          // the nets from the tare, and point lastWeight at
+                          // the new last capture (or the tare, if none left).
+                          const lines = rechained(rec.tareLb, rec.lines.filter((_, i) => i !== index));
+                          return {
+                            ...prev,
+                            [cust]: {
+                              ...rec,
+                              lines,
+                              lastWeight: lines.length > 0 ? lines[lines.length - 1].full : rec.tareLb,
+                            },
+                          };
                         });
                       }}
                     >
