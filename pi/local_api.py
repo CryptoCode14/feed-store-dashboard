@@ -125,6 +125,15 @@ def transcribe_audio(path: str) -> str:
 
 
 def db():
+    # The DB dir may not exist yet (fresh Pi, service started before
+    # setup, custom FEEDSTORE_DB) — create it so a missing directory is
+    # never an unhandled "unable to open database file". If the parent
+    # cannot be created, sqlite3.connect raises OperationalError below
+    # and the caller answers 500 instead of dropping the connection.
+    try:
+        Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
     conn = sqlite3.connect(DB_PATH)
     conn.execute(
         "CREATE TABLE IF NOT EXISTS captures"
@@ -218,34 +227,48 @@ class Handler(BaseHTTPRequestHandler):
             if weight is None:
                 self._json(200, {"error": "Scale didn't answer. Check the cable, then try again."})
                 return
-            conn = db()
-            if parsed["action"] == "tare":
+            try:
+                conn = db()
+            except sqlite3.Error as exc:
+                # Never drop the connection on a DB failure — answer 500
+                # in plain words so the tablet can say so.
+                log.warning("capture db unavailable: %s", exc)
+                self._json(500, {"error": "Could not save the capture — the Pi database is not available. Check the Pi, then try again."})
+                return
+            try:
+                if parsed["action"] == "tare":
+                    conn.execute(
+                        "INSERT OR REPLACE INTO last_weight VALUES (?, ?)", (cust, weight)
+                    )
+                    conn.commit()
+                    feed_text = f" Next feed {feed} ready." if feed is not None else ""
+                    self._json(200, {"reply": f"Tare saved for Customer {cust} — {weight:g} lb.{feed_text}"})
+                    return
+                row = conn.execute(
+                    "SELECT last_weight FROM last_weight WHERE customer_number = ?", (cust,)
+                ).fetchone()
+                if not row:
+                    self._json(200, {"error": "Save the tare first — put the empty pallet on the scale."})
+                    return
+                last = row[0]
+                net = net_weight(weight, last)
+                conn.execute(
+                    "INSERT INTO captures VALUES (?, ?, ?, ?, ?, datetime('now'))",
+                    (cust, feed, weight, net, last),
+                )
                 conn.execute(
                     "INSERT OR REPLACE INTO last_weight VALUES (?, ?)", (cust, weight)
                 )
                 conn.commit()
-                self._json(200, {"reply": f"Tare saved for Customer {cust} — {weight:g} lb. Next feed {feed} ready."})
-                return
-            row = conn.execute(
-                "SELECT last_weight FROM last_weight WHERE customer_number = ?", (cust,)
-            ).fetchone()
-            if not row:
-                self._json(200, {"error": "Save the tare first — put the empty pallet on the scale."})
-                return
-            last = row[0]
-            net = net_weight(weight, last)
-            conn.execute(
-                "INSERT INTO captures VALUES (?, ?, ?, ?, ?, datetime('now'))",
-                (cust, feed, weight, net, last),
-            )
-            conn.execute(
-                "INSERT OR REPLACE INTO last_weight VALUES (?, ?)", (cust, weight)
-            )
-            conn.commit()
-            self._json(200, {
-                "reply": f"Customer {cust}, Feed {feed} — Full Weight {weight:g} lb, Tare {last:g} lb, Net {net:g} lb. You can move.",
-                "net_lb": net,
-            })
+                self._json(200, {
+                    "reply": f"Customer {cust}, Feed {feed} — Full Weight {weight:g} lb, Tare {last:g} lb, Net {net:g} lb. You can move.",
+                    "net_lb": net,
+                })
+            except sqlite3.Error as exc:
+                log.warning("capture db write failed: %s", exc)
+                self._json(500, {"error": "Could not save the capture — the Pi database is not available. Check the Pi, then try again."})
+            finally:
+                conn.close()
             return
         self._json(404, {"error": "not found"})
 
