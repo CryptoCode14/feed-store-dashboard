@@ -1,0 +1,17 @@
+# dependencies
+node_modules/
+
+# next.js
+.next/
+out/
+
+# generated service worker (built from app/sw.ts by Serwist)
+public/sw.js
+
+# python caches
+__pycache__/
+*.pyc
+
+# misc
+tsconfig.tsbuildinfo
+.env*
