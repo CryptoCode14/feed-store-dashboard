@@ -1,10 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Mic, Send, Pencil, VolumeX } from "lucide-react";
 import { BorderBeam } from "border-beam";
 import { ThinkingOrb } from "thinking-orbs";
-import { parseVoiceText, voiceServiceConnected, ParsedOrder } from "../lib/voice";
+import { parseVoiceText, startRecording, voiceServiceConnected, ParsedOrder } from "../lib/voice";
 import { feedName } from "../lib/data";
 
 const WORD_TO_NUM: Record<string, number> = {
@@ -24,13 +24,16 @@ export default function VoiceEntry({
   const connected = voiceServiceConnected();
   const [isListening, setIsListening] = useState(false);
   const [listeningError, setListeningError] = useState(false);
-  const [listeningTimeout, setListeningTimeout] = useState<ReturnType<typeof setTimeout> | null>(null);
+  const recordingRef = useRef<{ stop: () => void } | null>(null);
   const [transcript, setTranscript] = useState<Message[]>([]);
   const [typedValue, setTypedValue] = useState("");
   const [approval, setApproval] = useState<{ parsed: ParsedOrder; draft: any } | null>(null);
   const [ambiguityOptions, setAmbiguityOptions] = useState<{ a: string; b: string } | null>(null);
   const [awaitingQuestion, setAwaitingQuestion] = useState("");
   const [pendingAmbiguous, setPendingAmbiguous] = useState<{ raw: string; parsed: ParsedOrder } | null>(null);
+  // Partial order waiting on the one short question ("Which customer?" …).
+  // A fragment answer merges into it instead of starting over and losing it.
+  const [pendingParsed, setPendingParsed] = useState<ParsedOrder | null>(null);
 
   const addUserMessage = (text: string) => {
     setTranscript((prev) => [...prev, { from: "you", text }]);
@@ -43,30 +46,38 @@ export default function VoiceEntry({
   const handleMicClick = () => {
     if (!connected) return;
     if (isListening) {
+      // Tap again to stop: ends the recording at once, mic off.
+      recordingRef.current?.stop();
+      recordingRef.current = null;
       setIsListening(false);
       setListeningError(false);
-      if (listeningTimeout) {
-        clearTimeout(listeningTimeout);
-        setListeningTimeout(null);
-      }
       return;
     }
     setIsListening(true);
     setListeningError(false);
-    const timer = setTimeout(() => {
-      setIsListening(false);
-      setListeningError(true);
-      setListeningTimeout(null);
-    }, 10000);
-    setListeningTimeout(timer);
+    const rec = startRecording(() => {});
+    recordingRef.current = rec;
+    rec.transcript
+      .then((text) => {
+        recordingRef.current = null;
+        setIsListening(false);
+        handleTranscript(text);
+      })
+      .catch(() => {
+        recordingRef.current = null;
+        setIsListening(false);
+        setListeningError(true);
+      });
   };
 
   const continueParsed = (parsed: ParsedOrder) => {
     if (parsed.question) {
+      setPendingParsed(parsed);
       setAwaitingQuestion(parsed.question);
       addPiMessage(parsed.question);
       return;
     }
+    setPendingParsed(null);
     const draft = {
       customerNumber: parsed.customerNumber ?? 0,
       feedNumber: parsed.feedNumber,
@@ -76,16 +87,36 @@ export default function VoiceEntry({
     setApproval({ parsed, draft });
   };
 
-  const parseTyped = () => {
-    if (!typedValue.trim()) return;
-    const text = typedValue.trim();
-    setTypedValue("");
+  // One transcript — typed or spoken — through the same path.
+  const handleTranscript = (text: string) => {
     addUserMessage(text);
     setApproval(null);
     setAmbiguityOptions(null);
     setAwaitingQuestion("");
 
-    const parsed = parseVoiceText(text);
+    let parsed = parseVoiceText(text);
+    if (pendingParsed && parsed.customerNumber === undefined) {
+      // Fragment answer to the pending question ("tare", "feed 8",
+      // "sixteen"): merge it into the pending order — new fields win,
+      // the pending order's fields fill the rest. A fresh order (it
+      // names a customer) replaces the pending one instead.
+      parsed = {
+        raw: text,
+        customerNumber: pendingParsed.customerNumber,
+        feedNumber: parsed.feedNumber ?? pendingParsed.feedNumber,
+        quantityLb: parsed.quantityLb ?? pendingParsed.quantityLb,
+        action: parsed.action ?? pendingParsed.action,
+        delivery: parsed.delivery ?? pendingParsed.delivery,
+        ambiguous: parsed.ambiguous ?? pendingParsed.ambiguous,
+        ambiguousField: parsed.ambiguousField ?? pendingParsed.ambiguousField,
+      };
+      if (parsed.customerNumber === undefined) parsed.question = "Which customer?";
+      else if (parsed.action === "full" && parsed.feedNumber === undefined) parsed.question = "Which feed?";
+      else if (parsed.action === undefined) parsed.question = "Tare or full weight?";
+      else delete parsed.question;
+    } else {
+      setPendingParsed(null);
+    }
 
     if (parsed.ambiguous) {
       const pair = extractPair(parsed.ambiguous);
@@ -103,15 +134,28 @@ export default function VoiceEntry({
     continueParsed(parsed);
   };
 
+  const parseTyped = () => {
+    if (!typedValue.trim()) return;
+    const text = typedValue.trim();
+    setTypedValue("");
+    handleTranscript(text);
+  };
+
   const chooseAmbiguity = (choice: string) => {
     setAmbiguityOptions(null);
     if (!pendingAmbiguous) return;
     const resolved: ParsedOrder = { ...pendingAmbiguous.parsed };
     setPendingAmbiguous(null);
     delete resolved.ambiguous;
-    if (resolved.customerNumber === undefined) resolved.customerNumber = parseInt(choice, 10);
-    if (resolved.action === undefined) resolved.question = "Tare or full weight?";
+    // The choice IS the number — overwrite the parser's first guess, on
+    // the field the ambiguous word came from. Tapping 60 after
+    // "sixteen" must give 60, not keep the guessed 16.
+    if (resolved.ambiguousField === "feed") resolved.feedNumber = parseInt(choice, 10);
+    else resolved.customerNumber = parseInt(choice, 10);
+    delete resolved.ambiguousField;
+    if (resolved.customerNumber === undefined) resolved.question = "Which customer?";
     else if (resolved.action === "full" && resolved.feedNumber === undefined) resolved.question = "Which feed?";
+    else if (resolved.action === undefined) resolved.question = "Tare or full weight?";
     else delete resolved.question;
     continueParsed(resolved);
   };
@@ -120,6 +164,7 @@ export default function VoiceEntry({
     setApproval(null);
     setAmbiguityOptions(null);
     setAwaitingQuestion("");
+    setPendingParsed(null);
   };
 
   const sendOrder = () => {
@@ -130,6 +175,7 @@ export default function VoiceEntry({
     setApproval(null);
     setAmbiguityOptions(null);
     setAwaitingQuestion("");
+    setPendingParsed(null);
   };
 
   const MicButton = () => (
