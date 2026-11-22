@@ -1,10 +1,12 @@
 import asyncio
 import logging
 import os
+import re
 import sqlite3
 import subprocess
 import sys
 import tempfile
+from datetime import datetime
 from pathlib import Path
 
 from telegram import Update
@@ -33,7 +35,10 @@ def read_scale() -> float:
     """
     simulated = os.getenv("SIMULATED_WEIGHT")
     if simulated is not None:
-        return float(simulated)
+        try:
+            return float(simulated)
+        except ValueError:
+            raise RuntimeError("SIMULATED_WEIGHT is not a number")
     raise RuntimeError("Scale not connected")
 
 
@@ -48,8 +53,12 @@ def get_allowed_chat_ids() -> set[int] | None:
     ids: set[int] = set()
     for piece in raw.split(","):
         piece = piece.strip()
-        if piece:
+        if not piece:
+            continue
+        try:
             ids.add(int(piece))
+        except ValueError:
+            log.warning("ALLOWED_CHAT_IDS: ignoring non-number %r", piece)
     return ids
 
 
@@ -84,10 +93,6 @@ def allowed(chat_id: int, allowed_ids: set[int] | None) -> bool:
     return chat_id in allowed_ids
 
 
-def parse_db_date(text: str) -> str:
-    return text[:10]
-
-
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not allowed(update.effective_chat.id, context.bot_data.get("allowed_ids")):
         log.info("Ignoring update from unauthorized chat %s", update.effective_chat.id)
@@ -108,6 +113,7 @@ async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "/help - this list\n"
         "/board - today's captures\n"
         "/capture - usage hint\n"
+        "/cancel - drop the order in progress\n"
         "/done <customer> - mark an order done\n"
         "Or type: 16 7 capture / 16 7 tare / 16 7 full"
     )
@@ -118,7 +124,7 @@ async def board(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         log.info("Ignoring update from unauthorized chat %s", update.effective_chat.id)
         return
     db_path = get_db_path()
-    today = parse_db_date(__import__("datetime").datetime.now().isoformat())
+    today = datetime.now().date().isoformat()
     with sqlite3.connect(db_path) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(
@@ -170,6 +176,20 @@ async def done_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text(
         f"Marked Customer {customer} done on the Pi log. "
         "The board update needs the Supabase sync, which is not connected yet."
+    )
+
+
+async def cancel_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not allowed(update.effective_chat.id, context.bot_data.get("allowed_ids")):
+        log.info("Ignoring update from unauthorized chat %s", update.effective_chat.id)
+        return
+    had_pending = "pending" in context.user_data or "awaiting" in context.user_data
+    context.user_data.pop("pending", None)
+    context.user_data.pop("awaiting", None)
+    await update.message.reply_text(
+        "Cancelled — nothing saved. Send a new order when you're ready."
+        if had_pending
+        else "Nothing to cancel — no order in progress."
     )
 
 
@@ -237,66 +257,155 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             return
     if transcript:
         await run_parse_flow(update, context, transcript)
+    else:
+        await update.message.reply_text(
+            "I didn't catch anything in that voice note. Type the order instead — it works the same way."
+        )
+
+
+def _number_from_text(text: str) -> int | None:
+    """A bare number answer: digits ("16") or a number word ("sixteen",
+    "sixty seven"). None when the text is not just a number."""
+    from parser import _words_to_number
+
+    t = text.strip().lower()
+    if re.fullmatch(r"\d+", t):
+        return int(t)
+    if re.fullmatch(r"[a-z]+(?:[ -][a-z]+)*", t):
+        return _words_to_number(t)
+    return None
 
 
 async def run_parse_flow(update: Update, context: ContextTypes.DEFAULT_TYPE, text: str) -> None:
+    """Single-shot parse + multi-turn collection.
+
+    The partial order lives in context.user_data["pending"] (mutated in
+    place — PTB persists that dict; never reassign context.user_data).
+    Each message either completes the pending order, answers the pending
+    question, or starts a new one. Ambiguous words are asked about before
+    anything else, so a "sixteen or sixty?" reply is never swallowed by
+    the one-short-question path.
+    """
     from parser import parse_command
 
-    parsed = parse_command(text)
+    user_data = context.user_data
+    pending: dict = user_data.get("pending") or {}
+    awaiting = user_data.get("awaiting")
 
-    if parsed.get("question"):
-        await update.message.reply_text(parsed["question"])
+    # 1. Waiting on an ambiguous choice ("sixteen or sixty?") — the reply
+    #    IS the choice. Apply it to the field it came from. Answering with
+    #    the word again ("sixteen") does not disambiguate — ask again.
+    if awaiting == "ambiguous" and pending.get("ambiguous_field"):
+        if parse_command(text).get("ambiguous"):
+            await update.message.reply_text(
+                pending.get("ambiguous") or "Did you say sixteen or sixty?"
+            )
+            return
+        choice = _number_from_text(text)
+        if choice is None:
+            await update.message.reply_text(
+                pending.get("ambiguous") or "Did you say sixteen or sixty?"
+            )
+            return
+        # The choice must be one of the two numbers on offer — any other
+        # number ("17" to "sixteen or sixty?") is re-asked, never taken.
+        options = pending.get("ambiguous_options")
+        if options is not None and choice not in options:
+            await update.message.reply_text(
+                pending.get("ambiguous") or "Did you say sixteen or sixty?"
+            )
+            return
+        pending[pending["ambiguous_field"] + "_number"] = choice
+        pending.pop("ambiguous", None)
+        pending.pop("ambiguous_field", None)
+        pending.pop("ambiguous_options", None)
+        user_data.pop("awaiting", None)
+        awaiting = None
+        # Fall through with the resolved pending order.
+        parsed = {
+            "customer_number": pending.get("customer_number"),
+            "feed_number": pending.get("feed_number"),
+            "quantity_lb": pending.get("quantity_lb"),
+            "action": pending.get("action"),
+            "delivery": pending.get("delivery", False),
+        }
+    else:
+        parsed = parse_command(text)
+        # Merge: new values fill the pending order, never wipe it.
+        for key in ("customer_number", "feed_number", "quantity_lb", "action"):
+            if parsed.get(key) is not None:
+                pending[key] = parsed[key]
+        if parsed.get("delivery"):
+            pending["delivery"] = True
+        # Awaiting a slot? The reply may be a bare answer ("16", "tare").
+        if awaiting in ("customer", "feed", "action"):
+            slot = (
+                "customer_number"
+                if awaiting == "customer"
+                else "feed_number"
+                if awaiting == "feed"
+                else "action"
+            )
+            if pending.get(slot) is None:
+                if awaiting == "action":
+                    low = text.strip().lower()
+                    if low.startswith("tar"):
+                        pending["action"] = "tare"
+                    elif low.startswith(("full", "cap", "weigh", "gross", "final", "total", "get")):
+                        pending["action"] = "full"
+                else:
+                    n = _number_from_text(text)
+                    if n is not None:
+                        pending[slot] = n
+            if pending.get(slot) is not None:
+                user_data.pop("awaiting", None)
+                awaiting = None
+        parsed = {
+            "customer_number": pending.get("customer_number"),
+            "feed_number": pending.get("feed_number"),
+            "quantity_lb": pending.get("quantity_lb"),
+            "action": pending.get("action"),
+            "delivery": pending.get("delivery", False),
+        }
+
+    # 2. Ambiguous first — before the one-short-question path. The fresh
+    #    parse of this message is what can be ambiguous; a choice just
+    #    resolved above has no "ambiguous" key, so it sails through.
+    fresh = parse_command(text) if awaiting != "ambiguous" else parsed
+    if awaiting is None and fresh.get("ambiguous"):
+        pending["ambiguous"] = fresh["ambiguous"]
+        pending["ambiguous_field"] = fresh.get("ambiguous_field") or "customer"
+        pending["ambiguous_options"] = fresh.get("ambiguous_options")
+        user_data["pending"] = pending
+        user_data["awaiting"] = "ambiguous"
+        await update.message.reply_text(fresh["ambiguous"])
         return
 
-    if parsed.get("ambiguous"):
-        await update.message.reply_text(parsed["ambiguous"])
-        return
-
-    user_data = context.user_data or {}
     customer = parsed.get("customer_number")
     feed = parsed.get("feed_number")
     action = parsed.get("action")
 
-    # Multi-turn collection: keep asking until we have what we need.
+    # 3. Still missing something? Ask the one short question and remember
+    #    the partial order for the reply.
     if customer is None:
+        user_data["pending"] = pending
         user_data["awaiting"] = "customer"
-        context.user_data = user_data
         await update.message.reply_text("Which customer?")
         return
-    if user_data.get("awaiting") == "customer":
-        try:
-            customer = int(text.strip())
-        except ValueError:
-            await update.message.reply_text("Which customer?")
-            return
-        user_data["customer"] = customer
+    if action == "full" and feed is None:
+        user_data["pending"] = pending
         user_data["awaiting"] = "feed"
-        context.user_data = user_data
         await update.message.reply_text("Which feed?")
         return
-    if user_data.get("awaiting") == "feed":
-        try:
-            feed = int(text.strip())
-        except ValueError:
-            await update.message.reply_text("Which feed?")
-            return
-        user_data["feed"] = feed
+    if action is None:
+        user_data["pending"] = pending
         user_data["awaiting"] = "action"
-        context.user_data = user_data
         await update.message.reply_text("Tare or full weight?")
         return
-    if user_data.get("awaiting") == "action":
-        low = text.strip().lower()
-        if low.startswith("tar"):
-            action = "tare"
-        elif low.startswith("full"):
-            action = "full"
-        else:
-            await update.message.reply_text("Tare or full weight?")
-            return
-        user_data["action"] = action
-        user_data.pop("awaiting", None)
-        context.user_data = user_data
+
+    # Order is complete — clear the partial and run it.
+    user_data.pop("pending", None)
+    user_data.pop("awaiting", None)
 
     if feed is not None and feed not in KNOWN_FEEDS:
         await update.message.reply_text(
@@ -305,9 +414,6 @@ async def run_parse_flow(update: Update, context: ContextTypes.DEFAULT_TYPE, tex
         return
 
     if action == "tare":
-        if customer is None:
-            await update.message.reply_text("Which customer?")
-            return
         try:
             weight = read_scale()
         except RuntimeError:
@@ -328,8 +434,8 @@ async def run_parse_flow(update: Update, context: ContextTypes.DEFAULT_TYPE, tex
         return
 
     if action == "full":
-        if customer is None or feed is None:
-            await update.message.reply_text("Which customer?")
+        if feed is None:
+            await update.message.reply_text("Which feed?")
             return
         try:
             full_weight = read_scale()
@@ -351,8 +457,6 @@ async def run_parse_flow(update: Update, context: ContextTypes.DEFAULT_TYPE, tex
                 return
             tare = float(row["last_weight"])
             net = full_weight - tare
-            from datetime import datetime
-
             created_at = datetime.now().isoformat()
             conn.execute(
                 "INSERT INTO captures (customer_number, feed_number, full_weight, net, tare, created_at) "
@@ -392,6 +496,7 @@ async def main() -> None:
     app.add_handler(CommandHandler("help", help_cmd))
     app.add_handler(CommandHandler("board", board))
     app.add_handler(CommandHandler("capture", capture_cmd))
+    app.add_handler(CommandHandler("cancel", cancel_cmd))
     app.add_handler(CommandHandler("done", done_cmd))
     app.add_handler(MessageHandler(filters.VOICE, handle_voice))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
