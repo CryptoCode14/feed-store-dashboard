@@ -48,10 +48,26 @@ def _words_to_number(text: str):
     return total if seen else None
 
 
+def _pair_for(word):
+    """Ambiguous pair a word belongs to, or None. Only the customer/feed
+    number word counts — an ambiguous word in another slot ("sixty
+    pounds" = a quantity) must not raise the flag, and a digit elsewhere
+    ("customer sixteen feed 7") must not suppress it."""
+    if not word:
+        return None
+    for a, b in AMBIGUOUS_PAIRS:
+        if word == a or word == b:
+            return (a, b)
+    return None
+
+
 def parse_command(raw: str) -> dict:
     """Parse one command. Returns a dict with keys:
     customer_number, feed_number, quantity_lb, action ("tare"/"full"/None),
-    delivery (bool), question (str|None), ambiguous (str|None), raw."""
+    delivery (bool), question (str|None), ambiguous (str|None),
+    ambiguous_field ("customer"/"feed"/None),
+    ambiguous_options (list[int]|None — the two numbers to choose between),
+    raw."""
     text = (raw or "").lower().strip()
     out = {
         "customer_number": None,
@@ -61,15 +77,10 @@ def parse_command(raw: str) -> dict:
         "delivery": False,
         "question": None,
         "ambiguous": None,
+        "ambiguous_field": None,
+        "ambiguous_options": None,
         "raw": raw or "",
     }
-
-    # Ambiguous number words — flag, do not guess (only when no digits pin it down)
-    if not re.search(r"\d", text):
-        for a, b in AMBIGUOUS_PAIRS:
-            if a in text or b in text:
-                out["ambiguous"] = f"Did you say {a} or {b}?"
-                break
 
     if re.search(r"\b(deliver|delivery|for delivery|it'?s a delivery)\b", text):
         out["delivery"] = True
@@ -80,9 +91,10 @@ def parse_command(raw: str) -> dict:
         out["action"] = "full"
 
     cust = re.search(
-        r"(?:customer|cust|ticket)(?:\s+number)?\s+(\d+|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)",
+        r"(?:customer|cust|ticket)(?:\s+number)?\s+(\d+|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\b",
         text,
     )
+    cust_word = cust.group(1) if cust else None
     if cust:
         out["customer_number"] = _words_to_number(cust.group(1))
     else:
@@ -92,15 +104,45 @@ def parse_command(raw: str) -> dict:
             out["feed_number"] = int(lead.group(2))
 
     feed = re.search(
-        r"(?:feed|product)(?:\s+(?:number|code))?\s+(\d+|seven|eight|nine|ten|eleven)",
+        # All number words, not just seven..eleven: a feed word outside
+        # the known list must still parse (and flag if ambiguous) instead
+        # of silently dropping the word. Longest-first alternation + a
+        # word boundary: "seventy" must not match as "seven" (same for
+        # eighty/ninety, seventeen/eighteen/nineteen).
+        r"(?:feed|product)(?:\s+(?:number|code))?\s+(\d+|seventy|eighty|ninety|seventeen|eighteen|nineteen|sixteen|fifteen|fourteen|thirteen|twelve|eleven|twenty|thirty|forty|fifty|sixty|hundred|seven|eight|nine|ten)\b",
         text,
     )
+    feed_word = feed.group(1) if feed else None
     if feed:
         out["feed_number"] = _words_to_number(feed.group(1))
 
     qty = re.search(r"(\d+)\s*(?:pounds?|lbs?)\b", text)
     if qty:
         out["quantity_lb"] = int(qty.group(1))
+
+    # Ambiguous number words — flag, do not guess. ambiguous_options is
+    # the pair as numbers, so the caller can accept only those two as the
+    # answer (any other number is re-asked, never silently taken).
+    cust_pair = _pair_for(cust_word)
+    feed_pair = _pair_for(feed_word)
+    if cust_pair:
+        out["ambiguous"] = f"Did you say {cust_pair[0]} or {cust_pair[1]}?"
+        out["ambiguous_field"] = "customer"
+        out["ambiguous_options"] = [NUMBER_WORDS[cust_pair[0]], NUMBER_WORDS[cust_pair[1]]]
+    elif feed_pair:
+        out["ambiguous"] = f"Did you say {feed_pair[0]} or {feed_pair[1]}?"
+        out["ambiguous_field"] = "feed"
+        out["ambiguous_options"] = [NUMBER_WORDS[feed_pair[0]], NUMBER_WORDS[feed_pair[1]]]
+    elif re.fullmatch(
+        r"(sixteen|seventeen|eighteen|nineteen|fifteen|fourteen|thirteen|sixty|seventy|eighty|ninety|fifty|forty|thirty)",
+        text,
+    ):
+        # Bare answer to "Which customer?" — just the word, nothing else.
+        bare_pair = _pair_for(text)
+        if bare_pair:
+            out["ambiguous"] = f"Did you say {bare_pair[0]} or {bare_pair[1]}?"
+            out["ambiguous_field"] = "customer"
+            out["ambiguous_options"] = [NUMBER_WORDS[bare_pair[0]], NUMBER_WORDS[bare_pair[1]]]
 
     # The one short question when something is missing
     if out["customer_number"] is None:

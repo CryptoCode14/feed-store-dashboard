@@ -1,0 +1,76 @@
+// Voice parser tests — mirrors telegram/parser.py exactly (same rules).
+// Run:  node --test tests/voice-parser.test.ts   (Node 22.6+ type stripping)
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { parseVoiceText, netWeight } from "../lib/voice.ts";
+
+describe("parseVoiceText", () => {
+  it("parses digits exactly", () => {
+    const p = parseVoiceText("16 7 capture");
+    assert.equal(p.customerNumber, 16);
+    assert.equal(p.feedNumber, 7);
+    assert.equal(p.action, "full");
+    assert.equal(p.ambiguous, undefined);
+    assert.equal(p.question, undefined);
+  });
+
+  it("flags customer sixteen as ambiguous (sixteen or sixty)", () => {
+    const p = parseVoiceText("customer sixteen feed 7 capture");
+    assert.equal(p.ambiguous, "sixteen or sixty");
+    assert.equal(p.ambiguousField, "customer");
+  });
+
+  it("flags feed sixteen as ambiguous instead of dropping the word", () => {
+    // Feed words were capped at eleven, so "feed sixteen" silently
+    // dropped the word and asked "Which feed?" instead of flagging it.
+    const p = parseVoiceText("customer 16 feed sixteen capture");
+    assert.equal(p.feedNumber, 16);
+    assert.equal(p.ambiguous, "sixteen or sixty");
+    assert.equal(p.ambiguousField, "feed");
+  });
+
+  it("parses feed seventy as 70, not 7, and flags the pair", () => {
+    const p = parseVoiceText("customer 16 feed seventy capture");
+    assert.equal(p.feedNumber, 70);
+    assert.equal(p.ambiguous, "seventeen or seventy");
+    assert.equal(p.ambiguousField, "feed");
+  });
+
+  it("parses feed ninety as 90, not 9", () => {
+    const p = parseVoiceText("customer 16 feed ninety capture");
+    assert.equal(p.feedNumber, 90);
+  });
+
+  it("parses feed eighty as 80, not 8", () => {
+    const p = parseVoiceText("customer 16 feed eighty capture");
+    assert.equal(p.feedNumber, 80);
+    assert.equal(p.ambiguous, "eighteen or eighty");
+  });
+
+  it("does not flag sixty pounds (a quantity) as ambiguous", () => {
+    const p = parseVoiceText("customer 16 feed 7 sixty pounds");
+    assert.equal(p.ambiguous, undefined);
+  });
+
+  it("asks one short question when something is missing", () => {
+    assert.equal(parseVoiceText("feed 7 capture").question, "Which customer?");
+    assert.equal(parseVoiceText("customer 16 capture").question, "Which feed?");
+    assert.equal(
+      parseVoiceText("customer 16 feed 7").question,
+      "Tare or full weight?",
+    );
+  });
+
+  it("parses quantity in pounds", () => {
+    const p = parseVoiceText("customer 16 feed 7 400 pounds");
+    assert.equal(p.quantityLb, 400);
+  });
+});
+
+describe("netWeight", () => {
+  it("matches the Customer 16 terminology-sheet example", () => {
+    assert.equal(netWeight(340, 210), 130);
+    assert.equal(netWeight(485, 340), 145);
+    assert.equal(netWeight(610, 485), 125);
+  });
+});

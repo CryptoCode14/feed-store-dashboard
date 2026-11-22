@@ -27,6 +27,8 @@ export interface ParsedOrder {
   question?: string;
   /** set when a number word is ambiguous (sixteen vs sixty) */
   ambiguous?: string;
+  /** which number the ambiguous choice resolves */
+  ambiguousField?: "customer" | "feed";
 }
 
 const NUMBER_WORDS: Record<string, number> = {
@@ -68,16 +70,6 @@ export function parseVoiceText(raw: string): ParsedOrder {
   const text = raw.toLowerCase().trim();
   const out: ParsedOrder = { raw };
 
-  // ambiguous number words — flag, do not guess
-  for (const [a, b] of AMBIGUOUS_PAIRS) {
-    if (text.includes(a) || text.includes(b)) {
-      // only ambiguous if no digits pin it down
-      if (!/\d/.test(text)) {
-        out.ambiguous = `${a} or ${b}`;
-      }
-    }
-  }
-
   // delivery
   if (/\b(deliver|delivery|for delivery|it'?s a delivery)\b/.test(text)) {
     out.delivery = true;
@@ -89,7 +81,8 @@ export function parseVoiceText(raw: string): ParsedOrder {
     out.action = "full";
 
   // customer number: "customer 16" / "cust 16" / "ticket 16"
-  const cust = text.match(/(?:customer|cust|ticket)(?:\s+number)?\s+(\d+|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)/);
+  const cust = text.match(/(?:customer|cust|ticket)(?:\s+number)?\s+(\d+|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\b/);
+  const custWord = cust?.[1];
   if (cust) out.customerNumber = wordsToNumber(cust[1]);
   else {
     // bare leading number: "16 7 capture"
@@ -100,13 +93,46 @@ export function parseVoiceText(raw: string): ParsedOrder {
     }
   }
 
-  // feed number
-  const feed = text.match(/(?:feed|product)(?:\s+(?:number|code))?\s+(\d+|seven|eight|nine|ten|eleven)/);
+  // feed number — all number words, not just seven..eleven: a feed word
+  // outside the known list must still parse (and flag if ambiguous)
+  // instead of silently dropping the word. Longest-first alternation +
+  // a word boundary: "seventy" must not match as "seven" (same for
+  // eighty/ninety, seventeen/eighteen/nineteen).
+  const feed = text.match(/(?:feed|product)(?:\s+(?:number|code))?\s+(\d+|seventy|eighty|ninety|seventeen|eighteen|nineteen|sixteen|fifteen|fourteen|thirteen|twelve|eleven|twenty|thirty|forty|fifty|sixty|hundred|seven|eight|nine|ten)\b/);
+  const feedWord = feed?.[1];
   if (feed) out.feedNumber = wordsToNumber(feed[1]);
 
   // quantity: "400 pounds" / "400 lb"
   const qty = text.match(/(\d+)\s*(?:pounds?|lbs?)\b/);
   if (qty) out.quantityLb = parseInt(qty[1], 10);
+
+  // Ambiguous number words — flag, do not guess. Only when the ambiguous
+  // word IS the customer or feed number. A digit elsewhere ("customer
+  // sixteen feed 7") must not suppress the flag, and an ambiguous word
+  // in another slot ("sixty pounds" = a quantity) must not raise it.
+  const pairFor = (word: string | undefined): [string, string] | undefined => {
+    if (!word) return undefined;
+    for (const [a, b] of AMBIGUOUS_PAIRS) {
+      if (word === a || word === b) return [a, b];
+    }
+    return undefined;
+  };
+  const custPair = pairFor(custWord);
+  const feedPair = pairFor(feedWord);
+  if (custPair) {
+    out.ambiguous = `${custPair[0]} or ${custPair[1]}`;
+    out.ambiguousField = "customer";
+  } else if (feedPair) {
+    out.ambiguous = `${feedPair[0]} or ${feedPair[1]}`;
+    out.ambiguousField = "feed";
+  } else if (/^(sixteen|seventeen|eighteen|nineteen|fifteen|fourteen|thirteen|sixty|seventy|eighty|ninety|fifty|forty|thirty)$/.test(text)) {
+    // Bare answer to "Which customer?" — just the word, nothing else.
+    const barePair = pairFor(text);
+    if (barePair) {
+      out.ambiguous = `${barePair[0]} or ${barePair[1]}`;
+      out.ambiguousField = "customer";
+    }
+  }
 
   // the one short question when something is missing
   if (out.customerNumber === undefined) out.question = "Which customer?";
@@ -131,43 +157,76 @@ export function voiceServiceConnected(): boolean {
   return VOICE_ENDPOINT.length > 0;
 }
 
+/** A recording in progress: the transcript promise plus a real stop.
+ *  stop() ends the MediaRecorder at once (the 15s auto-stop is only the
+ *  safety cap) so the mic does not keep running after the user taps Stop. */
+export interface Recording {
+  transcript: Promise<string>;
+  stop: () => void;
+}
+
+export function startRecording(onStatus: (s: string) => void): Recording {
+  if (!voiceServiceConnected()) {
+    return {
+      transcript: Promise.reject(
+        new Error("Voice service is not connected yet. Type the order instead — it works the same way.")
+      ),
+      stop: () => {},
+    };
+  }
+  if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+    return {
+      transcript: Promise.reject(
+        new Error("This device cannot record audio here. Type the order instead.")
+      ),
+      stop: () => {},
+    };
+  }
+  let rec: MediaRecorder | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let stopped = false;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    if (timer) clearTimeout(timer);
+    if (rec && rec.state !== "inactive") rec.stop();
+  };
+  const transcript = (async (): Promise<string> => {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const mime = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"].find((m) =>
+      typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(m)
+    );
+    rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+    const chunks: Blob[] = [];
+    rec.ondataavailable = (e) => {
+      if (e.data.size > 0) chunks.push(e.data);
+    };
+    const done = new Promise<Blob>((resolve) => {
+      rec!.onstop = () => resolve(new Blob(chunks, { type: rec!.mimeType }));
+    });
+    rec.start();
+    onStatus("Listening… tap Stop when you are done.");
+    timer = setTimeout(() => stop(), 15000);
+    if (stopped) rec.stop();
+    const blob = await done;
+    if (timer) clearTimeout(timer);
+    stream.getTracks().forEach((t) => t.stop());
+    const fd = new FormData();
+    fd.append("audio", blob, "order.webm");
+    const res = await fetch(`${VOICE_ENDPOINT}/api/voice`, { method: "POST", body: fd });
+    if (!res.ok) throw new Error("The voice service did not answer. Type the order instead.");
+    const data = await res.json();
+    return data.transcript as string;
+  })();
+  return { transcript, stop };
+}
+
 /** Record a short clip with MediaRecorder and POST it to the Pi Whisper
  *  endpoint. Returns the transcript, or throws with a plain-words message.
- *  Not called anywhere until VOICE_ENDPOINT is set — the UI shows the
- *  "voice service not connected yet" state instead. */
+ *  Prefer startRecording() when the UI needs a Stop button. */
 export async function recordAndTranscribe(
   onStatus: (s: string) => void
 ): Promise<string> {
-  if (!voiceServiceConnected()) {
-    throw new Error("Voice service is not connected yet. Type the order instead — it works the same way.");
-  }
-  if (!navigator.mediaDevices?.getUserMedia) {
-    throw new Error("This device cannot record audio here. Type the order instead.");
-  }
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-  const mime = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"].find((m) =>
-    typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(m)
-  );
-  const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
-  const chunks: Blob[] = [];
-  rec.ondataavailable = (e) => {
-    if (e.data.size > 0) chunks.push(e.data);
-  };
-  const done = new Promise<Blob>((resolve) => {
-    rec.onstop = () => resolve(new Blob(chunks, { type: rec.mimeType }));
-  });
-  rec.start();
-  onStatus("Listening… tap Stop when you are done.");
-  // caller stops via returned handle — simplified: auto-stop after 15s
-  await new Promise((r) => setTimeout(r, 15000));
-  if (rec.state !== "inactive") rec.stop();
-  const blob = await done;
-  stream.getTracks().forEach((t) => t.stop());
-  const fd = new FormData();
-  fd.append("audio", blob, "order.webm");
-  const res = await fetch(`${VOICE_ENDPOINT}/api/voice`, { method: "POST", body: fd });
-  if (!res.ok) throw new Error("The voice service did not answer. Type the order instead.");
-  const data = await res.json();
-  return data.transcript as string;
+  return startRecording(onStatus).transcript;
 }
 
