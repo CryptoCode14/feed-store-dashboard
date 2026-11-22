@@ -73,7 +73,7 @@ export function parseVoiceText(raw: string): ParsedOrder {
     if (text.includes(a) || text.includes(b)) {
       // only ambiguous if no digits pin it down
       if (!/\d/.test(text)) {
-        out.ambiguous = `Did you say ${a} or ${b}?`;
+        out.ambiguous = `${a} or ${b}`;
       }
     }
   }
@@ -170,3 +170,4 @@ export async function recordAndTranscribe(
   const data = await res.json();
   return data.transcript as string;
 }
+

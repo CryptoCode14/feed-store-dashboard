@@ -5,7 +5,7 @@ import { StoreProvider } from "../lib/store";
 
 const roboto = Roboto({ subsets: ["latin"], weight: ["400", "500", "700"], variable: "--font-roboto" });
 const robotoSlab = Roboto_Slab({ subsets: ["latin"], weight: ["700"], variable: "--font-roboto-slab" });
-const montserrat = Montserrat({ subsets: ["latin"], weight: ["600", "700"], variable: "--font-montserrat" });
+const montserrat = Montserrat({ subsets: ["latin"], weight: ["500", "600", "700"], variable: "--font-montserrat" });
 
 export const metadata: Metadata = {
   title: "West Slope Farm & Ranch — Order Board",

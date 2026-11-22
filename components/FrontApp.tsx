@@ -2,26 +2,12 @@
 
 import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { Plus, Scale, CalendarClock, Settings, Truck, Undo2, CheckCircle2, Trash2, ArrowRight, Clock } from "lucide-react";
+import { Plus, Truck, Undo2, Trash2 } from "lucide-react";
 import { useStore } from "../lib/store";
 import { Order, money, feedName, feedPrice } from "../lib/data";
 import { netWeight } from "../lib/voice";
 import VoiceEntry from "./VoiceEntry";
 import SettingsPanel from "./SettingsPanel";
-
-const HEADER_BG = "#141210";
-const BRAND = "#862835";
-const BRAND_HOVER = "#6A1D22";
-const INK = "#2B2622";
-const INK_SOFT = "#5A534C";
-const BORDER = "#E3DCD6";
-const BG = "#FAF7F2";
-const WHITE = "#ffffff";
-const SUCCESS = "#2E7D32";
-const WARNING = "#B7791F";
-const DANGER = "#B3261E";
-const GOLD = "#D9A441";
-const TAUPE = "#8F8275";
 
 export default function FrontApp() {
   const store = useStore();
@@ -161,47 +147,37 @@ export default function FrontApp() {
   };
 
   return (
-    <div className="min-h-screen bg-[#FAF7F2] text-[#2B2622] font-sans antialiased" style={{ fontFamily: "Roboto, system-ui, sans-serif" }}>
-      <header style={{ background: HEADER_BG, color: WHITE, padding: "16px 24px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "16px" }}>
+    <div className="min-h-screen bg-paper text-ink font-sans antialiased">
+      <header className="bg-night text-paper" style={{ padding: "16px 24px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "16px" }}>
         <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-          <div style={{ fontWeight: 700, fontSize: 18, letterSpacing: 0.5 }}>WEST SLOPE FARM &amp; RANCH</div>
-          <span style={{ background: TAUPE, color: WHITE, borderRadius: 6, padding: "2px 10px", fontSize: 12, fontWeight: 600 }}>FRONT COUNTER</span>
+          <img src="/brand-logo.png" alt="West Slope Farm & Ranch" style={{ height: 56, width: "auto", display: "block" }} />
+          <span className="tag" style={{ borderColor: "currentColor", background: "transparent", color: "#D6CEC3", fontSize: "13px", padding: "2px 10px", border: "1px solid #B3ABA9" }}>FRONT COUNTER</span>
         </div>
-        <div style={{ fontSize: 16, fontFeatureSettings: '"tnum" on', fontVariantNumeric: "tabular-nums" }}>
+        <div className="font-label tnum text-[16px]">
           {new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
         </div>
         {store.lastDone && (
           <button
+            className="btn btn-ghost"
+            style={{ color: "#ffffff", border: "1px solid #3A332D", height: 40, borderRadius: 6 }}
             onClick={() => store.undoLastDone()}
-            style={{ background: "transparent", color: WHITE, border: `1px solid ${BORDER}`, borderRadius: 6, padding: "8px 12px", fontSize: 14, cursor: "pointer", display: "flex", alignItems: "center", gap: "6" }}
           >
             <Undo2 size={16} strokeWidth={2} /> Undo last done
           </button>
         )}
       </header>
 
-      <main style={{ padding: 24, maxWidth: 1180, margin: "0 auto", display: "grid", gridTemplateColumns: "1fr", gap: 16 }}>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+      <main className="max-w-[1180px] mx-auto" style={{ padding: 24, display: "grid", gridTemplateColumns: "1fr", gap: 16 }}>
+        <div className="seg" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           {["orders", "weigh", "scheduled", "settings"].map((key) => {
             const active = activeSection === key;
             const labels: Record<string, string> = { orders: "New order", weigh: "Weigh it", scheduled: "Scheduled", settings: "Settings" };
             return (
               <button
                 key={key}
+                className={`seg-btn ${active ? "active" : ""}`}
+                style={{ flex: 1, minWidth: 0, height: 56 }}
                 onClick={() => setActiveSection(key as any)}
-                style={{
-                  background: active ? BRAND : WHITE,
-                  color: active ? WHITE : INK,
-                  border: `1px solid ${BORDER}`,
-                  borderRadius: 8,
-                  padding: "18px 26px",
-                  fontSize: 17,
-                  fontWeight: 600,
-                  cursor: "pointer",
-                  minWidth: 150,
-                  textAlign: "left",
-                  boxShadow: active ? "0 2px 6px rgba(0,0,0,0.10)" : "0 1px 3px rgba(0,0,0,0.06)",
-                }}
               >
                 {labels[key]}
               </button>
@@ -209,188 +185,168 @@ export default function FrontApp() {
           })}
         </div>
 
-        <div style={{ marginTop: 8 }}>
-          <button onClick={() => setActiveSection("orders")} style={{ display: "none" }}>Back to sections</button>
-        </div>
-
         {activeSection === "orders" && (
-          <section style={{ background: WHITE, border: `1px solid ${BORDER}`, borderRadius: 8, padding: 24 }}>
-            <button onClick={() => setActiveSection("orders")} style={{ background: "none", border: "none", color: INK_SOFT, fontSize: 14, cursor: "pointer", marginBottom: 12, display: "inline-flex", alignItems: "center", gap: 6 }}>
-              <ArrowRight size={14} strokeWidth={2} /> Back to sections
-            </button>
-            <h2 style={{ fontSize: 20, margin: "0 0 16px", fontWeight: 600 }}>New order</h2>
+          <section className="card" style={{ padding: 24 }}>
+            <h2 className="font-sans text-[24px] font-bold" style={{ margin: "0 0 16px" }}>New order</h2>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 16 }}>
               <div>
-                <label style={{ display: "block", fontSize: 14, fontWeight: 600, marginBottom: 6, color: INK }}>Customer number</label>
+                <label className="field-label">Customer number</label>
                 <input
+                  className="input"
                   type="number"
                   value={form.customerNumber}
                   onChange={(e) => setForm((prev) => ({ ...prev, customerNumber: e.target.value }))}
-                  style={{ width: "100%", padding: "12px 14px", fontSize: 18, border: `1px solid ${BORDER}`, borderRadius: 6, background: WHITE, color: INK }}
                 />
-                {formError && !form.customerNumber && <p style={{ color: DANGER, fontSize: 13, marginTop: 6 }}>Which customer? Enter the customer number.</p>}
+                {formError && !form.customerNumber && <p className="text-danger" style={{ fontSize: 13, marginTop: 6 }}>Which customer? Enter the customer number.</p>}
               </div>
               <div>
-                <label style={{ display: "block", fontSize: 14, fontWeight: 600, marginBottom: 6, color: INK }}>Customer name</label>
+                <label className="field-label">Customer name</label>
                 <input
+                  className="input"
                   type="text"
                   value={form.customerName}
                   onChange={(e) => setForm((prev) => ({ ...prev, customerName: e.target.value }))}
-                  style={{ width: "100%", padding: "12px 14px", fontSize: 18, border: `1px solid ${BORDER}`, borderRadius: 6, background: WHITE, color: INK }}
                 />
               </div>
             </div>
             <div style={{ marginBottom: 16 }}>
-              <label style={{ display: "block", fontSize: 14, fontWeight: 600, marginBottom: 8, color: INK }}>Feed lines</label>
+              <label className="field-label">Feed lines</label>
               {form.lines.map((line, index) => (
                 <div key={index} style={{ display: "flex", gap: 8, alignItems: "flex-end", marginBottom: 8 }}>
-                  <select
+                  <select className="select" style={{ flex: 1 }}
                     value={line.feed}
                     onChange={(e) => setForm((prev) => { const next = [...prev.lines]; next[index].feed = e.target.value; return { ...prev, lines: next }; })}
-                    style={{ flex: 1, padding: "10px 12px", fontSize: 16, border: `1px solid ${BORDER}`, borderRadius: 6, background: WHITE, color: INK }}
                   >
                     <option value="">Pick a feed</option>
                     {store.feeds.map((f) => (
                       <option key={f.feedNumber} value={String(f.feedNumber)}>Feed {f.feedNumber} · {f.feedName}</option>
                     ))}
                   </select>
-                  <input
+                  <input className="input"
                     type="number"
                     value={line.qty}
                     onChange={(e) => setForm((prev) => { const next = [...prev.lines]; next[index].qty = e.target.value; return { ...prev, lines: next }; })}
                     placeholder="lbs"
-                    style={{ width: 90, padding: "10px 12px", fontSize: 16, border: `1px solid ${BORDER}`, borderRadius: 6, background: WHITE, color: INK }}
+                    style={{ width: 90 }}
                   />
                   <button
+                    className="icon-btn"
                     onClick={() => removeLine(index)}
                     disabled={form.lines.length === 1}
-                    style={{ background: "transparent", color: DANGER, border: `1px solid ${DANGER}`, borderRadius: 6, padding: "10px 12px", fontSize: 14, cursor: form.lines.length === 1 ? "default" : "pointer", opacity: form.lines.length === 1 ? 0.4 : 1 }}
+                    style={{ color: "var(--color-danger)" }}
                   >
                     <Trash2 size={16} strokeWidth={2} />
                   </button>
                 </div>
               ))}
-              <button type="button" onClick={addLine} style={{ background: "transparent", color: BRAND, border: `1px solid ${BRAND}`, borderRadius: 6, padding: "10px 14px", fontSize: 15, fontWeight: 600, cursor: "pointer", marginTop: 8 }}>
+              <button className="btn btn-secondary" type="button" onClick={addLine} style={{ height: 56, marginTop: 8 }}>
                 <Plus size={16} strokeWidth={2} /> Add another feed
               </button>
             </div>
             <div style={{ marginBottom: 16, display: "flex", alignItems: "center", gap: 12 }}>
-              <button
-                onClick={() => setForm((prev) => ({ ...prev, delivery: !prev.delivery }))}
-                style={{
-                  background: form.delivery ? GOLD : WHITE,
-                  color: form.delivery ? INK : INK,
-                  border: `1px solid ${BORDER}`,
-                  borderRadius: 6,
-                  padding: "12px 16px",
-                  fontSize: 16,
-                  fontWeight: 600,
-                  cursor: "pointer",
-                }}
-              >
-                Delivery? {form.delivery ? "Yes" : "No"}
-              </button>
+              <label className="switch">
+                <input type="checkbox" checked={form.delivery} onChange={() => setForm((prev) => ({ ...prev, delivery: !prev.delivery }))} />
+                <span className="switch-track"><span className="switch-knob" /></span>
+              </label>
+              <span className="font-label" style={{ fontSize: 16 }}>Delivery</span>
+              {form.delivery && <span className="tag tag-delivery" style={{ marginLeft: 8 }}>Delivery</span>}
             </div>
-            <div style={{ marginBottom: 16, padding: 12, background: "#f6f2ec", borderRadius: 6, border: `1px solid ${BORDER}` }}>
+            <div style={{ background: "#FAF7F2", border: "1px solid var(--color-line)", borderRadius: 8, padding: 16, marginBottom: 16 }}>
               <VoiceEntry onOrderReady={handleVoiceReady} />
             </div>
             {sentCard && (
-              <div style={{ marginBottom: 16, padding: 14, background: "#eaf4ec", color: SUCCESS, borderRadius: 6, border: "1px solid #bcd8c4" }}>
+              <div style={{ marginBottom: 16, padding: "12px 16px", background: "#ffffff", border: "1px solid var(--color-line)", borderLeft: "6px solid var(--color-success)", borderRadius: 8, color: "var(--color-success)", fontSize: 16 }}>
                 {sentCard}
               </div>
             )}
             <button
+              className="btn btn-primary btn-lg"
               onClick={handleSendOrder}
-              style={{
-                width: "100%",
-                background: BRAND,
-                color: WHITE,
-                border: "none",
-                borderRadius: 6,
-                padding: 0,
-                height: 64,
-                fontSize: 18,
-                fontWeight: 600,
-                cursor: "pointer",
-              }}
+              style={{ width: "100%", height: 64 }}
             >
               Send order
             </button>
-            <p style={{ marginTop: 12, fontSize: 13, color: INK_SOFT }}>
-              Total: {money(form.lines.reduce((sum, l) => sum + (parseFloat(l.qty) || 0) * feedPrice(parseInt(l.feed, 10) || 0), 0))} (prices are placeholders — the real price list is not in yet)
+            <div className="summary-row" style={{ fontSize: 16, marginTop: 16 }}>
+              <span>Total</span>
+              <span className="tnum">{money(form.lines.reduce((sum, l) => sum + (parseFloat(l.qty) || 0) * feedPrice(parseInt(l.feed, 10) || 0), 0))}</span>
+            </div>
+            <p style={{ marginTop: 8, fontSize: 13, color: "var(--color-ink-soft)" }}>
+              (prices are placeholders — the real price list is not in yet)
             </p>
           </section>
         )}
 
         {activeSection === "weigh" && (
-          <section style={{ background: WHITE, border: `1px solid ${BORDER}`, borderRadius: 8, padding: 24 }}>
-            <button onClick={() => setActiveSection("weigh")} style={{ background: "none", border: "none", color: INK_SOFT, fontSize: 14, cursor: "pointer", marginBottom: 12, display: "inline-flex", alignItems: "center", gap: 6 }}>
-              <ArrowRight size={14} strokeWidth={2} /> Back to sections
-            </button>
-            <h2 style={{ fontSize: 20, margin: "0 0 12px", fontWeight: 600 }}>Weigh it</h2>
-            <p style={{ fontSize: 14, color: INK_SOFT, margin: "0 0 16px" }}>Tare once with the empty pallet. Then capture each full barrel — the next barrel uses the last weight automatically.</p>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 16, marginBottom: 16, alignItems: "end" }}>
+          <section className="card" style={{ padding: 24 }}>
+            <h2 className="font-sans text-[24px] font-bold" style={{ margin: "0 0 16px" }}>Weigh it</h2>
+            <p style={{ fontSize: 14, color: "var(--color-ink-soft)", margin: "0 0 24px" }}>Tare once with the empty pallet. Then capture each full barrel — the next barrel uses the last weight automatically.</p>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 16 }}>
               <div>
-                <label style={{ display: "block", fontSize: 14, fontWeight: 600, marginBottom: 6, color: INK }}>Customer number</label>
-                <input
+                <label className="field-label">Customer number</label>
+                <input className="input"
                   type="number"
                   value={weigh.customerNumber}
                   onChange={(e) => setWeigh((prev) => ({ ...prev, customerNumber: e.target.value }))}
-                  style={{ width: "100%", padding: "12px 14px", fontSize: 18, border: `1px solid ${BORDER}`, borderRadius: 6, background: WHITE, color: INK }}
                 />
               </div>
               <div>
-                <label style={{ display: "block", fontSize: 14, fontWeight: 600, marginBottom: 6, color: INK }}>Feed number</label>
-                <input
+                <label className="field-label">Feed number</label>
+                <input className="input"
                   type="number"
                   value={weigh.feedNumber}
                   onChange={(e) => setWeigh((prev) => ({ ...prev, feedNumber: e.target.value }))}
-                  style={{ width: "100%", padding: "12px 14px", fontSize: 18, border: `1px solid ${BORDER}`, borderRadius: 6, background: WHITE, color: INK }}
-                />
-              </div>
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                <div style={{ background: WHITE, border: `2px solid ${INK}`, borderRadius: 8, padding: 16, textAlign: "center" }}>
-                  <span style={{ fontSize: 64, fontWeight: 700, fontFeatureSettings: '"tnum" on', fontVariantNumeric: "tabular-nums", color: INK }}>{weigh.scaleWeight} lbs</span>
-                </div>
-                <label style={{ fontSize: 13, fontWeight: 600, color: INK_SOFT }}>Enter weight by hand</label>
-                <input
-                  type="number"
-                  value={weigh.handWeight}
-                  onChange={(e) => setWeigh((prev) => ({ ...prev, handWeight: e.target.value }))}
-                  style={{ width: "100%", padding: "10px 12px", fontSize: 16, border: `1px solid ${BORDER}`, borderRadius: 6, background: WHITE, color: INK }}
                 />
               </div>
             </div>
-            {weighError && <p style={{ color: DANGER, fontSize: 13, marginBottom: 12 }}>{weighError}</p>}
+            <div style={{ marginBottom: 16, background: "#FAF7F2", border: "1px solid var(--color-line)", borderRadius: 8, padding: "16px 24px", textAlign: "center" }}>
+              <label className="field-label" style={{ display: "block", textAlign: "center" }}>Live weight</label>
+              <span style={{ fontSize: 64, fontWeight: 700, fontVariantNumeric: "tabular-nums", color: "var(--color-ink)" }}>{weigh.scaleWeight}</span>
+              <span style={{ fontSize: 28, fontWeight: 500, color: "var(--color-taupe)", marginLeft: 6 }}>lbs</span>
+              <p style={{ marginTop: 8, fontSize: 13, color: "var(--color-ink-soft)" }}>From the scale — or type it by hand below</p>
+            </div>
+            <div style={{ marginBottom: 16 }}>
+              <label className="field-label">Enter weight by hand</label>
+              <input className="input"
+                type="number"
+                value={weigh.handWeight}
+                onChange={(e) => setWeigh((prev) => ({ ...prev, handWeight: e.target.value }))}
+              />
+            </div>
+            {weighError && <p style={{ color: "var(--color-danger)", fontSize: 13, marginBottom: 12 }}>{weighError}</p>}
             <div style={{ display: "flex", gap: 10, marginBottom: 20 }}>
               <button
+                className="btn btn-secondary btn-lg"
                 onClick={saveTare}
                 disabled={!weigh.customerNumber}
-                style={{ background: "transparent", color: INK, border: `1px solid ${BORDER}`, borderRadius: 6, padding: "12px 18px", fontSize: 16, fontWeight: 600, cursor: !weigh.customerNumber ? "default" : "pointer", opacity: !weigh.customerNumber ? 0.5 : 1, flex: 1 }}
+                style={{ flex: 1 }}
               >
                 Save tare
               </button>
               <button
+                className="btn btn-primary btn-lg"
                 onClick={captureFull}
-                style={{ background: BRAND, color: WHITE, border: "none", borderRadius: 6, padding: 0, height: 64, fontSize: 18, fontWeight: 600, cursor: "pointer", flex: 1 }}
+                style={{ flex: 1 }}
               >
                 Capture full weight
               </button>
             </div>
             <button
+              className="link-quiet"
               onClick={runCustomer16Example}
-              style={{ background: "transparent", color: WARNING, border: `1px solid ${WARNING}`, borderRadius: 6, padding: "10px 14px", fontSize: 14, fontWeight: 600, cursor: "pointer", marginBottom: 16 }}
+              style={{ marginBottom: 16 }}
             >
-              Try the Customer 16 example
+              → Try the Customer 16 example
             </button>
             {currentRecord && currentRecord.lines.length > 0 && (
               <div style={{ marginBottom: 16 }}>
-                <h3 style={{ fontSize: 15, fontWeight: 600, margin: "0 0 8px", color: INK }}>Captured for customer {weigh.customerNumber}</h3>
+                <h3 style={{ fontSize: 15, fontWeight: 600, margin: "0 0 8px", color: "var(--color-ink)" }}>Captured for customer {weigh.customerNumber}</h3>
                 {currentRecord.lines.map((line, index) => (
-                  <div key={index} style={{ display: "flex", justifyContent: "space-between", padding: "6px 0", fontSize: 14, color: INK_SOFT, borderBottom: `1px solid ${BORDER}` }}>
-                    <span>Feed {line.feed}</span>
-                    <span>Full Weight {line.full} lbs, Net {line.net} lbs</span>
+                  <div key={index} style={{ display: "flex", justifyContent: "space-between", padding: "6px 0", fontSize: 14, color: "var(--color-ink-soft)", borderBottom: "1px solid var(--color-line)" }}>
+                    <span className="tnum">Feed {line.feed}</span>
+                    <span className="tnum">Full Weight {line.full} lbs, Net {line.net} lbs</span>
                     <button
+                      className="icon-btn"
+                      style={{ color: "var(--color-danger)" }}
                       onClick={() => {
                         const cust = parseInt(weigh.customerNumber, 10);
                         setWeighRecords((prev) => {
@@ -399,89 +355,77 @@ export default function FrontApp() {
                           return { ...prev, [cust]: next };
                         });
                       }}
-                      style={{ background: "transparent", border: "none", color: DANGER, cursor: "pointer", fontSize: 13 }}
                     >
                       <Trash2 size={14} strokeWidth={2} />
                     </button>
                   </div>
                 ))}
-                <button onClick={undoCapture} style={{ marginTop: 8, background: "transparent", border: "none", color: BRAND, fontSize: 13, fontWeight: 600, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: 4 }}>
+                <button className="link-quiet" onClick={undoCapture} style={{ marginTop: 8 }}>
                   <Undo2 size={14} strokeWidth={2} /> Undo last capture
                 </button>
               </div>
             )}
-            <div style={{ paddingTop: 12, borderTop: `1px solid ${BORDER}`, fontSize: 15, fontWeight: 600, color: INK }}>
-              Total feed so far: {totalWeighLb} lbs
+            <div className="summary-row" style={{ paddingTop: 12, borderTop: "1px solid var(--color-line)", fontSize: 15, fontWeight: 600, color: "var(--color-ink)" }}>
+              <span>Total feed so far</span>
+              <span className="tnum">{totalWeighLb} lbs</span>
             </div>
-            <p style={{ marginTop: 12, fontSize: 13, color: INK_SOFT }}>Scale not connected in this demo — type the weight by hand. On the Pi it reads from the scale.</p>
+            <p style={{ marginTop: 12, fontSize: 13, color: "var(--color-ink-soft)" }}>Scale not connected in this demo — type the weight by hand. On the Pi it reads from the scale.</p>
           </section>
         )}
 
         {activeSection === "scheduled" && (
-          <section style={{ background: WHITE, border: `1px solid ${BORDER}`, borderRadius: 8, padding: 24 }}>
-            <button onClick={() => setActiveSection("scheduled")} style={{ background: "none", border: "none", color: INK_SOFT, fontSize: 14, cursor: "pointer", marginBottom: 12, display: "inline-flex", alignItems: "center", gap: 6 }}>
-              <ArrowRight size={14} strokeWidth={2} /> Back to sections
-            </button>
-            <h2 style={{ fontSize: 20, margin: "0 0 8px", fontWeight: 600 }}>Scheduled deliveries</h2>
-            <p style={{ fontSize: 14, color: INK_SOFT, margin: "0 0 16px" }}>Deliveries go out on Tuesday. They show on the board at {store.settings.tuesdayShowTime}.</p>
+          <section className="card" style={{ padding: 24 }}>
+            <h2 className="font-sans text-[24px] font-bold" style={{ margin: "0 0 16px" }}>Scheduled deliveries</h2>
+            <p style={{ fontSize: 14, color: "var(--color-ink-soft)", margin: "0 0 16px" }}>Deliveries go out on Tuesday. They show on the board at {store.settings.tuesdayShowTime}.</p>
             {store.scheduled.length === 0 ? (
-              <p style={{ color: INK_SOFT }}>No deliveries scheduled for Tuesday yet.</p>
+              <div className="empty-state">
+                No deliveries scheduled for Tuesday yet.
+              </div>
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                {store.scheduled.map((order, index) => (
-                  <div key={order.id} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: 14, border: `1px solid ${BORDER}`, borderRadius: 8, background: "#fbf9f5" }}>
+                {store.scheduled.map((order) => (
+                  <div key={order.id} className="card" style={{ padding: 16, display: "grid", gridTemplateColumns: "1fr auto", gap: 16, alignItems: "start" }}>
                     <div>
-                      <div style={{ fontWeight: 700, fontSize: 15, color: INK }}>Customer {order.customerNumber} — {order.customerName}</div>
-                      <div style={{ fontSize: 13, color: INK_SOFT, marginTop: 4 }}>{order.lines.map((l) => feedName(l.feedNumber) + " " + l.qtyLb + " lbs").join(", ")}</div>
-                      <div style={{ fontSize: 13, color: INK_SOFT, marginTop: 4 }}>Tuesday at {store.settings.tuesdayShowTime}</div>
+                      <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+                        <div style={{ fontWeight: 700, fontSize: 15, color: "var(--color-ink)" }}>Customer {order.customerNumber} — {order.customerName}</div>
+                        <span className="tag tag-delivery">DELIVERY</span>
+                      </div>
+                      <div style={{ fontSize: 13, color: "var(--color-ink-soft)", marginTop: 4 }}>{order.lines.map((l) => feedName(l.feedNumber) + " " + l.qtyLb + " lbs").join(", ")}</div>
+                      <div style={{ fontSize: 13, color: "var(--color-ink-soft)", marginTop: 4 }}>Tuesday at {store.settings.tuesdayShowTime}</div>
                     </div>
-                    <div style={{ background: GOLD, color: INK, borderRadius: 6, padding: "2px 10px", fontSize: 12, fontWeight: 700, marginLeft: 10 }}>DELIVERY</div>
-                    <div style={{ display: "flex", gap: 8, marginLeft: 12 }}>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                       <button
+                        className="btn btn-primary"
                         onClick={() => moveScheduled(order.id)}
-                        style={{ background: BRAND, color: WHITE, border: "none", borderRadius: 6, padding: "8px 14px", fontSize: 14, fontWeight: 600, cursor: "pointer" }}
+                        style={{ height: 56 }}
                       >
                         Move to board now
                       </button>
                       <button
-                        onClick={() => startCancel(index)}
-                        style={{
-                          background: "transparent",
-                          color: confirmCancel === index ? DANGER : INK,
-                          border: `1px solid ${DANGER}`,
-                          borderRadius: 6,
-                          padding: "8px 14px",
-                          fontSize: 14,
-                          fontWeight: 600,
-                          cursor: "pointer",
+                        className="btn btn-danger-ghost"
+                        onClick={() => {
+                          const idx = store.scheduled.findIndex((o) => o.id === order.id);
+                          if (confirmCancel === idx) doCancel(); else startCancel(idx);
                         }}
                       >
-                        {confirmCancel === index ? "Tap again to cancel" : "Cancel"}
+                        {confirmCancel === store.scheduled.findIndex((o) => o.id === order.id) ? "Tap again to cancel" : "Cancel"}
                       </button>
                     </div>
                   </div>
                 ))}
               </div>
             )}
-            {confirmCancel !== null && (
-              <button onClick={doCancel} style={{ marginTop: 8, background: DANGER, color: WHITE, border: "none", borderRadius: 6, padding: "10px 16px", fontSize: 14, fontWeight: 600, cursor: "pointer" }}>
-                Cancel delivery
-              </button>
-            )}
           </section>
         )}
 
         {activeSection === "settings" && (
-          <section style={{ background: WHITE, border: `1px solid ${BORDER}`, borderRadius: 8, padding: 24 }}>
-            <button onClick={() => setActiveSection("settings")} style={{ background: "none", border: "none", color: INK_SOFT, fontSize: 14, cursor: "pointer", marginBottom: 12, display: "inline-flex", alignItems: "center", gap: 6 }}>
-              <ArrowRight size={14} strokeWidth={2} /> Back to sections
-            </button>
+          <section className="card" style={{ padding: 24 }}>
             <SettingsPanel />
           </section>
         )}
       </main>
 
-      <footer style={{ padding: "18px 24px", fontSize: 12, color: INK_SOFT, borderTop: `1px solid ${BORDER}`, marginTop: 24, background: "#f4efea" }}>
+      <footer style={{ padding: "16px 24px", fontSize: 12, color: "var(--color-ink-soft)", borderTop: "1px solid var(--color-line)", marginTop: 24, background: "#f4efea" }}>
         (970) 874-7689 · 551 W Fifth St, Delta, CO · Prices and feed names are placeholders
       </footer>
     </div>
