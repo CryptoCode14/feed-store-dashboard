@@ -294,8 +294,9 @@ body {
 }
 
 .tag-tv {
-  font-size: 22px;
-  padding: 8px 18px;
+  /* TV is a glance screen (~40 in, read from 3-5 m): no text under 48px. */
+  font-size: 48px;
+  padding: 12px 28px;
 }
 
 .tag-delivery {
@@ -490,7 +491,7 @@ body {
 }
 
 .empty-state.tv {
-  font-size: 28px;
+  font-size: 48px;
   font-weight: 400;
   padding: 48px 24px;
 }

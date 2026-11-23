@@ -4,13 +4,21 @@ Run:  python3 -m unittest discover -s tests -v
 Covers the rules in telegram/parser.py and lib/voice.ts (same rules, same
 words): ambiguous sixteen/sixty pairs are flagged, never guessed — the
 choice the user taps/sends is the number that gets used.
+Also covers the Pi local API capture/delete/re-chain endpoint:
+Customer 16 three captures (nets 130/145/125, total 400), delete the
+middle capture -> re-chained net 270, and a re-capture after a delete
+must still pass the #11 gate (full must be above the new last weight).
 """
 
 import asyncio
+import json
 import os
 import sys
 import tempfile
+import threading
 import unittest
+from http.client import HTTPConnection
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -18,7 +26,7 @@ sys.path.insert(0, str(REPO / "telegram"))
 sys.path.insert(0, str(REPO / "pi"))
 
 from parser import net_weight, parse_command  # noqa: E402
-from local_api import parse_scale_line  # noqa: E402
+from local_api import parse_scale_line, Handler  # noqa: E402
 
 
 class TestParseCommand(unittest.TestCase):
@@ -208,15 +216,7 @@ class TestAmbiguousFlow(unittest.IsolatedAsyncioTestCase):
 class TestLocalApiCapture(unittest.TestCase):
     """POST /api/capture: a tare with no feed must not print 'None'."""
 
-    def test_tare_without_feed_has_no_none_in_reply(self):
-        import json
-        import tempfile
-        import threading
-        from http.client import HTTPConnection
-        from local_api import Handler
-        from http.server import ThreadingHTTPServer
-
-        # Keep the test off the Pi's real DB path (/opt/feedstore/…).
+    def _start_server(self):
         import local_api
 
         with tempfile.TemporaryDirectory() as td:
@@ -224,36 +224,30 @@ class TestLocalApiCapture(unittest.TestCase):
             server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
             port = server.server_address[1]
             threading.Thread(target=server.serve_forever, daemon=True).start()
-            try:
-                local_api._latest["weight_lb"] = 210.0
-                local_api._latest["stable"] = True
-                local_api._latest["updated_at"] = __import__("time").time()
-                conn = HTTPConnection("127.0.0.1", port, timeout=5)
-                conn.request(
-                    "POST",
-                    "/api/capture",
-                    body=json.dumps({"text": "customer 16 tare"}),
-                    headers={"Content-Type": "application/json"},
-                )
-                resp = conn.getresponse()
-                data = json.loads(resp.read())
-                self.assertIn("reply", data)
-                self.assertNotIn("None", data["reply"])
-                self.assertIn("Tare saved for Customer 16", data["reply"])
-            finally:
-                server.shutdown()
+            return server, port, local_api
+
+    def test_tare_without_feed_has_no_none_in_reply(self):
+        server, port, local_api = self._start_server()
+        try:
+            local_api._latest["weight_lb"] = 210.0
+            local_api._latest["stable"] = True
+            local_api._latest["updated_at"] = __import__("time").time()
+            conn = HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.request(
+                "POST",
+                "/api/capture",
+                body=json.dumps({"text": "customer 16 tare"}),
+                headers={"Content-Type": "application/json"},
+            )
+            resp = conn.getresponse()
+            data = json.loads(resp.read())
+            self.assertIn("reply", data)
+            self.assertNotIn("None", data["reply"])
+            self.assertIn("Tare saved for Customer 16", data["reply"])
+        finally:
+            server.shutdown()
 
     def test_db_error_returns_500_not_a_dropped_connection(self):
-        # A DB path that cannot be opened (parent is a file, not a dir)
-        # must get an HTTP 500 with a plain-words error, not a dropped
-        # connection with no response.
-        import json
-        import tempfile
-        import threading
-        from http.client import HTTPConnection
-        from local_api import Handler
-        from http.server import ThreadingHTTPServer
-
         import local_api
 
         with tempfile.TemporaryDirectory() as td:
@@ -281,6 +275,97 @@ class TestLocalApiCapture(unittest.TestCase):
                 self.assertIn("database", data["error"])
             finally:
                 server.shutdown()
+
+
+class TestLocalApiDeleteRechain(unittest.TestCase):
+    """DELETE /api/capture: Customer 16 re-chain coverage on the Pi.
+
+    Three captures (nets 130/145/125, total 400), delete the middle
+    capture -> Feed 9 re-nets to 270 (610 - 340), last_weight stays 610,
+    and a re-capture after delete still passes the #11 gate.
+    """
+
+    def _start_server(self):
+        import local_api
+
+        with tempfile.TemporaryDirectory() as td:
+            local_api.DB_PATH = str(Path(td) / "chain.db")
+            server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+            port = server.server_address[1]
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            return server, port, local_api
+
+    def _capture(self, port, local_api, text, weight, stable=True):
+        local_api._latest["weight_lb"] = weight
+        local_api._latest["stable"] = stable
+        local_api._latest["updated_at"] = __import__("time").time()
+        conn = HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request(
+            "POST",
+            "/api/capture",
+            body=json.dumps({"text": text}),
+            headers={"Content-Type": "application/json"},
+        )
+        resp = conn.getresponse()
+        return json.loads(resp.read())
+
+    def _delete(self, port, local_api, customer_number, feed_number):
+        conn = HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request(
+            "DELETE",
+            "/api/capture",
+            body=json.dumps({"customer_number": customer_number, "feed_number": feed_number}),
+            headers={"Content-Type": "application/json"},
+        )
+        resp = conn.getresponse()
+        return resp.status, json.loads(resp.read())
+
+    def test_customer_16_delete_middle_rechains_to_270(self):
+        server, port, local_api = self._start_server()
+        try:
+            # Tare 210, then 340/485/610 -> nets 130/145/125, total 400.
+            self._capture(port, local_api, "customer 16 tare", 210)
+            r1 = self._capture(port, local_api, "customer 16 feed 7 capture", 340)
+            r2 = self._capture(port, local_api, "customer 16 feed 8 capture", 485)
+            r3 = self._capture(port, local_api, "customer 16 feed 9 capture", 610)
+            self.assertEqual(r1["net_lb"], 130)
+            self.assertEqual(r2["net_lb"], 145)
+            self.assertEqual(r3["net_lb"], 125)
+
+            # Delete the middle capture (Feed 8).
+            status, data = self._delete(port, local_api, 16, 8)
+            self.assertEqual(status, 200)
+            self.assertEqual(data["remaining"], 2)
+            self.assertEqual(data["total_net_lb"], 400)
+
+            # Feed 9 re-nets to 270 (610 - 340), last_weight stays 610.
+            import sqlite3
+            conn = sqlite3.connect(local_api.DB_PATH)
+            row = conn.execute(
+                "SELECT net, tare, full_weight FROM captures WHERE customer_number = 16 AND feed_number = 9"
+            ).fetchone()
+            conn.close()
+            self.assertIsNotNone(row)
+            self.assertEqual(row[0], 270)
+            self.assertEqual(row[1], 340)
+            self.assertEqual(row[2], 610)
+            conn2 = sqlite3.connect(local_api.DB_PATH)
+            lw = conn2.execute(
+                "SELECT last_weight FROM last_weight WHERE customer_number = 16"
+            ).fetchone()
+            conn2.close()
+            self.assertEqual(lw[0], 610)
+
+            # Re-capture after delete must still pass the #11 gate:
+            # full must be above the new last weight (610). 620 is OK.
+            r4 = self._capture(port, local_api, "customer 16 feed 10 capture", 620)
+            self.assertEqual(r4["net_lb"], 10)
+            # And a full at or below 610 is rejected.
+            r5 = self._capture(port, local_api, "customer 16 feed 11 capture", 610)
+            self.assertIn("error", r5)
+            self.assertIn("not above the last weight", r5["error"])
+        finally:
+            server.shutdown()
 
 
 if __name__ == "__main__":

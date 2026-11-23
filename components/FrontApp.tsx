@@ -2,43 +2,43 @@
 
 import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
-import { Plus, Truck, Undo2, Trash2 } from "lucide-react";
+import { Plus, Truck, Undo2, Trash2, X } from "lucide-react";
 import { useStore } from "../lib/store";
-import { Order, money, feedName, feedPrice } from "../lib/data";
-import { netWeight, validateFullWeight } from "../lib/voice";
+import { Order, money, feedName, feedPrice, CUSTOMER_16_CAPTURE } from "../lib/data";
 import VoiceEntry from "./VoiceEntry";
 import SettingsPanel from "./SettingsPanel";
 
 export default function FrontApp() {
   const store = useStore();
-  const [activeSection, setActiveSection] = useState<"orders" | "weigh" | "scheduled" | "settings">("orders");
+  const [activeSection, setActiveSection] = useState<"orders" | "scheduled" | "settings" | "weighins">("orders");
   const searchParams = useSearchParams();
 
-  // Deep link: ?section=weigh|scheduled|settings (kiosk links, screenshots).
+  // Deep link: ?section=scheduled|settings|orders (kiosk links, screenshots).
+  // ?section=weigh is gone — the front cannot weigh.
   useEffect(() => {
     const s = searchParams.get("section");
-    if (s === "weigh" || s === "scheduled" || s === "settings" || s === "orders") {
+    if (s === "orders" || s === "scheduled" || s === "settings") {
       setActiveSection(s);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
+
+  // Demo hook: ?demoWeigh=<customerNumber> replays that customer's captures
+  // from the back as if they just arrived. DEMO/TEST ONLY — not a production
+  // feature. Customer 16 captures per lib/data.ts terminology sheet.
+  useEffect(() => {
+    const demo = searchParams.get("demoWeigh");
+    if (!demo) return;
+    const cust = parseInt(demo, 10);
+    if (!Number.isNaN(cust) && cust === CUSTOMER_16_CAPTURE.customerNumber) {
+      store.receiveWeighResult(cust, CUSTOMER_16_CAPTURE.captures);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
+
   const [form, setForm] = useState({ customerNumber: "", customerName: "", delivery: false as boolean, lines: [{ feed: "", qty: "" }] });
   const [formError, setFormError] = useState<string | null>(null);
   const [sentCard, setSentCard] = useState<string | null>(null);
-
-  const [weigh, setWeigh] = useState({ customerNumber: "", feedNumber: "", handWeight: "", scaleWeight: "210" });
-  const [weighError, setWeighError] = useState<string | null>(null);
-  // tareLb is the empty-pallet weight the nets are chained from — it must
-  // survive undos and deletes, so it lives on the record, not in a field
-  // that captures overwrite. lines are never mutated in place: every
-  // capture/undo/delete builds a new array, so React sees the change.
-  const [weighRecords, setWeighRecords] = useState<Record<number, { tareLb: number; lastWeight: number; lines: { feed: number; full: number; net: number }[] }>>({});
-  const [exampleQueue, setExampleQueue] = useState<{ feed: number; full: number }[]>([]);
-
-  const confirmCancelIndex = useState<number | null>(null);
-  const [confirmCancel, setConfirmCancel] = confirmCancelIndex;
-
-  const currentRecord = weigh.customerNumber ? weighRecords[parseInt(weigh.customerNumber, 10)] : undefined;
 
   const priceForFeed = (feedNumber: number): number => {
     const stored = store.feeds.find((f) => f.feedNumber === feedNumber);
@@ -90,99 +90,9 @@ export default function FrontApp() {
     setTimeout(() => setSentCard(null), 4000);
   };
 
-  // Re-chain nets from the tare after a line is removed: Net = Full -
-  // the previous line's Full (or the tare for the first line).
-  const rechained = (tareLb: number, lines: { feed: number; full: number; net: number }[]) => {
-    let last = tareLb;
-    return lines.map((l) => {
-      const net = netWeight(l.full, last);
-      last = l.full;
-      return { ...l, net };
-    });
-  };
-
-  const saveTare = () => {
-    const cust = parseInt(weigh.customerNumber, 10);
-    if (!weigh.customerNumber) { setWeighError("Which customer?"); return; }
-    if (!weigh.scaleWeight) { setWeighError("Enter a weight first."); return; }
-    setWeighError(null);
-    const tare = parseFloat(weigh.scaleWeight);
-    // A fresh tare starts a fresh chain — old lines were netted against
-    // the old tare and would be wrong now.
-    setWeighRecords((prev) => ({
-      ...prev,
-      [cust]: { tareLb: tare, lastWeight: tare, lines: [] },
-    }));
-  };
-
-  const captureFull = () => {
-    const cust = parseInt(weigh.customerNumber, 10);
-    if (!weigh.customerNumber) { setWeighError("Which customer?"); return; }
-    if (!weigh.feedNumber) { setWeighError("Which feed?"); return; }
-    const record = weighRecords[cust];
-    if (!record) { setWeighError("Save the tare first — put the empty pallet on the scale."); return; }
-    const full = parseFloat(weigh.handWeight || weigh.scaleWeight);
-    if (!full) { setWeighError("Enter a full weight first."); return; }
-    setWeighError(null);
-    const gate = validateFullWeight(full, record.lastWeight);
-    if (gate) { setWeighError(gate); return; }
-    const net = netWeight(full, record.lastWeight);
-    setWeighRecords((prev) => {
-      const rec = prev[cust];
-      if (!rec) return prev;
-      return {
-        ...prev,
-        [cust]: {
-          ...rec,
-          lines: [...rec.lines, { feed: parseInt(weigh.feedNumber, 10), full, net }],
-          lastWeight: full,
-        },
-      };
-    });
-    setWeigh((prev) => ({ ...prev, handWeight: "" }));
-    if (exampleQueue.length > 0) {
-      const nextQueue = exampleQueue.slice(1);
-      setExampleQueue(nextQueue);
-      if (nextQueue.length > 0) setWeigh((prev) => ({ ...prev, feedNumber: String(nextQueue[0].feed), handWeight: String(nextQueue[0].full) }));
-    }
-  };
-
-  const undoCapture = () => {
-    const cust = parseInt(weigh.customerNumber, 10);
-    const record = weighRecords[cust];
-    if (!record || record.lines.length === 0) return;
-    setWeighRecords((prev) => {
-      const rec = prev[cust];
-      if (!rec || rec.lines.length === 0) return prev;
-      const lines = rec.lines.slice(0, -1);
-      return {
-        ...prev,
-        [cust]: {
-          ...rec,
-          lines,
-          lastWeight: lines.length > 0 ? lines[lines.length - 1].full : rec.tareLb,
-        },
-      };
-    });
-  };
-
-  const runCustomer16Example = () => {
-    setWeigh((prev) => ({ ...prev, customerNumber: "16", feedNumber: "7", handWeight: "340", scaleWeight: "210" }));
-    setWeighRecords((prev) => ({ ...prev, 16: { tareLb: 210, lastWeight: 210, lines: [] } }));
-    // Terminology sheet: Feed 7 → 340, Feed 8 → 485, Feed 9 → 610.
-    // The queue carries the feed with the weight so each capture
-    // advances to the right feed instead of repeating Feed 7.
-    setExampleQueue([
-      { feed: 7, full: 340 },
-      { feed: 8, full: 485 },
-      { feed: 9, full: 610 },
-    ]);
-  };
-
-  const totalWeighLb = currentRecord ? currentRecord.lines.reduce((sum, line) => sum + line.net, 0) : 0;
-
   const moveScheduled = (id: string) => store.moveScheduledToBoard(id);
   const startCancel = (index: number) => setConfirmCancel(index);
+  const [confirmCancel, setConfirmCancel] = useState<number | null>(null);
   const doCancel = () => {
     if (confirmCancel === null) return;
     const scheduled = store.scheduled;
@@ -190,7 +100,18 @@ export default function FrontApp() {
     setConfirmCancel(null);
   };
 
-  const weighStep = currentRecord ? (currentRecord.lines.length > 0 ? 3 : 2) : 1;
+  const dismissNotification = (id: string) => store.dismissNotification(id);
+
+  const orderForNotification = (customerNumber: number) => store.orders.find((o) => o.customerNumber === customerNumber);
+
+  const notificationName = (customerNumber: number): string => {
+    const order = orderForNotification(customerNumber);
+    const name = order?.customerName;
+    if (name && name !== `Customer ${customerNumber}`) {
+      return `${name} #${customerNumber}`;
+    }
+    return `Customer ${customerNumber}`;
+  };
 
   return (
     <div className="min-h-screen bg-paper text-ink font-sans antialiased">
@@ -213,11 +134,55 @@ export default function FrontApp() {
         )}
       </header>
 
+      {/* Incoming weigh notification — impossible to miss, never blocks the next order. */}
+      {store.notifications.length > 0 && (
+        <div style={{ position: "sticky", top: 0, zIndex: 1000, display: "flex", flexDirection: "column", gap: 10 }}>
+          {store.notifications.map((n) => {
+            const order = orderForNotification(n.customerNumber);
+            return (
+              <div key={n.id} className="card" style={{ padding: 20, borderLeft: "6px solid #862835", background: "#FAF7F2", boxShadow: "0 10px 25px rgba(0,0,0,0.15)", margin: "12px 16px 0 16px" }}>
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+                  <div style={{ fontSize: 18, fontWeight: 700, color: "var(--color-ink)" }}>
+                    Weigh-in ready — {notificationName(n.customerNumber)}
+                  </div>
+                  <button
+                    className="icon-btn"
+                    aria-label="Dismiss notification"
+                    onClick={() => dismissNotification(n.id)}
+                    style={{ padding: 4 }}
+                  >
+                    <X size={18} strokeWidth={2} />
+                  </button>
+                </div>
+                <div style={{ marginTop: 10, fontSize: 15, color: "var(--color-ink-soft)" }}>
+                  {n.lines.map((line) => (
+                    <div key={`${n.id}-${line.feedNumber}`} style={{ marginBottom: 6 }}>
+                      {feedName(line.feedNumber)} — {line.netLb} lbs
+                    </div>
+                  ))}
+                  {n.lines.length > 0 && (
+                    <div style={{ marginTop: 6, fontWeight: 700, color: "var(--color-ink)" }}>
+                      Total feed so far: {n.lines.reduce((s, l) => s + l.netLb, 0)} lbs
+                    </div>
+                  )}
+                </div>
+                {order && (
+                  <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid var(--color-line)", fontSize: 13, color: "var(--color-ink-soft)" }}>
+                    Captured lines are also on the Weigh-ins tab.
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+
       <main className="max-w-[1180px] mx-auto" style={{ padding: 24, display: "grid", gridTemplateColumns: "1fr", gap: 16 }}>
         <div className="seg" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          {["orders", "weigh", "scheduled", "settings"].map((key) => {
+          {["orders", "scheduled", "weighins", "settings"].map((key) => {
             const active = activeSection === key;
-            const labels: Record<string, string> = { orders: "New order", weigh: "Weigh it", scheduled: "Scheduled", settings: "Settings" };
+            const labels: Record<string, string> = { orders: "New order", scheduled: "Scheduled", weighins: "Weigh-ins", settings: "Settings" };
             return (
               <button
                 key={key}
@@ -338,126 +303,6 @@ export default function FrontApp() {
           </section>
         )}
 
-        {activeSection === "weigh" && (
-          <section className="card" style={{ padding: 24 }}>
-            <h2 className="font-sans text-[24px] font-bold" style={{ margin: "0 0 16px" }}>Weigh it</h2>
-            <div style={{ display: "flex", gap: 8, marginBottom: 20 }}>
-              {[1, 2, 3].map((step) => (
-                <div key={step} style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                  <span style={{ width: 28, height: 28, borderRadius: 14, background: weighStep >= step ? "#862835" : "#E3DCD6", color: "#ffffff", fontSize: 13, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center" }}>{step}</span>
-                  <span style={{ fontSize: 13, color: weighStep >= step ? "#2B2622" : "#5A534C", fontWeight: weighStep >= step ? 600 : 400 }}>
-                    {step === 1 ? "Customer + feed" : step === 2 ? "Save tare" : "Capture full weights"}
-                  </span>
-                </div>
-              ))}
-            </div>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 16 }}>
-              <div>
-                <label className="field-label">Customer number</label>
-                <input className="input"
-                  type="number"
-                  value={weigh.customerNumber}
-                  onChange={(e) => setWeigh((prev) => ({ ...prev, customerNumber: e.target.value }))}
-                />
-              </div>
-              <div>
-                <label className="field-label">Feed number</label>
-                <input className="input"
-                  type="number"
-                  value={weigh.feedNumber}
-                  onChange={(e) => setWeigh((prev) => ({ ...prev, feedNumber: e.target.value }))}
-                />
-              </div>
-            </div>
-            <div style={{ marginBottom: 16, background: "#FAF7F2", border: "1px solid var(--color-line)", borderRadius: 8, padding: "24px", textAlign: "center" }}>
-              <label className="field-label" style={{ display: "block", textAlign: "center", fontSize: 14, color: "var(--color-ink-soft)", marginBottom: 8 }}>Live weight</label>
-              <span style={{ fontSize: 96, fontWeight: 700, fontVariantNumeric: "tabular-nums", color: "var(--color-ink)", fontFamily: "Roboto Slab, serif" }}>{weigh.scaleWeight}</span>
-              <span style={{ fontSize: 32, fontWeight: 500, color: "var(--color-taupe)", marginLeft: 8 }}>lbs</span>
-              <p style={{ marginTop: 10, fontSize: 13, color: "var(--color-ink-soft)" }}>From the scale — or type it by hand below</p>
-            </div>
-            <div style={{ marginBottom: 16 }}>
-              <label className="field-label">Enter weight by hand</label>
-              <input className="input"
-                type="number"
-                value={weigh.handWeight}
-                onChange={(e) => setWeigh((prev) => ({ ...prev, handWeight: e.target.value }))}
-              />
-            </div>
-            {weighError && <p style={{ color: "var(--color-danger)", fontSize: 13, marginBottom: 12 }}>{weighError}</p>}
-            <div style={{ display: "flex", gap: 10, marginBottom: 20 }}>
-              <button
-                className="btn btn-secondary btn-lg"
-                onClick={saveTare}
-                disabled={!weigh.customerNumber}
-                style={{ flex: 1, height: 64 }}
-              >
-                Save tare
-              </button>
-              <button
-                className="btn btn-primary btn-lg"
-                onClick={captureFull}
-                disabled={!currentRecord}
-                style={{ flex: 1, height: 64, opacity: currentRecord ? 1 : 0.5 }}
-              >
-                Capture full weight
-              </button>
-            </div>
-            {!currentRecord && <p style={{ fontSize: 13, color: "var(--color-ink-soft)", marginBottom: 16 }}>Save the tare first — put the empty pallet on the scale.</p>}
-            <button
-              className="link-quiet"
-              onClick={runCustomer16Example}
-              style={{ marginBottom: 16 }}
-            >
-              → Try the Customer 16 example
-            </button>
-            {currentRecord && currentRecord.lines.length > 0 && (
-              <div style={{ marginBottom: 16 }}>
-                <h3 style={{ fontSize: 15, fontWeight: 600, margin: "0 0 8px", color: "var(--color-ink)" }}>Captured for customer {weigh.customerNumber}</h3>
-                {currentRecord.lines.map((line, index) => (
-                  <div key={index} style={{ display: "flex", justifyContent: "space-between", padding: "10px 0", fontSize: 15, color: "var(--color-ink)", borderBottom: "1px solid var(--color-line)" }}>
-                    <div style={{ fontSize: 14, color: "var(--color-ink-soft)" }}>Feed {line.feed}</div>
-                    <span className="tnum" style={{ fontSize: 14, color: "var(--color-ink-soft)" }}>Full Weight {line.full} lbs, Net {line.net} lbs</span>
-                    <button
-                      className="icon-btn"
-                      aria-label={`Delete Feed ${line.feed} capture`}
-                      style={{ color: "var(--color-danger)" }}
-                      onClick={() => {
-                        const cust = parseInt(weigh.customerNumber, 10);
-                        setWeighRecords((prev) => {
-                          const rec = prev[cust];
-                          if (!rec) return prev;
-                          // Never mutate in place: drop the line, re-chain
-                          // the nets from the tare, and point lastWeight at
-                          // the new last capture (or the tare, if none left).
-                          const lines = rechained(rec.tareLb, rec.lines.filter((_, i) => i !== index));
-                          return {
-                            ...prev,
-                            [cust]: {
-                              ...rec,
-                              lines,
-                              lastWeight: lines.length > 0 ? lines[lines.length - 1].full : rec.tareLb,
-                            },
-                          };
-                        });
-                      }}
-                    >
-                      <Trash2 size={14} strokeWidth={2} />
-                    </button>
-                  </div>
-                ))}
-                <button className="link-quiet" onClick={undoCapture} style={{ marginTop: 8 }}>
-                  <Undo2 size={14} strokeWidth={2} /> Undo last capture
-                </button>
-              </div>
-            )}
-            <div className="summary-row" style={{ paddingTop: 12, borderTop: "1px solid var(--color-line)", fontSize: 17, fontWeight: 700, color: "var(--color-ink)" }}>
-              <span>Total feed so far</span>
-              <span className="tnum">{totalWeighLb} lbs</span>
-            </div>
-            <p style={{ marginTop: 12, fontSize: 13, color: "var(--color-ink-soft)" }}>Scale not connected in this demo — type the weight by hand. On the Pi it reads from the scale.</p>
-          </section>
-        )}
-
         {activeSection === "scheduled" && (
           <section className="card" style={{ padding: 24 }}>
             <h2 className="font-sans text-[24px] font-bold" style={{ margin: "0 0 16px" }}>Scheduled deliveries</h2>
@@ -503,6 +348,56 @@ export default function FrontApp() {
           </section>
         )}
 
+        {activeSection === "weighins" && (
+          <section className="card" style={{ padding: 24 }}>
+            <h2 className="font-sans text-[24px] font-bold" style={{ margin: "0 0 16px" }}>Weigh-ins</h2>
+            <p style={{ fontSize: 14, color: "var(--color-ink-soft)", margin: "0 0 16px" }}>Read-only view of captured weigh results per customer.</p>
+            {store.orders.length === 0 ? (
+              <div className="empty-state">
+                No orders yet.
+              </div>
+            ) : (
+              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                {store.orders.map((order) => {
+                  // Captured lines live ON THE ORDER (receiveWeighResult writes
+                  // them there), not in the notification: dismissing the banner
+                  // must not wipe the per-customer view. An order counts as
+                  // weighed when the back has sent a net for it.
+                  const hasCapture = order.netLb !== undefined && order.netLb > 0;
+                  const displayName = order.customerName === `Customer ${order.customerNumber}` ? `Customer ${order.customerNumber}` : `${order.customerName} #${order.customerNumber}`;
+                  return (
+                    <div key={order.id} className="card" style={{ padding: 16, display: "grid", gridTemplateColumns: "1fr auto", gap: 16, alignItems: "start" }}>
+                      <div>
+                        <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+                          <div style={{ fontWeight: 700, fontSize: 15, color: "var(--color-ink)" }}>{displayName}</div>
+                          {hasCapture && <span className="tag" style={{ background: "#FAF7F2", border: "1px solid var(--color-line)", color: "#862835" }}>WEIGHED</span>}
+                        </div>
+                        <div style={{ marginTop: 10, fontSize: 13, color: "var(--color-ink-soft)" }}>
+                          {order.lines.map((line) => (
+                            <div key={`${line.feedNumber}`} style={{ marginBottom: 4 }}>
+                              {feedName(line.feedNumber)} — {line.qtyLb} lbs
+                            </div>
+                          ))}
+                          {hasCapture && (
+                            <div style={{ marginTop: 6, fontWeight: 700, color: "var(--color-ink)" }}>
+                              Total feed so far: {order.netLb} lbs
+                            </div>
+                          )}
+                        </div>
+                        {!hasCapture && (
+                          <div style={{ marginTop: 10, fontSize: 13, color: "var(--color-ink-soft)" }}>
+                            Waiting on the back - no weigh-in yet.
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+
         {activeSection === "settings" && (
           <section className="card" style={{ padding: 24 }}>
             <SettingsPanel />
@@ -511,8 +406,9 @@ export default function FrontApp() {
       </main>
 
       <footer style={{ padding: "16px 24px", fontSize: 12, color: "var(--color-ink-soft)", borderTop: "1px solid var(--color-line)", marginTop: 24, background: "#f4efea" }}>
-        (970) 874-7689 · 551 W Fifth St, Delta, CO · Prices and feed names are placeholders
+        (970) 874-7689 · 551 W Fifth St, Delta, CO · Prices and feed names are placeholders · <a href="/privacy" style={{ color: "inherit", textDecoration: "underline" }}>Privacy</a>
       </footer>
     </div>
   );
 }
+

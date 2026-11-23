@@ -20,6 +20,14 @@ function formatMoney(cents: number): string {
   return money(cents)
 }
 
+function orderDisplayName(order: Order): string {
+  const name = order.customerName
+  if (name && name !== `Customer ${order.customerNumber}`) {
+    return `${name} #${order.customerNumber}`
+  }
+  return `Customer ${order.customerNumber}`
+}
+
 export default function PhoneRemote() {
   const store = useStore()
 
@@ -56,13 +64,13 @@ export default function PhoneRemote() {
           <div className="card" style={{ padding: 16 }}>
             <div className="flex items-center justify-between">
               <div className="flex flex-col">
-                <span className="tnum text-2xl font-bold text-ink">{waiting.length}</span>
-                <span className="text-[13px] font-label text-ink-soft uppercase">waiting</span>
+                <span className="tnum text-2xl font-bold text-ink">{waiting.length + ready.length}</span>
+                <span className="text-[13px] font-label text-ink-soft uppercase">to pull</span>
               </div>
               <div className="w-[1px] h-12 bg-line mx-4" />
               <div className="flex flex-col">
-                <span className="tnum text-2xl font-bold text-ink">{ready.length}</span>
-                <span className="text-[13px] font-label text-ink-soft uppercase">ready</span>
+                <span className="tnum text-2xl font-bold text-ink">{done.length}</span>
+                <span className="text-[13px] font-label text-ink-soft uppercase">done</span>
               </div>
             </div>
             {store.lastDone && (
@@ -73,26 +81,26 @@ export default function PhoneRemote() {
                   style={{ height: 56, whiteSpace: "normal", textAlign: "left" }}
                 >
                   <Undo2 className="w-4 h-4 text-ink" />
-                  Undo: Customer {store.lastDone.customerNumber} marked done by mistake?
+                  Undo: {orderDisplayName(store.lastDone)} marked done by mistake?
                 </button>
               </div>
             )}
           </div>
         </section>
 
-        {/* Incoming orders */}
+        {/* To Pull orders */}
         <section className="mt-6">
-          <h2 className="text-lg font-bold text-ink mb-3">Incoming orders</h2>
+          <h2 className="text-lg font-bold text-ink mb-3">To Pull</h2>
           {waiting.length === 0 ? (
             <div className="empty-state" style={{ padding: 24 }}>
-              No incoming orders.
+              No orders to pull.
             </div>
           ) : (
             waiting.map(order => (
               <article key={order.id} className="card mb-3" style={{ padding: 16 }}>
                 <div className="flex justify-between items-start mb-2">
                   <div>
-                    <span className="text-[18px] font-bold text-ink">Customer {order.customerNumber}</span>
+                    <span className="text-[18px] font-bold text-ink">{orderDisplayName(order)}</span>
                   </div>
                 </div>
                 <p className="text-[15px] text-ink-soft mb-2">
@@ -123,11 +131,11 @@ export default function PhoneRemote() {
                   className="btn btn-primary w-full"
                   style={{ height: 64 }}
                 >
-                  {order.status === 'weighing' ? 'Mark weighed & done' : 'Mark done'}
+                  Mark done
                 </button>
                 {store.lastDone?.id === order.id && (
                   <div className="mt-3 card" style={{ borderLeft: '6px solid var(--color-success)', borderRadius: 8, padding: 16 }}>
-                    <p className="text-sm text-success">Marked done &mdash; Customer {order.customerNumber}. Undo?</p>
+                    <p className="text-sm text-success">Marked done &mdash; {orderDisplayName(order)}. Undo?</p>
                     <button
                       onClick={handleUndo}
                       className="link-quiet"
@@ -141,9 +149,9 @@ export default function PhoneRemote() {
           )}
         </section>
 
-        {/* Completed orders */}
+        {/* Done orders */}
         <section className="mt-6">
-          <h2 className="text-lg font-bold text-ink mb-3">Completed</h2>
+          <h2 className="text-lg font-bold text-ink mb-3">Done</h2>
           {done.length === 0 ? (
             <div className="empty-state" style={{ padding: 24 }}>
               Nothing done yet today.
@@ -154,7 +162,7 @@ export default function PhoneRemote() {
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <CheckCircle2 className="w-4 h-4 text-success" />
-                    <span className="text-ink">Customer {order.customerNumber} &middot; {orderTotalLb(order)} lbs &middot; done {order.doneMinAgo ?? 0} min ago</span>
+                    <span className="text-ink">{orderDisplayName(order)} &middot; {orderTotalLb(order)} lbs &middot; done {order.doneMinAgo ?? 0} min ago</span>
                   </div>
                   <button
                     onClick={() => handleBringBack(order.id)}
@@ -171,7 +179,7 @@ export default function PhoneRemote() {
 
         {/* Ready now */}
         <section className="mt-6">
-          <h2 className="text-lg font-bold text-ink mb-3">Ready now</h2>
+          <h2 className="text-lg font-bold text-ink mb-3">Done</h2>
           {ready.length === 0 ? (
             <div className="empty-state" style={{ padding: 24 }}>
               No orders ready.
@@ -180,7 +188,7 @@ export default function PhoneRemote() {
             ready.map(order => (
               <article key={order.id} className="card mb-3" style={{ padding: 16, borderLeft: '6px solid #2E7D32' }}>
                 <div className="flex justify-between items-start mb-2">
-                  <span className="text-[18px] font-bold text-ink">Customer {order.customerNumber}</span>
+                  <span className="text-[18px] font-bold text-ink">{orderDisplayName(order)}</span>
                   <PackageCheck className="w-4 h-4 text-success" />
                 </div>
                 <p className="text-[15px] text-ink-soft mb-3">
@@ -202,8 +210,10 @@ export default function PhoneRemote() {
         <footer className="mt-8 text-center">
           <p className="text-[12px] text-ink-soft mb-2">Changes here update the TV board right away.</p>
           <p className="text-[12px] text-ink">(970) 874-7689 &middot; 551 W Fifth St, Delta, CO</p>
+          <p className="text-[12px] text-ink-soft mt-2"><a href="/privacy" className="link-quiet">Privacy</a></p>
         </footer>
       </div>
     </div>
   )
 }
+

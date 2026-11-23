@@ -85,23 +85,18 @@ grant select on feeds to anon;
 grant select, insert, update, delete on feeds to authenticated;
 grant all on feeds to service_role;
 
-grant select on orders to anon;
 grant select, insert, update, delete on orders to authenticated;
 grant all on orders to service_role;
 
-grant select on order_lines to anon;
 grant select, insert, update, delete on order_lines to authenticated;
 grant all on order_lines to service_role;
 
-grant select on captures to anon;
 grant select, insert, update, delete on captures to authenticated;
 grant all on captures to service_role;
 
-grant select on last_weights to anon;
 grant select, insert, update, delete on last_weights to authenticated;
 grant all on last_weights to service_role;
 
-grant select on settings to anon;
 grant select, insert, update, delete on settings to authenticated;
 grant all on settings to service_role;
 
@@ -113,16 +108,12 @@ alter table captures enable row level security;
 alter table last_weights enable row level security;
 alter table settings enable row level security;
 
--- Policies: single-tenant local-first store, no per-tenant isolation yet
+-- Policies: anon reads the feed list only. This is the go-live standard for
+-- a single-tenant store with no per-tenant isolation yet.
 create policy "feeds select anon" on feeds for select to anon using (true);
 create policy "feeds all authenticated" on feeds for all to authenticated using (true) with check (true);
-create policy "orders select anon" on orders for select to anon using (true);
 create policy "orders all authenticated" on orders for all to authenticated using (true) with check (true);
-create policy "order_lines select anon" on order_lines for select to anon using (true);
 create policy "order_lines all authenticated" on order_lines for all to authenticated using (true) with check (true);
-create policy "captures select anon" on captures for select to anon using (true);
 create policy "captures all authenticated" on captures for all to authenticated using (true) with check (true);
-create policy "last_weights select anon" on last_weights for select to anon using (true);
 create policy "last_weights all authenticated" on last_weights for all to authenticated using (true) with check (true);
-create policy "settings select anon" on settings for select to anon using (true);
 create policy "settings all authenticated" on settings for all to authenticated using (true) with check (true);
