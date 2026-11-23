@@ -118,7 +118,7 @@ export default function FrontApp() {
       <header className="bg-night text-paper" style={{ padding: "16px 24px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "16px" }}>
         <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
           <img src="/brand-logo.png" alt="West Slope Farm & Ranch" style={{ height: 56, width: "auto", display: "block" }} />
-          <span className="tag" style={{ borderColor: "currentColor", background: "transparent", color: "#D6CEC3", fontSize: "13px", padding: "2px 10px", border: "1px solid #B3ABA9" }}>FRONT COUNTER</span>
+          <span className="tag" style={{ borderColor: "currentColor", background: "transparent", color: "#D6CEC3", fontSize: "13px", padding: "2px 10px", border: "2px solid #B3ABA9" }}>FRONT COUNTER</span>
         </div>
         <div className="font-label tnum text-[16px]">
           {new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
@@ -126,7 +126,7 @@ export default function FrontApp() {
         {store.lastDone && (
           <button
             className="btn btn-ghost"
-            style={{ color: "#ffffff", border: "1px solid #3A332D", height: 40, borderRadius: 6 }}
+            style={{ color: "#ffffff", border: "2px solid #3A332D", height: 48, borderRadius: 8 }}
             onClick={() => store.undoLastDone()}
           >
             <Undo2 size={16} strokeWidth={2} /> Undo last done
@@ -167,7 +167,7 @@ export default function FrontApp() {
                   )}
                 </div>
                 {order && (
-                  <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid var(--color-line)", fontSize: 13, color: "var(--color-ink-soft)" }}>
+                  <div style={{ marginTop: 12, paddingTop: 12, borderTop: "2px solid var(--color-line)", fontSize: 13, color: "var(--color-ink-soft)" }}>
                     Captured lines are also on the Weigh-ins tab.
                   </div>
                 )}
@@ -187,7 +187,7 @@ export default function FrontApp() {
               <button
                 key={key}
                 className={`seg-btn ${active ? "active" : ""}`}
-                style={{ flex: 1, minWidth: 0, height: 56 }}
+                style={{ flex: 1, minWidth: 0, height: 64 }}
                 onClick={() => setActiveSection(key as any)}
               >
                 {labels[key]}
@@ -197,7 +197,7 @@ export default function FrontApp() {
         </div>
 
         {activeSection === "orders" && (
-          <section className="card" style={{ padding: 24 }}>
+          <section className="card" style={{ padding: 24, borderLeft: "6px solid #862835" }}>
             <h2 className="font-sans text-[24px] font-bold" style={{ margin: "0 0 16px" }}>New order</h2>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 16 }}>
               <div>
@@ -262,15 +262,15 @@ export default function FrontApp() {
               <span className="font-label" style={{ fontSize: 16 }}>Delivery</span>
               {form.delivery && <span className="tag tag-delivery" style={{ marginLeft: 8 }}>Delivery</span>}
             </div>
-            <div style={{ background: "#FAF7F2", border: "1px solid var(--color-line)", borderRadius: 8, padding: 16, marginBottom: 16 }}>
+            <div style={{ background: "#FAF7F2", border: "2px solid var(--color-line)", borderRadius: 8, padding: 16, marginBottom: 16 }}>
               <VoiceEntry onOrderReady={handleVoiceReady} />
             </div>
             {sentCard && (
-              <div style={{ marginBottom: 16, padding: "12px 16px", background: "#ffffff", border: "1px solid var(--color-line)", borderLeft: "6px solid var(--color-success)", borderRadius: 8, color: "var(--color-success)", fontSize: 16 }}>
+              <div style={{ marginBottom: 16, padding: "12px 16px", background: "#ffffff", border: "2px solid var(--color-line)", borderLeft: "6px solid var(--color-success)", borderRadius: 8, color: "var(--color-success)", fontSize: 16 }}>
                 {sentCard}
               </div>
             )}
-            <div style={{ background: "#FAF7F2", border: "1px solid var(--color-line)", borderRadius: 8, padding: 16, marginBottom: 16 }}>
+            <div style={{ background: "#FAF7F2", border: "2px solid var(--color-line)", borderRadius: 8, padding: 16, marginBottom: 16 }}>
               <div style={{ display: "flex", gap: 12, marginBottom: 12 }}>
                 {form.lines.map((line, index) => {
                   const feedNumber = parseInt(line.feed, 10);
@@ -304,7 +304,7 @@ export default function FrontApp() {
         )}
 
         {activeSection === "scheduled" && (
-          <section className="card" style={{ padding: 24 }}>
+          <section className="card" style={{ padding: 24, borderLeft: "6px solid #862835" }}>
             <h2 className="font-sans text-[24px] font-bold" style={{ margin: "0 0 16px" }}>Scheduled deliveries</h2>
             <p style={{ fontSize: 14, color: "var(--color-ink-soft)", margin: "0 0 16px" }}>Deliveries go out on Tuesday. They show on the board at {store.settings.tuesdayShowTime}.</p>
             {store.scheduled.length === 0 ? (
@@ -314,7 +314,7 @@ export default function FrontApp() {
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                 {store.scheduled.map((order) => (
-                  <div key={order.id} className="card" style={{ padding: 16, display: "grid", gridTemplateColumns: "1fr auto", gap: 16, alignItems: "start" }}>
+                  <div key={order.id} className="card" style={{ padding: 16, display: "grid", gridTemplateColumns: "1fr auto", gap: 16, alignItems: "start", borderLeft: "4px solid #862835" }}>
                     <div>
                       <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
                         <div style={{ fontWeight: 700, fontSize: 15, color: "var(--color-ink)" }}>Customer {order.customerNumber} — {order.customerName}</div>
@@ -349,7 +349,7 @@ export default function FrontApp() {
         )}
 
         {activeSection === "weighins" && (
-          <section className="card" style={{ padding: 24 }}>
+          <section className="card" style={{ padding: 24, borderLeft: "6px solid #862835" }}>
             <h2 className="font-sans text-[24px] font-bold" style={{ margin: "0 0 16px" }}>Weigh-ins</h2>
             <p style={{ fontSize: 14, color: "var(--color-ink-soft)", margin: "0 0 16px" }}>Read-only view of captured weigh results per customer.</p>
             {store.orders.length === 0 ? (
@@ -366,11 +366,11 @@ export default function FrontApp() {
                   const hasCapture = order.netLb !== undefined && order.netLb > 0;
                   const displayName = order.customerName === `Customer ${order.customerNumber}` ? `Customer ${order.customerNumber}` : `${order.customerName} #${order.customerNumber}`;
                   return (
-                    <div key={order.id} className="card" style={{ padding: 16, display: "grid", gridTemplateColumns: "1fr auto", gap: 16, alignItems: "start" }}>
+                    <div key={order.id} className="card" style={{ padding: 16, display: "grid", gridTemplateColumns: "1fr auto", gap: 16, alignItems: "start", borderLeft: "4px solid #862835" }}>
                       <div>
                         <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
                           <div style={{ fontWeight: 700, fontSize: 15, color: "var(--color-ink)" }}>{displayName}</div>
-                          {hasCapture && <span className="tag" style={{ background: "#FAF7F2", border: "1px solid var(--color-line)", color: "#862835" }}>WEIGHED</span>}
+                          {hasCapture && <span className="tag" style={{ background: "#FAF7F2", border: "2px solid var(--color-line)", color: "#862835" }}>WEIGHED</span>}
                         </div>
                         <div style={{ marginTop: 10, fontSize: 13, color: "var(--color-ink-soft)" }}>
                           {order.lines.map((line) => (
@@ -399,16 +399,15 @@ export default function FrontApp() {
         )}
 
         {activeSection === "settings" && (
-          <section className="card" style={{ padding: 24 }}>
+          <section className="card" style={{ padding: 24, borderLeft: "6px solid #862835" }}>
             <SettingsPanel />
           </section>
         )}
       </main>
 
-      <footer style={{ padding: "16px 24px", fontSize: 12, color: "var(--color-ink-soft)", borderTop: "1px solid var(--color-line)", marginTop: 24, background: "#f4efea" }}>
+      <footer style={{ padding: "16px 24px", fontSize: 12, color: "var(--color-ink-soft)", borderTop: "2px solid var(--color-line)", marginTop: 24, background: "#f4efea" }}>
         (970) 874-7689 · 551 W Fifth St, Delta, CO · Prices and feed names are placeholders · <a href="/privacy" style={{ color: "inherit", textDecoration: "underline" }}>Privacy</a>
       </footer>
     </div>
   );
 }
-
