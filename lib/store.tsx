@@ -1,3 +1,4 @@
+
 "use client";
 
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
@@ -69,7 +70,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     } catch {
       /* storage full/blocked: in-memory state still works */
     }
-  }, [orders, scheduled, settings, feeds, hydrated]);
+  }, [orders, scheduled, settings, feeds, lastDone, lastDoneStatus, hydrated]);
 
   const value: Store = useMemo(
     () => ({
@@ -79,21 +80,21 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       feeds,
       lastDone,
       lastDoneStatus,
-      setStatus: (id, status) =>
-        setOrders((prev) => {
-          const target = prev.find((o) => o.id === id);
-          const priorStatus = target ? target.status : null;
-          const next = prev.map((o) => {
+      setStatus: (id, status) => {
+        const target = orders.find((o) => o.id === id);
+        const priorStatus = target ? target.status : null;
+        setOrders((prev) =>
+          prev.map((o) => {
             if (o.id !== id) return o;
             return { ...o, status, doneMinAgo: status === "done" ? 0 : o.doneMinAgo };
-          });
-          if (status === "done" && target) {
-            lastDoneRef.current = { ...target, status: "done" };
-            setLastDone({ ...target, status: "done" });
-            setLastDoneStatus(priorStatus);
-          }
-          return next;
-        }),
+          })
+        );
+        if (status === "done" && target) {
+          lastDoneRef.current = { ...target, status: "done" };
+          setLastDone({ ...target, status: "done" });
+          setLastDoneStatus(priorStatus);
+        }
+      },
       acknowledge: (id) =>
         setOrders((prev) => prev.map((o) => (o.id === id ? { ...o, acknowledged: true } : o))),
       addOrder: (o) => setOrders((prev) => [o, ...prev]),
@@ -133,10 +134,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           prev.map((f) => (f.feedNumber === feedNumber ? { ...f, pricePerLb } : f))
         ),
     }),
-    [orders, scheduled, settings, feeds, lastDone]
+    [orders, scheduled, settings, feeds, lastDone, lastDoneStatus]
   );
 
-  lastDoneRef.current = lastDone;
+  useEffect(() => {
+    lastDoneRef.current = lastDone;
+  }, [lastDone]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
-import { useSearchParams, usePathname } from "next/navigation";
+import { useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { Plus, Truck, Undo2, Trash2 } from "lucide-react";
 import { useStore } from "../lib/store";
 import { Order, money, feedName, feedPrice } from "../lib/data";
@@ -12,7 +12,6 @@ import SettingsPanel from "./SettingsPanel";
 export default function FrontApp() {
   const store = useStore();
   const [activeSection, setActiveSection] = useState<"orders" | "weigh" | "scheduled" | "settings">("orders");
-  const undoLastDone = useCallback(() => store.undoLastDone(), [store]);
   const searchParams = useSearchParams();
 
   // Deep link: ?section=weigh|scheduled|settings (kiosk links, screenshots).
@@ -41,6 +40,11 @@ export default function FrontApp() {
 
   const currentRecord = weigh.customerNumber ? weighRecords[parseInt(weigh.customerNumber, 10)] : undefined;
 
+  const priceForFeed = (feedNumber: number): number => {
+    const stored = store.feeds.find((f) => f.feedNumber === feedNumber);
+    return stored ? stored.pricePerLb : feedPrice(feedNumber);
+  };
+
   const addLine = () => setForm((prev) => ({ ...prev, lines: [...prev.lines, { feed: "", qty: "" }] }));
   const removeLine = (index: number) => setForm((prev) => ({ ...prev, lines: prev.lines.filter((_, i) => i !== index) }));
 
@@ -54,7 +58,7 @@ export default function FrontApp() {
       .filter((line) => line.feed !== "")
       .map((line) => {
         const feedNumber = parseInt(line.feed, 10);
-        return { feedNumber, feedName: feedName(feedNumber), qtyLb: parseFloat(line.qty) || 0, pricePerLb: feedPrice(feedNumber) };
+        return { feedNumber, feedName: feedName(feedNumber), qtyLb: parseFloat(line.qty) || 0, pricePerLb: priceForFeed(feedNumber) };
       });
     const totalLb = lines.reduce((sum, l) => sum + l.qtyLb, 0);
     const order: Order = {
@@ -308,7 +312,7 @@ export default function FrontApp() {
             </button>
             <div className="summary-row" style={{ fontSize: 16, marginTop: 16 }}>
               <span>Total</span>
-              <span className="tnum">{money(form.lines.reduce((sum, l) => sum + (parseFloat(l.qty) || 0) * feedPrice(parseInt(l.feed, 10) || 0), 0))}</span>
+              <span className="tnum">{money(form.lines.reduce((sum, l) => sum + (parseFloat(l.qty) || 0) * priceForFeed(parseInt(l.feed, 10) || 0), 0))}</span>
             </div>
             <p style={{ marginTop: 8, fontSize: 13, color: "var(--color-ink-soft)" }}>
               (prices are placeholders — the real price list is not in yet)
