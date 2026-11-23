@@ -51,7 +51,7 @@ export default function PhoneRemote() {
     <div className="min-h-screen bg-paper text-ink font-sans antialiased">
       <div className="max-w-[430px] mx-auto px-4 pb-8">
         {/* Header */}
-        <header className="flex items-center justify-between py-4 border-b-2 border-line">
+        <header className="flex items-center justify-between py-3 border-b-2 border-line">
           <div className="flex items-center gap-3">
             <img src="/brand-logo.png" alt="West Slope Farm & Ranch" width={120} className="h-auto" />
             <span className="tag tag-waiting">PHONE REMOTE</span>
@@ -60,8 +60,8 @@ export default function PhoneRemote() {
         </header>
 
         {/* Status summary */}
-        <section className="mt-6">
-          <div className="card" style={{ padding: 16, borderBottom: '3px solid var(--color-maroon)' }}>
+        <section className="mt-5">
+          <div className="card" style={{ padding: 14 }}>
             <div className="flex items-center justify-between">
               <div className="flex flex-col">
                 <span className="tnum text-2xl font-bold text-ink">{waiting.length + ready.length}</span>
@@ -78,7 +78,7 @@ export default function PhoneRemote() {
                 <button
                   onClick={handleUndo}
                   className="btn btn-secondary w-full"
-                  style={{ height: 56, whiteSpace: "normal", textAlign: "left", borderWidth: '2px' }}
+                  style={{ height: 56, whiteSpace: "normal", textAlign: "left" }}
                 >
                   <Undo2 className="w-4 h-4 text-ink" />
                   Undo: {orderDisplayName(store.lastDone)} marked done by mistake?
@@ -89,15 +89,15 @@ export default function PhoneRemote() {
         </section>
 
         {/* To Pull orders */}
-        <section className="mt-6">
-          <h2 className="text-lg font-bold text-ink mb-3">To Pull</h2>
+        <section className="mt-5">
+          <h2 className="text-lg font-bold text-ink mb-2">To Pull</h2>
           {waiting.length === 0 ? (
-            <div className="empty-state" style={{ padding: 24, background: 'var(--color-cream-dark)', border: '2px solid var(--color-line)' }}>
+            <div className="empty-state" style={{ padding: 24, background: 'var(--color-cream-dark)' }}>
               No orders to pull.
             </div>
           ) : (
             waiting.map(order => (
-              <article key={order.id} className="card mb-3" style={{ padding: 16, borderBottom: '3px solid var(--color-maroon)', borderLeft: '6px solid var(--color-maroon)' }}>
+              <article key={order.id} className="card mb-2" style={{ padding: 14 }}>
                 <div className="flex justify-between items-start mb-2">
                   <div>
                     <span className="text-[18px] font-bold text-ink">{orderDisplayName(order)}</span>
@@ -129,12 +129,12 @@ export default function PhoneRemote() {
                   onClick={() => handleMarkDone(order.id)}
                   disabled={order.status === 'done'}
                   className="btn btn-primary w-full"
-                  style={{ height: 64, borderWidth: '2px' }}
+                  style={{ height: 60 }}
                 >
                   Mark done
                 </button>
                 {store.lastDone?.id === order.id && (
-                  <div className="mt-3 card" style={{ borderLeft: '6px solid var(--color-success)', borderRadius: 8, padding: 16, borderBottom: '3px solid var(--color-success)' }}>
+                  <div className="mt-3 card" style={{ borderRadius: 6, padding: 14 }}>
                     <p className="text-sm text-success">Marked done &mdash; {orderDisplayName(order)}. Undo?</p>
                     <button
                       onClick={handleUndo}
@@ -150,15 +150,15 @@ export default function PhoneRemote() {
         </section>
 
         {/* Done orders */}
-        <section className="mt-6">
-          <h2 className="text-lg font-bold text-ink mb-3">Done</h2>
+        <section className="mt-5">
+          <h2 className="text-lg font-bold text-ink mb-2">Done</h2>
           {done.length === 0 ? (
-            <div className="empty-state" style={{ padding: 24, background: 'var(--color-cream-dark)', border: '2px solid var(--color-line)' }}>
+            <div className="empty-state" style={{ padding: 24, background: 'var(--color-cream-dark)' }}>
               Nothing done yet today.
             </div>
           ) : (
             done.map(order => (
-              <article key={order.id} className="card mb-3" style={{ padding: 16, borderBottom: '3px solid var(--color-maroon)' }}>
+              <article key={order.id} className="card mb-2" style={{ padding: 14 }}>
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <CheckCircle2 className="w-4 h-4 text-success" />
@@ -167,7 +167,7 @@ export default function PhoneRemote() {
                   <button
                     onClick={() => handleBringBack(order.id)}
                     className="btn-ghost"
-                    style={{ height: 40, whiteSpace: "nowrap", flexShrink: 0, borderWidth: '2px' }}
+                    style={{ height: 40, whiteSpace: "nowrap", flexShrink: 0 }}
                   >
                     Bring back
                   </button>
@@ -178,15 +178,15 @@ export default function PhoneRemote() {
         </section>
 
         {/* Ready now */}
-        <section className="mt-6">
-          <h2 className="text-lg font-bold text-ink mb-3">Done</h2>
+        <section className="mt-5">
+          <h2 className="text-lg font-bold text-ink mb-2">Done</h2>
           {ready.length === 0 ? (
-            <div className="empty-state" style={{ padding: 24, background: 'var(--color-cream-dark)', border: '2px solid var(--color-line)' }}>
+            <div className="empty-state" style={{ padding: 24, background: 'var(--color-cream-dark)' }}>
               No orders ready.
             </div>
           ) : (
             ready.map(order => (
-              <article key={order.id} className="card mb-3" style={{ padding: 16, borderLeft: '6px solid #2E7D32', borderBottom: '3px solid #2E7D32' }}>
+              <article key={order.id} className="card mb-2" style={{ padding: 14 }}>
                 <div className="flex justify-between items-start mb-2">
                   <span className="text-[18px] font-bold text-ink">{orderDisplayName(order)}</span>
                   <PackageCheck className="w-4 h-4 text-success" />
@@ -197,7 +197,7 @@ export default function PhoneRemote() {
                 <button
                   onClick={() => handleMarkDone(order.id)}
                   className="btn btn-primary w-full"
-                  style={{ height: 64, borderWidth: '2px' }}
+                  style={{ height: 60 }}
                 >
                   Mark done
                 </button>

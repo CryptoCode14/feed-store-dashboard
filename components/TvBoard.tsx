@@ -36,7 +36,7 @@ export default function TvBoard() {
 
   return (
     <main className="bg-night text-paper font-sans flex flex-col h-screen overflow-hidden px-12 py-1">
-      <header className="flex items-center justify-between gap-8 mb-3 border-b-4 border-b-oxblood pb-2">
+      <header className="flex items-center justify-between gap-8 mb-2 border-b border-night-line pb-1">
         <div className="flex items-center gap-6">
           <img
             src="/brand-logo.png"
@@ -58,8 +58,8 @@ export default function TvBoard() {
       </header>
 
       <div className="flex gap-8 flex-nowrap flex-1 min-w-0 overflow-hidden">
-        <section className="flex flex-1 flex-col gap-3 min-w-0">
-          <div className="flex items-center gap-3 border-b-4 border-b-oxblood pb-1">
+        <section className="flex flex-1 flex-col gap-2 min-w-0">
+          <div className="flex items-center gap-3 border-b border-night-line pb-1">
             <div className="w-6 h-[6px] rounded-t-sm" style={{ backgroundColor: "#B3ABA9" }} />
             <h2 className="text-[40px] font-label font-black tracking-wide uppercase text-paper">TO PULL</h2>
             <span className="rounded-full px-4 py-1 tnum text-[32px] font-label font-bold text-[#141210]" style={{ backgroundColor: "#B3ABA9" }}>
@@ -70,21 +70,21 @@ export default function TvBoard() {
             {openOrders.map((o: Order) => (
               <article
                 key={o.id}
-                className="card-tv flex flex-col gap-1 border-b-4 border-b-night"
-                style={{ borderLeft: `6px solid ${o.status === "ready" ? "#7BC47F" : "#B3ABA9"}`, padding: "9px 16px" }}
+                className="card-tv flex flex-col gap-1"
+                style={{ borderLeft: `6px solid ${o.status === "ready" ? "#7BC47F" : "#B3ABA9"}`, padding: "8px 14px" }}
               >
-                <div className="flex items-baseline gap-3">
+                <div className="flex items-baseline gap-2">
                   <div className="text-[52px] font-black tnum text-paper leading-none truncate flex-1 min-w-0">
                     {customerLabel(o)}
                   </div>
                   {o.delivery && (
-                    <span className="tag tag-delivery flex items-center gap-2 shrink-0 border-2 border-oxblood" style={{ fontSize: 24, padding: "4px 12px" }}>
+                    <span className="tag tag-delivery flex items-center gap-2 shrink-0" style={{ fontSize: 24, padding: "4px 12px" }}>
                       <Truck size={20} strokeWidth={2} />
                       DELIVERY
                     </span>
                   )}
                   {isMissed(o) && (
-                    <span className="tag tag-attention text-tnum flex items-center gap-2 font-label shrink-0 border-2 border-oxblood" style={{ fontSize: 24, padding: "4px 12px" }}>
+                    <span className="tag tag-attention text-tnum flex items-center gap-2 font-label shrink-0" style={{ fontSize: 24, padding: "4px 12px" }}>
                       <AlertTriangle size={20} strokeWidth={2} />
                       MISSED
                     </span>
@@ -108,22 +108,22 @@ export default function TvBoard() {
           </div>
         </section>
 
-        <section className="flex flex-1 flex-col gap-3 min-w-0">
-          <div className="flex items-center gap-3 border-b-4 border-b-oxblood pb-1">
+        <section className="flex flex-1 flex-col gap-2 min-w-0">
+          <div className="flex items-center gap-3 border-b border-night-line pb-1">
             <div className="w-6 h-[6px] rounded-t-sm" style={{ backgroundColor: "#7BC47F" }} />
             <h2 className="text-[40px] font-label font-black tracking-wide uppercase text-paper">DONE</h2>
             <span className="rounded-full px-4 py-1 tnum text-[32px] font-label font-bold text-[#141210]" style={{ backgroundColor: "#7BC47F" }}>
               {doneOrders.length}
             </span>
           </div>
-          <div className="flex flex-col gap-3 min-h-0 overflow-y-auto">
+          <div className="flex flex-col gap-2 min-h-0 overflow-y-auto">
             {doneOrders.map((o: Order) => (
               <article
                 key={o.id}
-                className="card-tv flex flex-col gap-1 border-b-4 border-b-night"
-                style={{ borderLeft: "6px solid #7BC47F", padding: "12px 16px" }}
+                className="card-tv flex flex-col gap-1"
+                style={{ borderLeft: "6px solid #7BC47F", padding: "10px 14px" }}
               >
-                <div className="flex justify-between items-baseline gap-3 flex-wrap">
+                <div className="flex justify-between items-baseline gap-2 flex-wrap">
                   <div className="text-[40px] font-black tnum text-paper leading-none truncate w-full">
                     {customerLabel(o)}
                   </div>
@@ -147,7 +147,7 @@ export default function TvBoard() {
         </section>
       </div>
 
-      <footer className="mt-1 text-[20px] text-taupe font-sans tnum border-t-4 border-t-oxblood pt-1">
+      <footer className="mt-1 text-[20px] text-taupe font-sans tnum border-t border-night-line pt-1">
         (970) 874-7689 · 551 W Fifth St, Delta, CO
       </footer>
     </main>

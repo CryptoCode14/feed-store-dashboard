@@ -140,7 +140,7 @@ export default function FrontApp() {
           {store.notifications.map((n) => {
             const order = orderForNotification(n.customerNumber);
             return (
-              <div key={n.id} className="card" style={{ padding: 20, borderLeft: "6px solid #862835", background: "#FAF7F2", boxShadow: "0 10px 25px rgba(0,0,0,0.15)", margin: "12px 16px 0 16px" }}>
+              <div key={n.id} className="card" style={{ padding: 20, background: "#FAF7F2", boxShadow: "0 10px 25px rgba(0,0,0,0.15)", margin: "12px 16px 0 16px" }}>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
                   <div style={{ fontSize: 18, fontWeight: 700, color: "var(--color-ink)" }}>
                     Weigh-in ready — {notificationName(n.customerNumber)}
@@ -178,7 +178,7 @@ export default function FrontApp() {
       )}
 
 
-      <main className="max-w-[1180px] mx-auto" style={{ padding: 24, display: "grid", gridTemplateColumns: "1fr", gap: 16 }}>
+      <main className="max-w-[1180px] mx-auto" style={{ padding: 20, display: "grid", gridTemplateColumns: "1fr", gap: 12 }}>
         <div className="seg" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           {["orders", "scheduled", "weighins", "settings"].map((key) => {
             const active = activeSection === key;
@@ -187,7 +187,7 @@ export default function FrontApp() {
               <button
                 key={key}
                 className={`seg-btn ${active ? "active" : ""}`}
-                style={{ flex: 1, minWidth: 0, height: 64 }}
+                style={{ flex: 1, minWidth: 0, height: 56 }}
                 onClick={() => setActiveSection(key as any)}
               >
                 {labels[key]}
@@ -197,9 +197,9 @@ export default function FrontApp() {
         </div>
 
         {activeSection === "orders" && (
-          <section className="card" style={{ padding: 24, borderLeft: "6px solid #862835" }}>
+          <section className="card" style={{ padding: 20 }}>
             <h2 className="font-sans text-[24px] font-bold" style={{ margin: "0 0 16px" }}>New order</h2>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 16 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 16 }}>
               <div>
                 <label className="field-label">Customer number</label>
                 <input
@@ -304,7 +304,7 @@ export default function FrontApp() {
         )}
 
         {activeSection === "scheduled" && (
-          <section className="card" style={{ padding: 24, borderLeft: "6px solid #862835" }}>
+          <section className="card" style={{ padding: 20 }}>
             <h2 className="font-sans text-[24px] font-bold" style={{ margin: "0 0 16px" }}>Scheduled deliveries</h2>
             <p style={{ fontSize: 14, color: "var(--color-ink-soft)", margin: "0 0 16px" }}>Deliveries go out on Tuesday. They show on the board at {store.settings.tuesdayShowTime}.</p>
             {store.scheduled.length === 0 ? (
@@ -312,9 +312,9 @@ export default function FrontApp() {
                 No deliveries scheduled for Tuesday yet.
               </div>
             ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 {store.scheduled.map((order) => (
-                  <div key={order.id} className="card" style={{ padding: 16, display: "grid", gridTemplateColumns: "1fr auto", gap: 16, alignItems: "start", borderLeft: "4px solid #862835" }}>
+                  <div key={order.id} className="card" style={{ padding: 14, display: "grid", gridTemplateColumns: "1fr auto", gap: 16, alignItems: "start" }}>
                     <div>
                       <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
                         <div style={{ fontWeight: 700, fontSize: 15, color: "var(--color-ink)" }}>Customer {order.customerNumber} — {order.customerName}</div>
@@ -349,7 +349,7 @@ export default function FrontApp() {
         )}
 
         {activeSection === "weighins" && (
-          <section className="card" style={{ padding: 24, borderLeft: "6px solid #862835" }}>
+          <section className="card" style={{ padding: 20 }}>
             <h2 className="font-sans text-[24px] font-bold" style={{ margin: "0 0 16px" }}>Weigh-ins</h2>
             <p style={{ fontSize: 14, color: "var(--color-ink-soft)", margin: "0 0 16px" }}>Read-only view of captured weigh results per customer.</p>
             {store.orders.length === 0 ? (
@@ -357,7 +357,7 @@ export default function FrontApp() {
                 No orders yet.
               </div>
             ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 {store.orders.map((order) => {
                   // Captured lines live ON THE ORDER (receiveWeighResult writes
                   // them there), not in the notification: dismissing the banner
@@ -366,11 +366,11 @@ export default function FrontApp() {
                   const hasCapture = order.netLb !== undefined && order.netLb > 0;
                   const displayName = order.customerName === `Customer ${order.customerNumber}` ? `Customer ${order.customerNumber}` : `${order.customerName} #${order.customerNumber}`;
                   return (
-                    <div key={order.id} className="card" style={{ padding: 16, display: "grid", gridTemplateColumns: "1fr auto", gap: 16, alignItems: "start", borderLeft: "4px solid #862835" }}>
+                    <div key={order.id} className="card" style={{ padding: 14, display: "grid", gridTemplateColumns: "1fr auto", gap: 16, alignItems: "start" }}>
                       <div>
                         <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
                           <div style={{ fontWeight: 700, fontSize: 15, color: "var(--color-ink)" }}>{displayName}</div>
-                          {hasCapture && <span className="tag" style={{ background: "#FAF7F2", border: "2px solid var(--color-line)", color: "#862835" }}>WEIGHED</span>}
+                          {hasCapture && <span className="tag" style={{ background: "#F0EBE4", color: "var(--color-ink)" }}>WEIGHED</span>}
                         </div>
                         <div style={{ marginTop: 10, fontSize: 13, color: "var(--color-ink-soft)" }}>
                           {order.lines.map((line) => (
@@ -399,7 +399,7 @@ export default function FrontApp() {
         )}
 
         {activeSection === "settings" && (
-          <section className="card" style={{ padding: 24, borderLeft: "6px solid #862835" }}>
+          <section className="card" style={{ padding: 20 }}>
             <SettingsPanel />
           </section>
         )}

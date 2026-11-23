@@ -56,12 +56,12 @@ body {
 }
 
 ::selection {
-  background: rgba(134, 40, 53, 0.18);
+  background: rgba(43, 38, 34, 0.14);
   color: var(--color-ink);
 }
 
 *:focus-visible {
-  outline: 2px solid var(--color-maroon);
+  outline: 2px solid #2B2622;
   outline-offset: 2px;
 }
 
@@ -96,10 +96,10 @@ body {
 
 @keyframes listenRing {
   0% {
-    box-shadow: 0 0 0 0 rgba(134, 40, 53, 0.45);
+    box-shadow: 0 0 0 0 rgba(43, 38, 34, 0.35);
   }
   100% {
-    box-shadow: 0 0 0 18px rgba(134, 40, 53, 0);
+    box-shadow: 0 0 0 18px rgba(43, 38, 34, 0);
   }
 }
 
@@ -154,7 +154,7 @@ body {
   justify-content: center;
   gap: 8px;
   white-space: nowrap;
-  border-radius: 6px;
+  border-radius: 4px;
   font-family: var(--font-label);
   font-weight: 600;
   font-size: 17px;
@@ -172,7 +172,7 @@ body {
 }
 
 .btn:focus-visible {
-  outline: 2px solid var(--color-maroon);
+  outline: 2px solid #2B2622;
   outline-offset: 2px;
 }
 
@@ -201,8 +201,8 @@ body {
 
 .btn-secondary {
   background: #ffffff;
-  color: var(--color-maroon);
-  border: 1.5px solid var(--color-maroon);
+  color: #2B2622;
+  border: 1px solid var(--color-input-line);
 }
 
 .btn-secondary:not([disabled]):hover {
@@ -266,16 +266,16 @@ body {
 .card {
   background: #ffffff;
   border: 1px solid var(--color-line);
-  border-radius: 8px;
-  padding: 24px;
+  border-radius: 6px;
+  padding: 20px;
   box-shadow: 0 1px 3px rgba(43, 38, 34, 0.10);
 }
 
 .card-tv {
   background: var(--color-night-card);
   border: 1px solid var(--color-night-line);
-  border-radius: 8px;
-  padding: 32px;
+  border-radius: 4px;
+  padding: 16px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
   color: #ffffff;
 }
@@ -341,7 +341,7 @@ body {
 .textarea {
   display: block;
   width: 100%;
-  border-radius: 8px;
+  border-radius: 6px;
   border: 1px solid var(--color-input-line);
   background: #ffffff;
   color: var(--color-ink);
@@ -355,8 +355,8 @@ body {
 .input:focus-visible,
 .select:focus-visible,
 .textarea:focus-visible {
-  border-color: var(--color-maroon);
-  box-shadow: 0 0 0 3px rgba(134, 40, 53, 0.25);
+  border-color: var(--color-ink-soft);
+  box-shadow: 0 0 0 3px rgba(43, 38, 34, 0.12);
   outline: none;
 }
 
@@ -381,7 +381,7 @@ body {
 
 .seg {
   display: inline-flex;
-  border-radius: 8px;
+  border-radius: 6px;
   border: 1px solid var(--color-input-line);
   background: #ffffff;
 }
@@ -456,7 +456,7 @@ body {
 }
 
 .switch input:focus-visible + .switch-track {
-  outline: 2px solid var(--color-maroon);
+  outline: 2px solid #2B2622;
   outline-offset: 2px;
   border-radius: 999px;
 }
@@ -539,7 +539,7 @@ body {
   font-family: var(--font-label);
   font-weight: 600;
   font-size: 14px;
-  color: var(--color-maroon);
+  color: var(--color-ink);
   background: none;
   border: none;
   cursor: pointer;
@@ -574,7 +574,7 @@ body {
   justify-content: center;
   width: 40px;
   height: 40px;
-  border-radius: 6px;
+  border-radius: 4px;
   border: none;
   background: transparent;
   color: var(--color-ink-soft);
@@ -588,7 +588,7 @@ body {
 }
 
 .icon-btn:focus-visible {
-  outline: 2px solid var(--color-maroon);
+  outline: 2px solid #2B2622;
   outline-offset: 2px;
 }
 
