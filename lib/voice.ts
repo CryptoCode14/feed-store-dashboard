@@ -148,6 +148,14 @@ export function netWeight(fullWeightLb: number, lastWeightLb: number): number {
   return fullWeightLb - lastWeightLb;
 }
 
+/** Gate: full weight must be strictly above the last weight. */
+export function validateFullWeight(fullLb: number, lastWeightLb: number): string | null {
+  if (fullLb <= lastWeightLb) {
+    return "That weight is not above the last weight - check the scale and try again";
+  }
+  return null;
+}
+
 /** Voice endpoint config. Empty = not connected yet (honest stub state).
  *  Set NEXT_PUBLIC_VOICE_ENDPOINT to the Pi Whisper URL when it exists. */
 export const VOICE_ENDPOINT =

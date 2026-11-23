@@ -197,6 +197,14 @@ class TestAmbiguousFlow(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("Net 130 lb" in r for r in replies))
 
 
+    async def test_full_equal_to_last_is_rejected(self):
+        ctx = _FakeContext()
+        os.environ["SIMULATED_WEIGHT"] = "210"
+        await self._send(ctx, "16 7 tare")
+        os.environ["SIMULATED_WEIGHT"] = "210"
+        replies = await self._send(ctx, "16 7 capture")
+        self.assertTrue(any("not above the last weight" in r for r in replies))
+
 class TestLocalApiCapture(unittest.TestCase):
     """POST /api/capture: a tare with no feed must not print 'None'."""
 

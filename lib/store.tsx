@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   DEFAULT_SETTINGS,
   INITIAL_ORDERS,
@@ -22,6 +22,7 @@ interface Store {
   lastDone: Order | null;
   moveScheduledToBoard: (id: string) => void;
   cancelScheduled: (id: string) => void;
+  lastDoneStatus: Order["status"] | null;
   updateSettings: (patch: Partial<Settings>) => void;
   updateFeedPrice: (feedNumber: number, pricePerLb: number) => void;
   feeds: { feedNumber: number; feedName: string; pricePerLb: number }[];
@@ -37,6 +38,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [feeds, setFeeds] = useState<Store["feeds"]>(PLACEHOLDER_FEEDS);
   const [lastDone, setLastDone] = useState<Order | null>(null);
+  const [lastDoneStatus, setLastDoneStatus] = useState<Order["status"] | null>(null);
+  const lastDoneRef = useRef<Order | null>(null);
   const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
@@ -48,6 +51,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         if (s.scheduled) setScheduled(s.scheduled);
         if (s.settings) setSettings({ ...DEFAULT_SETTINGS, ...s.settings });
         if (s.feeds) setFeeds(s.feeds);
+        if (s.lastDone !== undefined) {
+          setLastDone(s.lastDone ?? null);
+          setLastDoneStatus(s.lastDoneStatus ?? null);
+        }
       }
     } catch {
       /* corrupted saved state: fall back to mock data, never blank */
@@ -58,7 +65,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!hydrated) return;
     try {
-      localStorage.setItem(LS_KEY, JSON.stringify({ orders, scheduled, settings, feeds }));
+      localStorage.setItem(LS_KEY, JSON.stringify({ orders, scheduled, settings, feeds, lastDone, lastDoneStatus }));
     } catch {
       /* storage full/blocked: in-memory state still works */
     }
@@ -71,14 +78,22 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       settings,
       feeds,
       lastDone,
+      lastDoneStatus,
       setStatus: (id, status) =>
-        setOrders((prev) =>
-          prev.map((o) => {
+        setOrders((prev) => {
+          const target = prev.find((o) => o.id === id);
+          const priorStatus = target ? target.status : null;
+          const next = prev.map((o) => {
             if (o.id !== id) return o;
-            if (status === "done") setLastDone({ ...o, status: "done" });
             return { ...o, status, doneMinAgo: status === "done" ? 0 : o.doneMinAgo };
-          })
-        ),
+          });
+          if (status === "done" && target) {
+            lastDoneRef.current = { ...target, status: "done" };
+            setLastDone({ ...target, status: "done" });
+            setLastDoneStatus(priorStatus);
+          }
+          return next;
+        }),
       acknowledge: (id) =>
         setOrders((prev) => prev.map((o) => (o.id === id ? { ...o, acknowledged: true } : o))),
       addOrder: (o) => setOrders((prev) => [o, ...prev]),
@@ -86,9 +101,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         if (!lastDone) return;
         const id = lastDone.id;
         setOrders((prev) =>
-          prev.map((o) => (o.id === id ? { ...o, status: "ready" as const, doneMinAgo: undefined } : o))
+          prev.map((o) => (o.id === id ? { ...o, status: lastDoneStatus ?? "ready", doneMinAgo: undefined } : o))
         );
         setLastDone(null);
+        setLastDoneStatus(null);
+        lastDoneRef.current = null;
       },
       moveScheduledToBoard: (id) => {
         const s = scheduled.find((x) => x.id === id);
@@ -119,6 +136,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     [orders, scheduled, settings, feeds, lastDone]
   );
 
+  lastDoneRef.current = lastDone;
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

@@ -2,7 +2,7 @@
 // Run:  node --test tests/voice-parser.test.ts   (Node 22.6+ type stripping)
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { parseVoiceText, netWeight } from "../lib/voice.ts";
+import { parseVoiceText, netWeight, validateFullWeight } from "../lib/voice.ts";
 
 describe("parseVoiceText", () => {
   it("parses digits exactly", () => {
@@ -72,5 +72,18 @@ describe("netWeight", () => {
     assert.equal(netWeight(340, 210), 130);
     assert.equal(netWeight(485, 340), 145);
     assert.equal(netWeight(610, 485), 125);
+  });
+
+  describe("validateFullWeight", () => {
+    it("rejects equal weight", () => {
+      assert.equal(validateFullWeight(340, 340), "That weight is not above the last weight - check the scale and try again");
+    });
+    it("rejects lower weight", () => {
+      assert.equal(validateFullWeight(485, 610), "That weight is not above the last weight - check the scale and try again");
+    });
+    it("accepts higher weight", () => {
+      assert.equal(validateFullWeight(340, 210), null);
+      assert.equal(validateFullWeight(485, 340), null);
+    });
   });
 });

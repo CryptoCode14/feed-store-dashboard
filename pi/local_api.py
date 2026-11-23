@@ -227,6 +227,9 @@ class Handler(BaseHTTPRequestHandler):
             if weight is None:
                 self._json(200, {"error": "Scale didn't answer. Check the cable, then try again."})
                 return
+            if not _latest["stable"]:
+                self._json(200, {"error": "The scale is not steady - wait for a steady reading and try again."})
+                return
             try:
                 conn = db()
             except sqlite3.Error as exc:
@@ -251,6 +254,9 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(200, {"error": "Save the tare first — put the empty pallet on the scale."})
                     return
                 last = row[0]
+                if weight <= last:
+                    self._json(200, {"error": "That weight is not above the last weight - check the scale and try again"})
+                    return
                 net = net_weight(weight, last)
                 conn.execute(
                     "INSERT INTO captures VALUES (?, ?, ?, ?, ?, datetime('now'))",

@@ -456,6 +456,11 @@ async def run_parse_flow(update: Update, context: ContextTypes.DEFAULT_TYPE, tex
                 )
                 return
             tare = float(row["last_weight"])
+            if full_weight <= tare:
+                await update.message.reply_text(
+                    "That weight is not above the last weight - check the scale and try again"
+                )
+                return
             net = full_weight - tare
             created_at = datetime.now().isoformat()
             conn.execute(

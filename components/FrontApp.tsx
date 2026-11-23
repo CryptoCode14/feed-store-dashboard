@@ -1,17 +1,18 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useEffect, useState, useCallback } from "react";
+import { useSearchParams, usePathname } from "next/navigation";
 import { Plus, Truck, Undo2, Trash2 } from "lucide-react";
 import { useStore } from "../lib/store";
 import { Order, money, feedName, feedPrice } from "../lib/data";
-import { netWeight } from "../lib/voice";
+import { netWeight, validateFullWeight } from "../lib/voice";
 import VoiceEntry from "./VoiceEntry";
 import SettingsPanel from "./SettingsPanel";
 
 export default function FrontApp() {
   const store = useStore();
   const [activeSection, setActiveSection] = useState<"orders" | "weigh" | "scheduled" | "settings">("orders");
+  const undoLastDone = useCallback(() => store.undoLastDone(), [store]);
   const searchParams = useSearchParams();
 
   // Deep link: ?section=weigh|scheduled|settings (kiosk links, screenshots).
@@ -119,6 +120,8 @@ export default function FrontApp() {
     const full = parseFloat(weigh.handWeight || weigh.scaleWeight);
     if (!full) { setWeighError("Enter a full weight first."); return; }
     setWeighError(null);
+    const gate = validateFullWeight(full, record.lastWeight);
+    if (gate) { setWeighError(gate); return; }
     const net = netWeight(full, record.lastWeight);
     setWeighRecords((prev) => {
       const rec = prev[cust];

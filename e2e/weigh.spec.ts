@@ -32,6 +32,11 @@ test("deleting a middle capture re-chains the nets (Customer 16)", async ({ page
 
   // One more capture must chain off the new last weight (610), not the
   // deleted line's weight.
+  await page.getByRole("button", { name: "Capture full weight" }).click();
+  await expect(page.getByText("That weight is not above the last weight - check the scale and try again")).toBeVisible();
+  await expect(page.getByText("Full Weight 340 lbs, Net 130 lbs")).toHaveCount(1);
+  await expect(page.getByText("400 lbs")).toBeVisible();
+
   const weigh = page.locator("section", { hasText: "Weigh it" });
   await weigh.locator('input[type="number"]').nth(1).fill("10"); // feed number
   await weigh.locator('input[type="number"]').nth(2).fill("700"); // hand weight
