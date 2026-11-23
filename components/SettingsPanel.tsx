@@ -110,9 +110,10 @@ export default function SettingsPanel() {
       <div style={{ borderTop: "1px solid var(--color-line)", paddingTop: 24, paddingBottom: 24 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16 }}>
           <DollarSign className="w-5 h-5 text-ink-soft" />
-          <h3 style={{ fontSize: 18, fontWeight: 700, margin: 0, color: "var(--color-ink)" }}>Feed list and prices — placeholders</h3>
+          <h3 style={{ fontSize: 18, fontWeight: 700, margin: 0, color: "var(--color-ink)" }}>Feed list and prices</h3>
         </div>
         <p style={{ marginBottom: 16, fontSize: 14, fontWeight: 600, color: "var(--color-ink)" }}>No real price list exists yet. These prices are placeholders — change them here and they update everywhere.</p>
+        <p style={{ marginBottom: 16, fontSize: 13, color: "var(--color-ink-soft)" }}>Any price you change here is used for every new order from now on.</p>
         <table style={{ width: "100%", textAlign: "left", borderCollapse: "collapse", marginBottom: 4 }}>
           <thead>
             <tr>
@@ -123,7 +124,7 @@ export default function SettingsPanel() {
           <tbody>
             {feeds.map((feed) => (
               <tr key={feed.feedNumber} style={{ borderBottom: "1px solid var(--color-line)" }}>
-                <td style={{ padding: 12, fontSize: 14, color: "var(--color-ink)" }}>Feed {feed.feedNumber} · {feed.feedName}</td>
+                <td style={{ padding: 12, fontSize: 16, fontWeight: 600, color: "var(--color-ink)" }}>Feed {feed.feedNumber} · {feed.feedName}</td>
                 <td style={{ padding: 12, textAlign: "right" }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 4, justifyContent: "flex-end" }}>
                     <span style={{ fontSize: 13, color: "var(--color-ink-soft)" }}>$</span>
@@ -131,7 +132,7 @@ export default function SettingsPanel() {
                       type="number"
                       step="0.01"
                       min="0"
-                      style={{ width: 110 }}
+                      style={{ width: 110, height: 48 }}
                       value={feed.pricePerLb.toFixed(2)}
                       onChange={(e) => handlePriceChange(feed.feedNumber, e)}
                     />

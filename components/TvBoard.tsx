@@ -96,8 +96,9 @@ export default function TvBoard() {
           return (
             <section key={col.status} className="flex flex-1 flex-col gap-6 min-w-0">
               <div className="flex items-center gap-3">
+                <div className="w-6 h-[6px] rounded-t-sm" style={{ backgroundColor: col.color }} />
                 <h2 className="text-[28px] font-label font-bold tracking-wide uppercase text-paper">{col.title}</h2>
-                <span className="bg-night-card border border-night-line rounded-full px-3 py-1 tnum text-[22px] font-label font-bold text-paper">
+                <span className="rounded-full px-3 py-1 tnum text-[22px] font-label font-bold text-[#141210]" style={{ backgroundColor: col.color }}>
                   {colOrders.length}
                 </span>
               </div>
@@ -175,12 +176,15 @@ export default function TvBoard() {
         </div>
         <div className="flex gap-3 flex-wrap items-center text-[22px] text-taupe font-sans">
           {completed.map((o: Order) => (
-            <span
+            <article
               key={o.id}
-              className="bg-night-card border border-night-line rounded-full px-3 py-1 flex items-center gap-3 tnum"
+              className="bg-night-card border border-night-line rounded-8 px-4 py-3 flex items-center gap-3"
             >
-              Customer {o.customerNumber} · {orderTotalLb(o)} lbs · done {o.doneMinAgo ?? 0} min ago
-            </span>
+              <CheckCircle2 size={16} strokeWidth={2} className="text-[#7BC47F]" />
+              <span className="tnum text-[#FAF7F2]">
+                Customer {o.customerNumber} · {orderTotalLb(o)} lbs · done {o.doneMinAgo ?? 0} min ago
+              </span>
+            </article>
           ))}
         </div>
       </div>
@@ -189,7 +193,7 @@ export default function TvBoard() {
         <div className="text-[20px] font-label font-semibold uppercase tracking-widest text-taupe">
           TODAY SO FAR
         </div>
-        <div className="text-[22px] text-taupe font-sans tnum">
+        <div className="text-[28px] font-bold text-[#FAF7F2] tnum font-display">
           {aggregateParts}
         </div>
       </div>

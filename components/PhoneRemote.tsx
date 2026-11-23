@@ -69,8 +69,8 @@ export default function PhoneRemote() {
               <div className="mt-4 flex w-full">
                 <button
                   onClick={handleUndo}
-                  className="btn-ghost w-full text-danger"
-                  style={{ whiteSpace: "normal", textAlign: "left", height: "auto", padding: "12px 16px" }}
+                  className="btn btn-secondary w-full"
+                  style={{ height: 56, whiteSpace: "normal", textAlign: "left" }}
                 >
                   <Undo2 className="w-4 h-4 text-ink" />
                   Undo: Customer {store.lastDone.customerNumber} marked done by mistake?
@@ -121,7 +121,7 @@ export default function PhoneRemote() {
                   onClick={() => handleMarkDone(order.id)}
                   disabled={order.status === 'done'}
                   className="btn btn-primary w-full"
-                  style={{ height: 56 }}
+                  style={{ height: 64 }}
                 >
                   {order.status === 'weighing' ? 'Mark weighed & done' : 'Mark done'}
                 </button>
@@ -159,7 +159,7 @@ export default function PhoneRemote() {
                   <button
                     onClick={() => handleBringBack(order.id)}
                     className="btn-ghost"
-                    style={{ height: 40 }}
+                    style={{ height: 40, whiteSpace: "nowrap", flexShrink: 0 }}
                   >
                     Bring back
                   </button>
@@ -178,7 +178,7 @@ export default function PhoneRemote() {
             </div>
           ) : (
             ready.map(order => (
-              <article key={order.id} className="card mb-3" style={{ padding: 16 }}>
+              <article key={order.id} className="card mb-3" style={{ padding: 16, borderLeft: '6px solid #2E7D32' }}>
                 <div className="flex justify-between items-start mb-2">
                   <span className="text-[18px] font-bold text-ink">Customer {order.customerNumber}</span>
                   <PackageCheck className="w-4 h-4 text-success" />
@@ -189,7 +189,7 @@ export default function PhoneRemote() {
                 <button
                   onClick={() => handleMarkDone(order.id)}
                   className="btn btn-primary w-full"
-                  style={{ height: 56 }}
+                  style={{ height: 64 }}
                 >
                   Mark done
                 </button>

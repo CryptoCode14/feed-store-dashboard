@@ -190,6 +190,8 @@ export default function FrontApp() {
     setConfirmCancel(null);
   };
 
+  const weighStep = currentRecord ? (currentRecord.lines.length > 0 ? 3 : 2) : 1;
+
   return (
     <div className="min-h-screen bg-paper text-ink font-sans antialiased">
       <header className="bg-night text-paper" style={{ padding: "16px 24px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "16px" }}>
@@ -303,6 +305,26 @@ export default function FrontApp() {
                 {sentCard}
               </div>
             )}
+            <div style={{ background: "#FAF7F2", border: "1px solid var(--color-line)", borderRadius: 8, padding: 16, marginBottom: 16 }}>
+              <div style={{ display: "flex", gap: 12, marginBottom: 12 }}>
+                {form.lines.map((line, index) => {
+                  const feedNumber = parseInt(line.feed, 10);
+                  const qty = parseFloat(line.qty) || 0;
+                  const price = priceForFeed(feedNumber);
+                  return (
+                    <div key={index} style={{ flex: 1, fontSize: 14, color: "var(--color-ink-soft)" }}>
+                      <div style={{ fontSize: 13, color: "var(--color-ink-soft)" }}>Feed {line.feed || "—"}</div>
+                      <div style={{ fontSize: 14, color: "var(--color-ink)" }}>{qty.toFixed(0)} lbs</div>
+                      <div style={{ fontSize: 13, color: "var(--color-ink-soft)" }}>{money(price)} / lb</div>
+                    </div>
+                  );
+                })}
+              </div>
+              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 20, fontWeight: 700, color: "var(--color-ink)" }}>
+                <span>Total</span>
+                <span className="tnum">{money(form.lines.reduce((sum, l) => sum + (parseFloat(l.qty) || 0) * priceForFeed(parseInt(l.feed, 10) || 0), 0))}</span>
+              </div>
+            </div>
             <button
               className="btn btn-primary btn-lg"
               onClick={handleSendOrder}
@@ -310,10 +332,6 @@ export default function FrontApp() {
             >
               Send order
             </button>
-            <div className="summary-row" style={{ fontSize: 16, marginTop: 16 }}>
-              <span>Total</span>
-              <span className="tnum">{money(form.lines.reduce((sum, l) => sum + (parseFloat(l.qty) || 0) * priceForFeed(parseInt(l.feed, 10) || 0), 0))}</span>
-            </div>
             <p style={{ marginTop: 8, fontSize: 13, color: "var(--color-ink-soft)" }}>
               (prices are placeholders — the real price list is not in yet)
             </p>
@@ -323,7 +341,16 @@ export default function FrontApp() {
         {activeSection === "weigh" && (
           <section className="card" style={{ padding: 24 }}>
             <h2 className="font-sans text-[24px] font-bold" style={{ margin: "0 0 16px" }}>Weigh it</h2>
-            <p style={{ fontSize: 14, color: "var(--color-ink-soft)", margin: "0 0 24px" }}>Tare once with the empty pallet. Then capture each full barrel — the next barrel uses the last weight automatically.</p>
+            <div style={{ display: "flex", gap: 8, marginBottom: 20 }}>
+              {[1, 2, 3].map((step) => (
+                <div key={step} style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <span style={{ width: 28, height: 28, borderRadius: 14, background: weighStep >= step ? "#862835" : "#E3DCD6", color: "#ffffff", fontSize: 13, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center" }}>{step}</span>
+                  <span style={{ fontSize: 13, color: weighStep >= step ? "#2B2622" : "#5A534C", fontWeight: weighStep >= step ? 600 : 400 }}>
+                    {step === 1 ? "Customer + feed" : step === 2 ? "Save tare" : "Capture full weights"}
+                  </span>
+                </div>
+              ))}
+            </div>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, marginBottom: 16 }}>
               <div>
                 <label className="field-label">Customer number</label>
@@ -342,11 +369,11 @@ export default function FrontApp() {
                 />
               </div>
             </div>
-            <div style={{ marginBottom: 16, background: "#FAF7F2", border: "1px solid var(--color-line)", borderRadius: 8, padding: "16px 24px", textAlign: "center" }}>
-              <label className="field-label" style={{ display: "block", textAlign: "center" }}>Live weight</label>
-              <span style={{ fontSize: 64, fontWeight: 700, fontVariantNumeric: "tabular-nums", color: "var(--color-ink)" }}>{weigh.scaleWeight}</span>
-              <span style={{ fontSize: 28, fontWeight: 500, color: "var(--color-taupe)", marginLeft: 6 }}>lbs</span>
-              <p style={{ marginTop: 8, fontSize: 13, color: "var(--color-ink-soft)" }}>From the scale — or type it by hand below</p>
+            <div style={{ marginBottom: 16, background: "#FAF7F2", border: "1px solid var(--color-line)", borderRadius: 8, padding: "24px", textAlign: "center" }}>
+              <label className="field-label" style={{ display: "block", textAlign: "center", fontSize: 14, color: "var(--color-ink-soft)", marginBottom: 8 }}>Live weight</label>
+              <span style={{ fontSize: 96, fontWeight: 700, fontVariantNumeric: "tabular-nums", color: "var(--color-ink)", fontFamily: "Roboto Slab, serif" }}>{weigh.scaleWeight}</span>
+              <span style={{ fontSize: 32, fontWeight: 500, color: "var(--color-taupe)", marginLeft: 8 }}>lbs</span>
+              <p style={{ marginTop: 10, fontSize: 13, color: "var(--color-ink-soft)" }}>From the scale — or type it by hand below</p>
             </div>
             <div style={{ marginBottom: 16 }}>
               <label className="field-label">Enter weight by hand</label>
@@ -362,18 +389,20 @@ export default function FrontApp() {
                 className="btn btn-secondary btn-lg"
                 onClick={saveTare}
                 disabled={!weigh.customerNumber}
-                style={{ flex: 1 }}
+                style={{ flex: 1, height: 64 }}
               >
                 Save tare
               </button>
               <button
                 className="btn btn-primary btn-lg"
                 onClick={captureFull}
-                style={{ flex: 1 }}
+                disabled={!currentRecord}
+                style={{ flex: 1, height: 64, opacity: currentRecord ? 1 : 0.5 }}
               >
                 Capture full weight
               </button>
             </div>
+            {!currentRecord && <p style={{ fontSize: 13, color: "var(--color-ink-soft)", marginBottom: 16 }}>Save the tare first — put the empty pallet on the scale.</p>}
             <button
               className="link-quiet"
               onClick={runCustomer16Example}
@@ -385,9 +414,9 @@ export default function FrontApp() {
               <div style={{ marginBottom: 16 }}>
                 <h3 style={{ fontSize: 15, fontWeight: 600, margin: "0 0 8px", color: "var(--color-ink)" }}>Captured for customer {weigh.customerNumber}</h3>
                 {currentRecord.lines.map((line, index) => (
-                  <div key={index} style={{ display: "flex", justifyContent: "space-between", padding: "6px 0", fontSize: 14, color: "var(--color-ink-soft)", borderBottom: "1px solid var(--color-line)" }}>
-                    <span className="tnum">Feed {line.feed}</span>
-                    <span className="tnum">Full Weight {line.full} lbs, Net {line.net} lbs</span>
+                  <div key={index} style={{ display: "flex", justifyContent: "space-between", padding: "10px 0", fontSize: 15, color: "var(--color-ink)", borderBottom: "1px solid var(--color-line)" }}>
+                    <div style={{ fontSize: 14, color: "var(--color-ink-soft)" }}>Feed {line.feed}</div>
+                    <span className="tnum" style={{ fontSize: 14, color: "var(--color-ink-soft)" }}>Full Weight {line.full} lbs, Net {line.net} lbs</span>
                     <button
                       className="icon-btn"
                       aria-label={`Delete Feed ${line.feed} capture`}
@@ -421,7 +450,7 @@ export default function FrontApp() {
                 </button>
               </div>
             )}
-            <div className="summary-row" style={{ paddingTop: 12, borderTop: "1px solid var(--color-line)", fontSize: 15, fontWeight: 600, color: "var(--color-ink)" }}>
+            <div className="summary-row" style={{ paddingTop: 12, borderTop: "1px solid var(--color-line)", fontSize: 17, fontWeight: 700, color: "var(--color-ink)" }}>
               <span>Total feed so far</span>
               <span className="tnum">{totalWeighLb} lbs</span>
             </div>
