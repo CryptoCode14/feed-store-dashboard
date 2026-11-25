@@ -31,7 +31,7 @@
     "build": "next build",
     "dev": "next dev",
     "lint": "next lint",
-    "start": "next start",
+    "start": "python3 -m http.server 4173 -d out",
     "test:e2e": "playwright test",
     "test": "vitest run"
   },

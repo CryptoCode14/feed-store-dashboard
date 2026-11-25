@@ -1,6 +1,6 @@
 # West Slope Farm & Ranch Delta — Order Board + Scale Capture (v2)
 
-> **Current-state note (2026-11-25, Pass 47 audit):** this README was written at the v2 handoff and had drifted from the shipped code. The audit corrected it in place below; the old text is preserved in git history, not rewritten as if it were always so. What changed: the TV is a light board, not dark; Done is a column, not a strip; `npm start` does not work with the static export (serve `out/` instead); the Pi voice endpoint exists in code but is untested on hardware; the mock seed gained Customer 21; the sync story now includes cross-tab storage sync, the per-tab role key, and the first-visit cache warm-up; the shipped palette is maroon `#7A1F2B` on paper `#FFFFFF`, cream dead. Gates at audit time: Python 42/42, vitest 136/136, tsc 0, voice-parser 17/17, Playwright 13/13 (re-run in Pass 47 with identical counts, see `docs/DESIGN.md` §62).
+> **Current-state note (2026-11-25, Pass 47 audit):** this README was written at the v2 handoff and had drifted from the shipped code. The audit corrected it in place below; the old text is preserved in git history, not rewritten as if it were always so. What changed: the TV is a light board, not dark; Done is a column, not a strip; `npm start` was broken with the static export (Pass 48 fixed it: `start` now serves `out/` on :4173, see `docs/DESIGN.md` §63); the Pi voice endpoint exists in code but is untested on hardware; the mock seed gained Customer 21; the sync story now includes cross-tab storage sync, the per-tab role key, and the first-visit cache warm-up; the shipped palette is maroon `#7A1F2B` on paper `#FFFFFF`, cream dead. Gates at audit time: Python 42/42, vitest 136/136, tsc 0, voice-parser 17/17, Playwright 13/13 (re-run in Pass 47 with identical counts, see `docs/DESIGN.md` §62).
 
 KDS-style order board + barrel-scale weight capture for the family feed
 store in Delta, CO. **v2 is a full redo of v1 as a Next.js app** — no
@@ -84,10 +84,12 @@ prices new orders only, never an existing order or capture.
 npm install
 npm run dev     # http://localhost:3000 — add ?role=tv|front|phone
 npm run build   # static export in out/ — this is the Pi fallback copy
-# npm start does NOT work with output: export ("next start" refuses it).
-# Serve the export instead:
-npx serve@latest out                     # Next's own suggestion, verbatim, or:
-python3 -m http.server 4173 -d out     # the Pi fallback copy serves this way
+npm start       # serves out/ on http://localhost:4173 (python3 http.server).
+                # "next start" refuses output: export, so start IS the static
+                # server now (Pass 48): same mechanism as the Pi fallback
+                # service (python3 -m http.server, :8000 there, :4173 here),
+                # zero new dependencies. Build first — start serves out/ as-is.
+                # Or: npx serve@latest out (Next's verbatim suggestion; :3000).
 ```
 
 ## Test it (no live hardware)
