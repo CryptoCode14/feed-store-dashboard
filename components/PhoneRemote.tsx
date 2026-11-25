@@ -240,8 +240,35 @@ export default function PhoneRemote() {
                   ))}
                 </p>
                 <p className="text-[14px] font-semibold mb-3" style={{ color: "var(--color-success)" }}>
-                  Ready to pick up · waiting {order.ageMin} min
+                  {order.delivery ? "Ready for delivery" : "Ready to pick up"} · waiting {order.ageMin} min
                 </p>
+                {/* Pass 21 (§36): a multi-feed Ready card printed its
+                    per-feed dollars but no total — the To Pull and Past
+                    cards both show the total when there is more than one
+                    feed to add up (§26.4), so the worker handing over a
+                    ready order had to add the per-feed dollars by eye.
+                    Same predicate, same line as To Pull; single-feed
+                    cards still show the amount once, on the per-feed
+                    line. */}
+                {order.lines.length > 1 && (
+                  <p className="tnum text-[16px] font-semibold text-ink mb-3">
+                    {formatMoney(orderCost(order))}
+                  </p>
+                )}
+                {/* Pass 21 (§36): a ready delivery order read as a
+                    pickup — no Delivery tag, and "Ready to pick up" on
+                    a truck order. The TV ticket and the To Pull card
+                    both carry the tag; the Ready card is the same order
+                    in a later state, so it carries the same tag, and
+                    the status line above follows the order type. */}
+                {order.delivery && (
+                  <div className="flex gap-2 mb-3">
+                    <span className="tag tag-delivery">
+                      <Truck className="w-3 h-3 mr-1" />
+                      Delivery
+                    </span>
+                  </div>
+                )}
                 <button
                   onClick={() => handleMarkDone(order.id)}
                   className="btn btn-primary w-full"

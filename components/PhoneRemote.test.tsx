@@ -271,3 +271,57 @@ describe("Phone Past tab: Today so far summary (Pass 18, §33)", () => {
     expect(within(summary).getByText(/210 lbs · \$63\.00/)).toBeInTheDocument(); // Alfalfa Pellets
   });
 });
+
+describe("Phone Ready cards at higher counts (Pass 21, §36)", () => {
+  // Ready cards used to print per-feed dollars with no total, and no
+  // delivery signal at all — while To Pull and Past both show the
+  // multi-feed total (§26.4) and the Delivery tag. Seed: 3 ready
+  // orders, oldest first — Alvarez (multi-feed pickup), Garcia
+  // (multi-feed delivery), Patel (single-feed pickup).
+  const READY_3_ORDERS = [
+    { id: "ord-22", customerNumber: 22, customerName: "J. Alvarez", lines: [doneLine(7, "Cracked Corn", 180, 0.32), doneLine(9, "Layer Pellets", 90, 0.41)], status: "ready" as const, delivery: false, scheduled: false, ageMin: 41, acknowledged: true },
+    { id: "ord-17", customerNumber: 17, customerName: "A. Garcia", lines: [doneLine(7, "Cracked Corn", 200, 0.32), doneLine(9, "Layer Pellets", 90, 0.41)], status: "ready" as const, delivery: true, scheduled: false, ageMin: 22, acknowledged: true },
+    { id: "ord-19", customerNumber: 19, customerName: "S. Patel", lines: [doneLine(11, "Alfalfa Pellets", 260, 0.3)], status: "ready" as const, delivery: false, scheduled: false, ageMin: 31, acknowledged: true },
+  ];
+  const renderReady3 = () => {
+    localStorage.setItem(
+      LS_KEY,
+      JSON.stringify({ orders: READY_3_ORDERS, scheduled: [], settings: DEFAULT_SETTINGS, feeds: PLACEHOLDER_FEEDS, lastDone: null, lastDoneStatus: null, notifications: [] })
+    );
+    render(
+      <StoreProvider>
+        <PhoneRemote />
+      </StoreProvider>
+    );
+  };
+
+  it("multi-feed Ready card shows its total dollars once, like To Pull and Past", () => {
+    // Alvarez: 180 lbs Cracked Corn $57.60 + 90 lbs Layer Pellets
+    // $36.90 = $94.50. Garcia: $64.00 + $36.90 = $100.90. Before
+    // the fix neither total appeared anywhere on the Ready card —
+    // the worker had to add the per-feed dollars by eye.
+    renderReady3();
+    expect(screen.getAllByText("$94.50")).toHaveLength(1);
+    expect(screen.getAllByText("$100.90")).toHaveLength(1);
+    expect(screen.queryByText(/400 lbs|290 lbs|270 lbs/)).toBeNull();
+  });
+
+  it("single-feed Ready card still prints its amount once — no duplicate total", () => {
+    // Patel: 260 lbs Alfalfa Pellets $78.00. The total line renders
+    // only when there is more than one feed to add up (§26.4); on a
+    // single-feed card the per-feed line IS the total.
+    renderReady3();
+    expect(screen.getAllByText(/\$78\.00/)).toHaveLength(1);
+  });
+
+  it("ready delivery order carries the Delivery tag and reads Ready for delivery", () => {
+    // Garcia is a delivery order. Before the fix the Ready card said
+    // "Ready to pick up" with no tag — the same order reads as a
+    // pickup, while its TV ticket and To Pull card both carry
+    // DELIVERY. The pickup cards keep "Ready to pick up" and no tag.
+    renderReady3();
+    expect(screen.getByText("Ready for delivery · waiting 22 min")).toBeInTheDocument();
+    expect(screen.getByText("Ready to pick up · waiting 41 min")).toBeInTheDocument();
+    expect(screen.getAllByText("Delivery")).toHaveLength(1);
+  });
+});
