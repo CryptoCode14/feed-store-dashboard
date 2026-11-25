@@ -101,25 +101,78 @@ export default function VoiceEntry({
     setAmbiguityOptions(null);
 
     let parsed = parseVoiceText(text);
-    if (pendingParsed && parsed.customerNumber === undefined) {
-      // Fragment answer to the pending question ("tare", "feed 8",
-      // "sixteen"): merge it into the pending order — new fields win,
-      // the pending order's fields fill the rest. A fresh order (it
-      // names a customer) replaces the pending one instead.
-      parsed = {
-        raw: text,
-        customerNumber: pendingParsed.customerNumber,
-        feedNumber: parsed.feedNumber ?? pendingParsed.feedNumber,
-        quantityLb: parsed.quantityLb ?? pendingParsed.quantityLb,
-        action: parsed.action ?? pendingParsed.action,
-        delivery: parsed.delivery ?? pendingParsed.delivery,
-        ambiguous: parsed.ambiguous ?? pendingParsed.ambiguous,
-        ambiguousField: parsed.ambiguousField ?? pendingParsed.ambiguousField,
-      };
-      if (parsed.customerNumber === undefined) parsed.question = "Which customer?";
-      else if (parsed.action === "full" && parsed.feedNumber === undefined) parsed.question = "Which feed?";
-      else if (parsed.action === undefined) parsed.question = "Tare or full weight?";
-      else delete parsed.question;
+    if (pendingParsed) {
+      // Pass 50 (§65): a fragment answer to the pending question used to
+      // die two ways, and both were the clerk answering the exact
+      // question the board had just asked. (1) A bare number — "16" to
+      // "Which customer?", "7" to "Which feed?" — parses to nothing on
+      // its own (a lone number with no context is genuinely ambiguous,
+      // so the parser rightly leaves it blank), the merge then kept the
+      // pending order unchanged, and the board re-asked the same
+      // question. (2) "customer 16" named a customer, so the old rule
+      // ("a fresh order replaces the pending one") threw the pending
+      // feed and action away and asked "Tare or full weight?" instead.
+      // The fix stays in this component, not the parser: the parser's
+      // bare-number blank is correct with no context, and only this
+      // component knows which question is pending. A lone number now
+      // answers that question — customer if that is what is missing,
+      // else feed — and a named customer fills a missing customer
+      // instead of replacing the order. Only a DIFFERENT customer than
+      // the pending one starts a fresh order. The bare-number fill
+      // skips ambiguous words ("sixteen"): the guessed 16 must never
+      // be injected before the clerk taps the choice, or the choice
+      // would land on the wrong field.
+      const bare = bareNumberValue(text);
+      if (
+        bare !== undefined &&
+        parsed.ambiguous === undefined &&
+        parsed.customerNumber === undefined &&
+        parsed.feedNumber === undefined &&
+        parsed.quantityLb === undefined &&
+        parsed.action === undefined
+      ) {
+        if (pendingParsed.customerNumber === undefined) parsed.customerNumber = bare;
+        else if (pendingParsed.feedNumber === undefined) parsed.feedNumber = bare;
+      }
+      if (
+        parsed.ambiguous &&
+        parsed.customerNumber === undefined &&
+        parsed.feedNumber === undefined &&
+        pendingParsed.customerNumber !== undefined &&
+        pendingParsed.feedNumber === undefined
+      ) {
+        // The ambiguous word was the bare answer itself ("sixteen" to
+        // "Which feed?"), so the tap-one choice resolves the feed, not
+        // the customer the order already has.
+        parsed.ambiguousField = "feed";
+      }
+      const conflicts =
+        parsed.customerNumber !== undefined &&
+        pendingParsed.customerNumber !== undefined &&
+        parsed.customerNumber !== pendingParsed.customerNumber;
+      if (conflicts) {
+        // A different customer is a fresh order, not an answer.
+        setPendingParsed(null);
+      } else {
+        // Fragment answer to the pending question ("tare", "feed 8",
+        // "sixteen"): merge it into the pending order — new fields win,
+        // the pending order's fields fill the rest. A named customer
+        // fills the missing customer instead of replacing the order.
+        parsed = {
+          raw: text,
+          customerNumber: parsed.customerNumber ?? pendingParsed.customerNumber,
+          feedNumber: parsed.feedNumber ?? pendingParsed.feedNumber,
+          quantityLb: parsed.quantityLb ?? pendingParsed.quantityLb,
+          action: parsed.action ?? pendingParsed.action,
+          delivery: parsed.delivery ?? pendingParsed.delivery,
+          ambiguous: parsed.ambiguous ?? pendingParsed.ambiguous,
+          ambiguousField: parsed.ambiguousField ?? pendingParsed.ambiguousField,
+        };
+        if (parsed.customerNumber === undefined) parsed.question = "Which customer?";
+        else if (parsed.action === "full" && parsed.feedNumber === undefined) parsed.question = "Which feed?";
+        else if (parsed.action === undefined) parsed.question = "Tare or full weight?";
+        else delete parsed.question;
+      }
     } else {
       setPendingParsed(null);
     }
@@ -346,7 +399,7 @@ export default function VoiceEntry({
             </span>
           )}
           <div className="text-[13px] font-label text-ink-soft uppercase mb-2">
-            {approval.parsed.quantityLb ? "Full Weight" : "Tare"}
+            {approval.parsed.action === "full" ? "Full Weight" : "Tare"}
           </div>
           <div className="flex gap-2">
             <button
@@ -373,6 +426,24 @@ export default function VoiceEntry({
           cost ~25px the 820px form needs. The placeholder says it. */}
     </section>
   );
+}
+
+// Pass 50 (§65): a lone number as the whole transcript — digits ("16")
+// or number words ("sixteen", "sixty seven"). Returns undefined unless
+// the ENTIRE text is one number, so "16 7 capture" and "400 pounds"
+// never land here (the parser already reads those). "one hundred"
+// sums the same way the parser's wordsToNumber does; customers and
+// feeds are small numbers, so that shared edge stays out of scope.
+function bareNumberValue(text: string): number | undefined {
+  // Punctuation at the edges ("16.", "16?") is stripped: a spoken
+  // transcript can end in a period, and the keyword forms already
+  // tolerate it (the parser's number regexes are unanchored), so the
+  // bare-number answer must too — otherwise "16." re-asks.
+  const t = text.toLowerCase().trim().replace(/-/g, " ").replace(/\s+/g, " ").replace(/^[.,!?;:]+|[.,!?;:]+$/g, "");
+  if (/^\d+$/.test(t)) return parseInt(t, 10);
+  const words = t.split(" ");
+  if (words.length === 0 || words.some((w) => !(w in WORD_TO_NUM))) return undefined;
+  return words.reduce((sum, w) => sum + WORD_TO_NUM[w], 0);
 }
 
 function extractPair(text: string): { a: string; b: string } | null {

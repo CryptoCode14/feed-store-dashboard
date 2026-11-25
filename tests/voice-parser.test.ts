@@ -105,6 +105,14 @@ describe("parseVoiceText", () => {
     );
   });
 
+  it("a bare number alone still asks — the Pass 50 UI answers it, the parser does not guess", () => {
+    // "16" with no context is genuinely ambiguous (customer? weight?),
+    // so the parser leaves it blank. VoiceEntry supplies the context
+    // (the question it just asked) and fills the missing field there.
+    assert.equal(parseVoiceText("16").question, "Which customer?");
+    assert.equal(parseVoiceText("7").question, "Which customer?");
+  });
+
   it("parses quantity in pounds", () => {
     const p = parseVoiceText("customer 16 feed 7 400 pounds");
     assert.equal(p.quantityLb, 400);

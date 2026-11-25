@@ -1084,6 +1084,114 @@ describe("Voice transcript: follows itself, asks each question once (DESIGN.md �
   });
 });
 
+describe("Pass 50 (§65): a fragment answer to the pending voice question resolves it", () => {
+  const typeOrder = (text: string) => {
+    const input = screen.getByPlaceholderText(/Type it like you would say it/);
+    fireEvent.change(input, { target: { value: text } });
+    fireEvent.keyDown(input, { key: "Enter" });
+  };
+  // The approval card is the proof the pending order completed: its
+  // heading names the customer and its Send order button is the only
+  // one inside the voice section (the form's sits outside it). Scoped
+  // to that section because the feed <option> in the form carries the
+  // same "Feed 7 · Cracked Corn" text as the approval line.
+  const voiceSection = () =>
+    screen.getByText("Talk to take an order").closest("section") as HTMLElement;
+  const approvalFor = (customer: number) => {
+    const voice = within(voiceSection());
+    expect(voice.getByText(`Customer ${customer}`, { exact: true })).toBeInTheDocument();
+    expect(voice.getByText("Feed 7 · Cracked Corn")).toBeInTheDocument();
+  };
+
+  it("a bare '16' answers 'Which customer?' — it does not re-ask", () => {
+    renderApp();
+    typeOrder("feed 7 capture");
+    expect(screen.getByText("Which customer?", { exact: true })).toBeInTheDocument();
+    typeOrder("16");
+    expect(screen.queryAllByText("Which customer?", { exact: true })).toHaveLength(1);
+    approvalFor(16);
+  });
+
+  it("a bare '16.' with a spoken period still answers 'Which customer?'", () => {
+    renderApp();
+    typeOrder("feed 7 capture");
+    typeOrder("16.");
+    expect(screen.queryAllByText("Which customer?", { exact: true })).toHaveLength(1);
+    approvalFor(16);
+  });
+
+  it("'customer 16' answers 'Which customer?' and keeps the pending feed", () => {
+    // The old rule treated any named customer as a fresh order, so the
+    // pending feed 7 and capture were thrown away and the board asked
+    // "Tare or full weight?" instead of approving.
+    renderApp();
+    typeOrder("feed 7 capture");
+    typeOrder("customer 16");
+    expect(screen.queryByText("Tare or full weight?", { exact: true })).toBeNull();
+    approvalFor(16);
+  });
+
+  it("a bare '7' answers 'Which feed?'", () => {
+    renderApp();
+    typeOrder("customer 16 capture");
+    expect(screen.getByText("Which feed?", { exact: true })).toBeInTheDocument();
+    typeOrder("7");
+    expect(screen.queryAllByText("Which feed?", { exact: true })).toHaveLength(1);
+    approvalFor(16);
+  });
+
+  it("a bare 'sixteen' to 'Which customer?' asks 16-or-60, and 60 resolves it", () => {
+    renderApp();
+    typeOrder("feed 7 capture");
+    typeOrder("sixteen");
+    expect(screen.getByText("Did you say 16 or 60? Tap one:")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "60" }));
+    approvalFor(60);
+  });
+
+  it("a bare 'sixteen' to 'Which feed?' asks 16-or-60 on the feed, and 60 resolves it", () => {
+    renderApp();
+    typeOrder("customer 16 capture");
+    typeOrder("sixteen");
+    expect(screen.getByText("Did you say 16 or 60? Tap one:")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "60" }));
+    const voice = within(voiceSection());
+    expect(voice.getByText("Customer 16", { exact: true })).toBeInTheDocument();
+    expect(voice.getByText("Feed 60 · Feed 60")).toBeInTheDocument();
+  });
+
+  it("a DIFFERENT customer still starts a fresh order instead of merging", () => {
+    renderApp();
+    typeOrder("customer 16 feed 7");
+    expect(screen.getByText("Tare or full weight?", { exact: true })).toBeInTheDocument();
+    typeOrder("customer 17 feed 8 capture");
+    const voice = within(voiceSection());
+    expect(voice.getByText("Customer 17", { exact: true })).toBeInTheDocument();
+    expect(voice.getByText("Feed 8 · Barley")).toBeInTheDocument();
+  });
+
+  it("the approval card names the action that was said, not whether a weight was typed", () => {
+    // The label used to read quantityLb: "capture" with no pounds
+    // showed TARE, and "tare" with pounds showed FULL WEIGHT — the
+    // review card reported the opposite of what the clerk said.
+    renderApp();
+    typeOrder("customer 16 feed 7 capture");
+    let voice = within(voiceSection());
+    expect(voice.getByText("Full Weight")).toBeInTheDocument();
+    expect(voice.queryByText("Tare", { exact: true })).toBeNull();
+    fireEvent.click(voice.getByRole("button", { name: "Fix it" }));
+    typeOrder("customer 16 feed 7 tare");
+    voice = within(voiceSection());
+    expect(voice.getByText("Tare", { exact: true })).toBeInTheDocument();
+    expect(voice.queryByText("Full Weight")).toBeNull();
+    fireEvent.click(voice.getByRole("button", { name: "Fix it" }));
+    typeOrder("customer 16 feed 7 tare 400 pounds");
+    voice = within(voiceSection());
+    expect(voice.getByText("Tare", { exact: true })).toBeInTheDocument();
+    expect(voice.queryByText("Full Weight")).toBeNull();
+  });
+});
+
 describe("Pass 37 (§52): a price commits on blur, never mid-keystroke; a price edit never re-prices an open weigh-in", () => {
   it("typing '1.' keystroke by keystroke never commits $1.00 — the integer prefix is not a price until blur", () => {
     renderApp();
