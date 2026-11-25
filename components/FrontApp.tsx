@@ -686,9 +686,12 @@ export default function FrontApp() {
               // and no captured total, and not already done. Compact rows,
               // so the clerk sees at a glance what has not come back from
               // the back yet.
+              // Pass 19 (§34): oldest first, like the rail and the phone
+              // (§31). Insertion order put Thompson (3 min) ahead of Chen
+              // (14 min) — the least urgent job read as the most urgent.
               const waiting = store.orders.filter(
                 (o) => o.status !== "done" && !weighedCustomers.has(o.customerNumber) && !(o.netLb !== undefined && o.netLb > 0)
-              );
+              ).sort((a, b) => b.ageMin - a.ageMin);
               return (
                 <>
                   <div

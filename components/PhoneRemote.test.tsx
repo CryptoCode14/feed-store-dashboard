@@ -129,6 +129,24 @@ describe("Phone lists follow work order (DESIGN.md §31)", () => {
   });
 });
 
+describe("Phone missed tag is status only (Pass 19, §34)", () => {
+  it("says Missed once, with no minutes — the age lives on the waiting line", () => {
+    // The card printed "waiting 22 min" and a tag "Missed — 22 min":
+    // the same number twice, and 22 min is the order's age, not how
+    // long it has been missed. Every other phone tag is status-only
+    // (Delivery, On the scale); the tag follows them.
+    render(
+      <StoreProvider>
+        <PhoneRemote />
+      </StoreProvider>
+    );
+    const card = screen.getByText("A. Garcia #17").closest("article")!;
+    expect(within(card).getByText("Missed")).toBeInTheDocument();
+    expect(within(card).queryByText(/Missed.*min/)).toBeNull();
+    expect(within(card).getAllByText(/22 min/)).toHaveLength(1);
+  });
+});
+
 describe("Phone summary card (DESIGN.md §24)", () => {
   it("has no vertical divider between TO PULL and DONE — spacing separates them", () => {
     // Pass 11 (§24, defect 3): the 3px bg-line divider was a rule on a

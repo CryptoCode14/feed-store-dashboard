@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, act } from "@testing-library/react";
+import { render, screen, act, within } from "@testing-library/react";
 import TvBoard from "./TvBoard";
 import { StoreProvider, useStore, LS_KEY, type Store } from "../lib/store";
 import { INITIAL_ORDERS, DEFAULT_SETTINGS, PLACEHOLDER_FEEDS } from "../lib/data";
@@ -345,11 +345,15 @@ describe("TvBoard new-order flash", () => {
     expect(screen.getByText(/ON THE SCALE 1/)).toBeInTheDocument();
   });
 
-  it("missed tickets sit in the oxblood wash plus a MISSED tag", () => {
+  it("missed tickets sit in the oxblood wash with MISSED said once, as the status word", () => {
     // Pass 7: the #3A2E1A missed-row tint read muddy brown-olive at
     // distance. Pass 10 §22: missed is the oxblood wash #F0E1E1 (ink on
-    // it 14.08:1) with status said in words (MISSED tag + maroon-dark
-    // time/status), never colour alone.
+    // it 14.08:1) with status said in words, never colour alone.
+    // Pass 19 (§34): the words were said TWICE — a MISSED pill under
+    // the name plus the MISSED status word bottom-right, on top of the
+    // wash and the maroon wait time. The pill is gone; the status word
+    // carries it, once. Tags still render for facts the status word
+    // does not (Garcia keeps DELIVERY).
     render(
       <StoreProvider>
         <Probe>
@@ -357,12 +361,11 @@ describe("TvBoard new-order flash", () => {
         </Probe>
       </StoreProvider>
     );
-    const missedTags = screen.getAllByText("MISSED");
-    expect(missedTags.length).toBeGreaterThan(0);
     const garcia = screen.getByText("A. Garcia #17").closest("article");
     expect(garcia).not.toBeNull();
+    expect(within(garcia!).getAllByText("MISSED")).toHaveLength(1);
+    expect(within(garcia!).getByText("DELIVERY")).toBeInTheDocument();
     expect(garcia!.style.backgroundColor).toBe("var(--color-wash)");
-    expect(garcia!.querySelector(".tag")).not.toBeNull();
   });
 
   it("Done column is budgeted to the grid rows — entries trade for a full ledger at rush, hidden done named (§31)", () => {

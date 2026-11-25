@@ -174,9 +174,15 @@ export default function PhoneRemote() {
                     {isMissed(order) && (
                       <span className="tag tag-attention">
                         <Clock className="w-3 h-3 mr-1" />
-                        Missed &mdash; {order.ageMin} min
+                        Missed
                       </span>
                     )}
+                    {/* Pass 19 (§34): the tag is status only. The age
+                        already sits one line above ("waiting N min") —
+                        "Missed — 44 min" printed the same number twice
+                        on one card, and 44 min is the order's age, not
+                        how long it has been missed. One number per
+                        surface, same rule as §26.4. */}
                   </div>
                 ) : null}
                 {/* Claim model killed (Westin 00:19 MST, §25): no Start

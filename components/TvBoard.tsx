@@ -372,11 +372,12 @@ export default function TvBoard() {
                       DELIVERY
                     </span>
                   )}
-                  {missed && (
-                    <span className="tag tag-attention shrink-0" style={{ fontSize: tagSize, padding: "6px 14px" }}>
-                      MISSED
-                    </span>
-                  )}
+                  {/* Pass 19 (§34): no MISSED pill here. The ticket
+                      already says MISSED once, as the bottom-right status
+                      word, on top of the wash tint and the maroon wait
+                      time — a pill under the name was the same fact a
+                      second time. Tags carry facts the status word does
+                      not: NEW, DELIVERY, NEXT UP. */}
                   {/* Claim model killed (Westin 00:19 MST, §25): no
                       PULLING tag. The ticket is the lock; Mark done is
                       the only action. */}

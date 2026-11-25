@@ -245,6 +245,17 @@ describe("Weigh-ins tab: events first, waiting after", () => {
     expect(screen.getByText(/Still waiting \(3\)/)).toBeInTheDocument();
     expect(screen.getByText(/A\. Garcia/)).toBeInTheDocument();
   });
+
+  it("lists Still waiting oldest first, like the rail and the phone (§34)", () => {
+    // Pass 19: the list mapped store order — Garcia (22 min), Thompson
+    // (3 min), Chen (14 min) — so the least urgent job sat between the
+    // two more urgent ones. Same work order as the rail (§30) and the
+    // phone To Pull list (§31): oldest first.
+    renderApp();
+    fireEvent.click(screen.getByRole("button", { name: "Weigh-ins" }));
+    const waits = screen.getAllByText(/waiting \d+ min/).map((el) => el.textContent);
+    expect(waits).toEqual(["waiting 22 min", "waiting 14 min", "waiting 3 min"]);
+  });
 });
 
 describe("Pass 15 (§30): quantity first everywhere, earlier cards say each fact once", () => {
