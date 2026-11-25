@@ -1,0 +1,17 @@
+[Unit]
+Description=Feed store local board fallback server (West Slope Farm & Ranch)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/opt/feedstore/board
+ExecStart=/usr/bin/python3 -m http.server 8000 --directory /opt/feedstore/board
+Restart=always
+RestartSec=10
+# Serves the static export of the Next.js dashboard (the Pi fallback copy).
+# The TV kiosk loads the Vercel URL first and falls back to http://localhost:8000.
+
+[Install]
+WantedBy=multi-user.target

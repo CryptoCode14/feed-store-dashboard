@@ -1,0 +1,298 @@
+'use client';
+
+import { useEffect, useState } from "react";
+import { Settings, Tv, Tablet, Smartphone, Clock, DollarSign, Mic, Info, Save, Bell } from "lucide-react";
+import { useStore } from "../lib/store";
+import { voiceServiceConnected } from "../lib/voice";
+
+type RoleKey = "tv" | "front" | "phone";
+type RoleLabel = "TV board" | "Front tablet" | "Phone remote";
+type RoleIcon = typeof Tv | typeof Tablet | typeof Smartphone;
+
+const ROLE_CONFIG: Record<RoleKey, { label: RoleLabel; Icon: RoleIcon }> = {
+  tv: { label: "TV board", Icon: Tv },
+  front: { label: "Front tablet", Icon: Tablet },
+  phone: { label: "Phone remote", Icon: Smartphone },
+};
+
+export default function SettingsPanel() {
+  const {
+    settings,
+    updateSettings,
+    feeds,
+    updateFeedPrice,
+  } = useStore();
+  const [savedMessage, setSavedMessage] = useState<string | null>(null);
+  // Role change is two-tap: switching a kiosk's role by accident is
+  // disruptive, so the first tap arms the button and the second confirms.
+  const [confirmRole, setConfirmRole] = useState<RoleKey | null>(null);
+  // An armed role change expires after 10s: a stale arm must never
+  // switch the role on a tap minutes later.
+  useEffect(() => {
+    if (!confirmRole) return;
+    const t = setTimeout(() => setConfirmRole(null), 10000);
+    return () => clearTimeout(t);
+  }, [confirmRole]);
+  // Price validation: a negative price is never stored. The draft stays
+  // so the clerk can fix it, and the row shows why it did not save.
+  const [priceError, setPriceError] = useState<number | null>(null);
+  // Draft price strings, keyed by feed: typing "0." must not get clobbered
+  // back to "0.00" mid-keystroke by the stored price. The draft is what
+  // the input shows; the stored price commits on every valid parse, and
+  // the draft normalizes back on blur.
+  const [priceDrafts, setPriceDrafts] = useState<Record<number, string>>({});
+
+  const priceDraft = (feedNumber: number, pricePerLb: number) =>
+    priceDrafts[feedNumber] ?? pricePerLb.toFixed(2);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setSavedMessage(null), 2000);
+    return () => clearTimeout(timer);
+  }, [savedMessage]);
+
+  const handleRoleChange = (key: string) => {
+    const roleKey = key as RoleKey;
+    if (!(roleKey in ROLE_CONFIG)) return;
+    if (confirmRole !== roleKey) {
+      setConfirmRole(roleKey);
+      return;
+    }
+    setConfirmRole(null);
+    updateSettings({ role: roleKey });
+    setSavedMessage(`Saved — this device is now the ${ROLE_CONFIG[roleKey].label}.`);
+  };
+
+  const handleTimeChange = (event: React.ChangeEvent<HTMLSelectElement>) => {
+    updateSettings({ tuesdayShowTime: event.target.value as typeof settings.tuesdayShowTime });
+  };
+
+  const handlePriceChange = (feedNumber: number, event: React.ChangeEvent<HTMLInputElement>) => {
+    const raw = event.target.value;
+    setPriceDrafts((prev) => ({ ...prev, [feedNumber]: raw }));
+    const value = parseFloat(raw);
+    if (raw === "" || isNaN(value)) {
+      // Empty / half-typed: leave the stored price alone, no error.
+      setPriceError((prev) => (prev === feedNumber ? null : prev));
+      return;
+    }
+    if (value < 0) {
+      // A negative price must never reach the ring-up math.
+      setPriceError(feedNumber);
+      return;
+    }
+    setPriceError((prev) => (prev === feedNumber ? null : prev));
+    updateFeedPrice(feedNumber, value);
+  };
+
+  const handlePriceBlur = (feedNumber: number) => {
+    setPriceDrafts((prev) => {
+      const next = { ...prev };
+      delete next[feedNumber];
+      return next;
+    });
+  };
+
+  const handleSoundToggle = () => {
+    updateSettings({ soundOn: !settings.soundOn });
+  };
+
+  const connected = voiceServiceConnected();
+
+  return (
+    <>
+      <h2 className="font-sans text-[24px] font-bold" style={{ margin: "0 0 4px" }}>Settings</h2>
+      <p style={{ fontSize: 14, color: "var(--color-ink-soft)", margin: "0 0 16px" }}>
+        How this device behaves. Changes save right away.
+      </p>
+
+      {/* Summary strip: the current setup at a glance, no digging. */}
+      <div
+        style={{
+          display: "flex",
+          flexWrap: "wrap",
+          gap: 8,
+          background: "var(--color-paper)",
+          border: "2px solid var(--color-line)",
+          borderRadius: 8,
+          padding: 12,
+          marginBottom: 16,
+        }}
+      >
+        <span className="tag" style={{ background: "var(--color-white)", border: "1px solid var(--color-line)", color: "var(--color-ink)" }}>
+          {ROLE_CONFIG[settings.role].label}
+        </span>
+        <span className="tag" style={{ background: "var(--color-white)", border: "1px solid var(--color-line)", color: "var(--color-ink)" }}>
+          Chime {settings.soundOn ? "on" : "off"}
+        </span>
+        <span className="tag" style={{ background: "var(--color-white)", border: "1px solid var(--color-line)", color: "var(--color-ink)" }}>
+          Tuesday {settings.tuesdayShowTime}
+        </span>
+        <span className={connected ? "tag tag-success" : "tag tag-waiting"}>
+          Voice {connected ? "connected" : "not connected"}
+        </span>
+      </div>
+
+      {/* Saved feedback: a fixed-height slot, so the message never pushes
+          the sections below it around when it appears or clears. */}
+      <div aria-live="polite" role="status" style={{ minHeight: 44, marginBottom: 8 }}>
+        {savedMessage && (
+          <div
+            style={{
+              padding: "12px 16px",
+              background: "var(--color-white)",
+              border: "2px solid var(--color-line)",
+              borderRadius: 8,
+              color: "var(--color-success)",
+              fontSize: 15,
+              display: "flex",
+              alignItems: "center",
+              gap: 6,
+            }}
+          >
+            {savedMessage} <Save className="w-4 h-4" />
+          </div>
+        )}
+      </div>
+
+      {/* 1. This device */}
+      <div style={{ background: "var(--color-paper)", border: "2px solid var(--color-line)", borderRadius: 8, padding: 16, marginBottom: 12 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16 }}>
+          <Settings className="w-5 h-5 text-ink-soft" />
+          <h3 style={{ fontSize: 18, fontWeight: 700, margin: 0, color: "var(--color-ink)" }}>This device</h3>
+        </div>
+        <div className="seg" style={{ display: "flex", gap: 8, marginBottom: 12 }}>
+          {Object.entries(ROLE_CONFIG).map(([key, config]) => {
+            const isActive = settings.role === key;
+            const armed = confirmRole === key;
+            return (
+              <button
+                key={key}
+                className={`seg-btn ${isActive ? "active" : ""}`}
+                style={{ flex: 1, minWidth: 0, height: 56, display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6 }}
+                onClick={() => handleRoleChange(key)}
+              >
+                <config.Icon className={`w-5 h-5 ${isActive ? "text-white" : "text-ink-soft"}`} />
+                <span className={`font-medium ${isActive ? "text-white" : "text-ink"}`}>
+                  {armed && !isActive ? "Tap again to confirm" : config.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+        <p style={{ fontSize: 13, color: "var(--color-ink-soft)", margin: 0 }}>
+          {confirmRole
+            ? "Tap the same role again to switch this device. Tap another tab to leave it as is."
+            : "Tip: add ?role=tv to a kiosk link to lock the role."}
+        </p>
+      </div>
+
+      {/* 2. Tuesday deliveries */}
+      <div style={{ background: "var(--color-paper)", border: "2px solid var(--color-line)", borderRadius: 8, padding: 16, marginBottom: 12 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16 }}>
+          <Clock className="w-5 h-5 text-ink-soft" />
+          <h3 style={{ fontSize: 18, fontWeight: 700, margin: 0, color: "var(--color-ink)" }}>Tuesday deliveries</h3>
+        </div>
+        <label className="field-label">What time do Tuesday deliveries show on the board?</label>
+        <select className="select"
+          value={settings.tuesdayShowTime}
+          onChange={handleTimeChange}
+        >
+          {["7:00 AM", "7:30 AM", "8:00 AM", "8:30 AM", "9:00 AM", "9:30 AM", "10:00 AM"].map((time) => (
+            <option key={time} value={time}>{time}</option>
+          ))}
+        </select>
+        <p style={{ marginTop: 8, fontSize: 13, color: "var(--color-ink-soft)" }}>Change it once here — every Tuesday delivery shows at the new time.</p>
+      </div>
+
+      {/* 3. Feed list and prices */}
+      <div style={{ background: "var(--color-paper)", border: "2px solid var(--color-line)", borderRadius: 8, padding: 16, marginBottom: 12 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16 }}>
+          <DollarSign className="w-5 h-5 text-ink-soft" />
+          <h3 style={{ fontSize: 18, fontWeight: 700, margin: 0, color: "var(--color-ink)" }}>Feed list and prices</h3>
+        </div>
+        <p style={{ marginBottom: 16, fontSize: 14, fontWeight: 600, color: "var(--color-ink)" }}>No real price list exists yet. These prices are placeholders. Change them here and they update everywhere.</p>
+        <p style={{ marginBottom: 16, fontSize: 13, color: "var(--color-ink-soft)" }}>Any price you change here is used for every new order from now on.</p>
+        <table style={{ width: "100%", textAlign: "left", borderCollapse: "collapse", marginBottom: 4, background: "var(--color-white)", borderRadius: 8 }}>
+          <thead>
+            <tr>
+              <th className="font-label" style={{ padding: "12px", fontSize: 12, fontWeight: 600, color: "var(--color-ink-soft)", textTransform: "uppercase" }}>Feed</th>
+              <th className="font-label" style={{ padding: "12px", fontSize: 12, fontWeight: 600, color: "var(--color-ink-soft)", textAlign: "right", textTransform: "uppercase" }}>Price per lb</th>
+            </tr>
+          </thead>
+          <tbody>
+            {feeds.map((feed) => (
+              <tr key={feed.feedNumber} style={{ borderTop: "1px solid var(--color-line)" }}>
+                <td style={{ padding: 12, fontSize: 16, fontWeight: 600, color: "var(--color-ink)" }}>Feed {feed.feedNumber} · {feed.feedName}</td>
+                <td style={{ padding: 12, textAlign: "right" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 4, justifyContent: "flex-end" }}>
+                    <span style={{ fontSize: 13, color: "var(--color-ink-soft)" }}>$</span>
+                    <input className="input"
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      aria-label={`Price per lb for Feed ${feed.feedNumber} ${feed.feedName}`}
+                      style={{ width: 110, height: 48, borderColor: priceError === feed.feedNumber ? "var(--color-danger)" : undefined }}
+                      value={priceDraft(feed.feedNumber, feed.pricePerLb)}
+                      onChange={(e) => handlePriceChange(feed.feedNumber, e)}
+                      onBlur={() => handlePriceBlur(feed.feedNumber)}
+                    />
+                    <span style={{ fontSize: 13, color: "var(--color-ink-soft)" }}> / lb</span>
+                  </div>
+                  {priceError === feed.feedNumber && (
+                    <div style={{ fontSize: 13, color: "var(--color-danger)", marginTop: 4 }}>
+                      A price cannot be below $0.00 — the old price is still in use.
+                    </div>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
+      {/* 4. Alerts */}
+      <div style={{ background: "var(--color-paper)", border: "2px solid var(--color-line)", borderRadius: 8, padding: 16, marginBottom: 12 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16 }}>
+          <Bell className="w-5 h-5 text-ink-soft" />
+          <h3 style={{ fontSize: 18, fontWeight: 700, margin: 0, color: "var(--color-ink)" }}>Alerts</h3>
+        </div>
+        <p style={{ fontSize: 14, color: "var(--color-ink-soft)", margin: "0 0 16px" }}>
+          The TV chimes when a new order arrives and the front counter chimes when a weigh-in lands. Sound never plays until someone has tapped the screen once.
+        </p>
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <label className="switch">
+            <input type="checkbox" checked={settings.soundOn} onChange={handleSoundToggle} />
+            <span className="switch-track"><span className="switch-knob" /></span>
+          </label>
+          <span style={{ fontSize: 14, color: "var(--color-ink)", marginLeft: 8 }}>New-order chime</span>
+        </div>
+      </div>
+
+      {/* 5. Voice service */}
+      <div style={{ background: "var(--color-paper)", border: "2px solid var(--color-line)", borderRadius: 8, padding: 16, marginBottom: 12 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16 }}>
+          <Mic className="w-5 h-5 text-ink-soft" />
+          <h3 style={{ fontSize: 18, fontWeight: 700, margin: 0, color: "var(--color-ink)" }}>Voice service</h3>
+          <span className={connected ? "tag tag-success" : "tag tag-waiting"} style={{ marginLeft: 4 }}>
+            {connected ? "CONNECTED" : "NOT CONNECTED"}
+          </span>
+        </div>
+        <p style={{ fontSize: 14, color: "var(--color-ink)", margin: 0 }}>
+          {connected
+            ? "Voice service: connected."
+            : "The Pi Whisper endpoint is not set up — typed entry works today, voice starts when the Pi is plugged in."}
+        </p>
+      </div>
+
+      {/* 6. About */}
+      <div style={{ background: "var(--color-paper)", border: "2px solid var(--color-line)", borderRadius: 8, padding: 16 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16 }}>
+          <Info className="w-5 h-5 text-ink-soft" />
+          <h3 style={{ fontSize: 18, fontWeight: 700, margin: 0, color: "var(--color-ink)" }}>About this app</h3>
+        </div>
+        <p style={{ fontSize: 14, color: "var(--color-ink)" }}>v2 · Next.js · mock data — Supabase is not connected yet</p>
+        <p style={{ marginTop: 4, fontSize: 14, color: "var(--color-ink)" }}>The board keeps working if the internet drops: it shows the last board it loaded.</p>
+      </div>
+    </>
+  );
+}

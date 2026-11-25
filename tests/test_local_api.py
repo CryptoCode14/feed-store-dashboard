@@ -1,0 +1,105 @@
+"""Tests for the Pi local API shared-token auth (Fix 3).
+
+Stdlib only. Starts the real Handler on an ephemeral localhost port; no
+Pi, scale, or network needed. The scale reader thread never starts (only
+main() starts it, and the tests never call main()).
+"""
+import http.client
+import json
+import os
+import sqlite3
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from http.server import ThreadingHTTPServer
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, REPO_ROOT)
+sys.path.insert(0, os.path.join(REPO_ROOT, "pi"))
+
+import local_api  # noqa: E402  (needs the sys.path inserts above)
+
+
+class LocalApiAuthTests(unittest.TestCase):
+    def setUp(self):
+        self.db_fd, self.db_path = tempfile.mkstemp(suffix=".db")
+        os.close(self.db_fd)
+        os.unlink(self.db_path)
+        # db() reads the module global at call time, so patching it here
+        # points the handler at the temp DB.
+        local_api.DB_PATH = self.db_path
+        local_api.API_TOKEN = "test-token"
+        # Fake a steady scale reading: the handler checks the scale
+        # before the tare, so without this every capture answers
+        # "Scale didn't answer" instead of reaching the tare check.
+        local_api._latest = {"weight_lb": 340.0, "stable": True,
+                             "updated_at": time.time()}
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), local_api.Handler)
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        local_api.API_TOKEN = None
+        if os.path.exists(self.db_path):
+            os.unlink(self.db_path)
+
+    def _request(self, method, path, body=None, headers=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            conn.request(method, path,
+                         body=json.dumps(body) if body is not None else None,
+                         headers=headers or {})
+            resp = conn.getresponse()
+            return resp.status, resp.read()
+        finally:
+            conn.close()
+
+    def _capture_count(self):
+        if not os.path.exists(self.db_path):
+            return 0
+        conn = sqlite3.connect(self.db_path)
+        try:
+            return conn.execute("SELECT COUNT(*) FROM captures").fetchone()[0]
+        except sqlite3.Error:
+            return 0
+        finally:
+            conn.close()
+
+    def test_capture_without_token_is_401_and_writes_nothing(self):
+        status, _ = self._request("POST", "/api/capture", {"text": "16 7 capture"})
+        self.assertEqual(status, 401)
+        self.assertEqual(self._capture_count(), 0)
+
+    def test_capture_with_token_reaches_handler(self):
+        # No tare saved yet, so the handler answers 200 with the tare
+        # error — proving the request got past auth to the real handler.
+        status, body = self._request(
+            "POST", "/api/capture", {"text": "16 7 capture"},
+            {"X-Feedstore-Token": "test-token"})
+        self.assertEqual(status, 200)
+        self.assertIn("tare", json.loads(body).get("error", "").lower())
+
+    def test_capture_with_wrong_token_is_401(self):
+        status, _ = self._request(
+            "POST", "/api/capture", {"text": "16 7 capture"},
+            {"X-Feedstore-Token": "wrong-token"})
+        self.assertEqual(status, 401)
+
+    def test_weight_without_token_is_open(self):
+        status, _ = self._request("GET", "/api/weight")
+        self.assertEqual(status, 200)
+
+    def test_writes_allowed_when_no_token_configured(self):
+        local_api.API_TOKEN = None
+        status, body = self._request("POST", "/api/capture", {"text": "16 7 capture"})
+        self.assertEqual(status, 200)
+        self.assertIn("tare", json.loads(body).get("error", "").lower())
+
+
+if __name__ == "__main__":
+    unittest.main()

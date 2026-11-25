@@ -1,0 +1,380 @@
+"use client";
+
+import { useRef, useState } from "react";
+import { Mic, Send, Pencil, VolumeX } from "lucide-react";
+import { BorderBeam } from "border-beam";
+import { ThinkingOrb } from "thinking-orbs";
+import { parseVoiceText, startRecording, voiceServiceConnected, ParsedOrder } from "../lib/voice";
+import { feedName } from "../lib/data";
+
+const WORD_TO_NUM: Record<string, number> = {
+  zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9,
+  ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16,
+  seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, forty: 40, fifty: 50,
+  sixty: 60, seventy: 70, eighty: 80, ninety: 90, hundred: 100
+};
+
+type Message = { from: "you" | "pi"; text: string };
+
+export default function VoiceEntry({
+  onOrderReady
+}: {
+  onOrderReady: (draft: { customerNumber: number; feedNumber?: number; quantityLb?: number; delivery: boolean }) => void;
+}) {
+  const connected = voiceServiceConnected();
+  const [isListening, setIsListening] = useState(false);
+  const [listeningError, setListeningError] = useState(false);
+  const recordingRef = useRef<{ stop: () => void } | null>(null);
+  const [transcript, setTranscript] = useState<Message[]>([]);
+  const [typedValue, setTypedValue] = useState("");
+  const [approval, setApproval] = useState<{ parsed: ParsedOrder; draft: any } | null>(null);
+  const [ambiguityOptions, setAmbiguityOptions] = useState<{ a: string; b: string } | null>(null);
+  const [awaitingQuestion, setAwaitingQuestion] = useState("");
+  const [pendingAmbiguous, setPendingAmbiguous] = useState<{ raw: string; parsed: ParsedOrder } | null>(null);
+  // Partial order waiting on the one short question ("Which customer?" …).
+  // A fragment answer merges into it instead of starting over and losing it.
+  const [pendingParsed, setPendingParsed] = useState<ParsedOrder | null>(null);
+
+  const addUserMessage = (text: string) => {
+    setTranscript((prev) => [...prev, { from: "you", text }]);
+  };
+
+  const addPiMessage = (text: string) => {
+    setTranscript((prev) => [...prev, { from: "pi", text }]);
+  };
+
+  const handleMicClick = () => {
+    if (!connected) return;
+    if (isListening) {
+      // Tap again to stop: ends the recording at once, mic off.
+      recordingRef.current?.stop();
+      recordingRef.current = null;
+      setIsListening(false);
+      setListeningError(false);
+      return;
+    }
+    setIsListening(true);
+    setListeningError(false);
+    const rec = startRecording(() => {});
+    recordingRef.current = rec;
+    rec.transcript
+      .then((text) => {
+        recordingRef.current = null;
+        setIsListening(false);
+        handleTranscript(text);
+      })
+      .catch(() => {
+        recordingRef.current = null;
+        setIsListening(false);
+        setListeningError(true);
+      });
+  };
+
+  const continueParsed = (parsed: ParsedOrder) => {
+    if (parsed.question) {
+      setPendingParsed(parsed);
+      setAwaitingQuestion(parsed.question);
+      addPiMessage(parsed.question);
+      return;
+    }
+    setPendingParsed(null);
+    const draft = {
+      customerNumber: parsed.customerNumber ?? 0,
+      feedNumber: parsed.feedNumber,
+      quantityLb: parsed.quantityLb,
+      delivery: parsed.delivery === true
+    };
+    setApproval({ parsed, draft });
+  };
+
+  // One transcript — typed or spoken — through the same path.
+  const handleTranscript = (text: string) => {
+    addUserMessage(text);
+    setApproval(null);
+    setAmbiguityOptions(null);
+    setAwaitingQuestion("");
+
+    let parsed = parseVoiceText(text);
+    if (pendingParsed && parsed.customerNumber === undefined) {
+      // Fragment answer to the pending question ("tare", "feed 8",
+      // "sixteen"): merge it into the pending order — new fields win,
+      // the pending order's fields fill the rest. A fresh order (it
+      // names a customer) replaces the pending one instead.
+      parsed = {
+        raw: text,
+        customerNumber: pendingParsed.customerNumber,
+        feedNumber: parsed.feedNumber ?? pendingParsed.feedNumber,
+        quantityLb: parsed.quantityLb ?? pendingParsed.quantityLb,
+        action: parsed.action ?? pendingParsed.action,
+        delivery: parsed.delivery ?? pendingParsed.delivery,
+        ambiguous: parsed.ambiguous ?? pendingParsed.ambiguous,
+        ambiguousField: parsed.ambiguousField ?? pendingParsed.ambiguousField,
+      };
+      if (parsed.customerNumber === undefined) parsed.question = "Which customer?";
+      else if (parsed.action === "full" && parsed.feedNumber === undefined) parsed.question = "Which feed?";
+      else if (parsed.action === undefined) parsed.question = "Tare or full weight?";
+      else delete parsed.question;
+    } else {
+      setPendingParsed(null);
+    }
+
+    if (parsed.ambiguous) {
+      const pair = extractPair(parsed.ambiguous);
+      if (pair) {
+        setPendingAmbiguous({ raw: text, parsed });
+        setAmbiguityOptions(pair);
+        addPiMessage(`Did you say ${pair.a} or ${pair.b}? Tap one:`);
+      } else {
+        setPendingAmbiguous({ raw: text, parsed });
+        addPiMessage(`Did you say ${parsed.ambiguous}? Tap one:`);
+      }
+      return;
+    }
+
+    continueParsed(parsed);
+  };
+
+  const parseTyped = () => {
+    if (!typedValue.trim()) return;
+    const text = typedValue.trim();
+    setTypedValue("");
+    handleTranscript(text);
+  };
+
+  const chooseAmbiguity = (choice: string) => {
+    setAmbiguityOptions(null);
+    if (!pendingAmbiguous) return;
+    const resolved: ParsedOrder = { ...pendingAmbiguous.parsed };
+    setPendingAmbiguous(null);
+    delete resolved.ambiguous;
+    // The choice IS the number — overwrite the parser's first guess, on
+    // the field the ambiguous word came from. Tapping 60 after
+    // "sixteen" must give 60, not keep the guessed 16.
+    if (resolved.ambiguousField === "feed") resolved.feedNumber = parseInt(choice, 10);
+    else resolved.customerNumber = parseInt(choice, 10);
+    delete resolved.ambiguousField;
+    if (resolved.customerNumber === undefined) resolved.question = "Which customer?";
+    else if (resolved.action === "full" && resolved.feedNumber === undefined) resolved.question = "Which feed?";
+    else if (resolved.action === undefined) resolved.question = "Tare or full weight?";
+    else delete resolved.question;
+    continueParsed(resolved);
+  };
+
+  const fixIt = () => {
+    setApproval(null);
+    setAmbiguityOptions(null);
+    setAwaitingQuestion("");
+    setPendingParsed(null);
+  };
+
+  const sendOrder = () => {
+    if (!approval) return;
+    const { customerNumber, feedNumber, quantityLb, delivery } = approval.draft;
+    onOrderReady({ customerNumber, feedNumber, quantityLb, delivery: delivery === true });
+    // Fills the form only — the order is NOT sent until "Send order" on
+    // the form is tapped. Say so, plainly.
+    addPiMessage(`Filled in. Customer ${customerNumber}, Feed ${feedNumber ?? "?"}. Check it, then send it.`);
+    setApproval(null);
+    setAmbiguityOptions(null);
+    setAwaitingQuestion("");
+    setPendingParsed(null);
+  };
+
+  const MicButton = () => (
+    <>
+      {connected && (
+        <>
+          <button
+            type="button"
+            onClick={handleMicClick}
+            className={isListening ? "listening-ring" : undefined}
+            style={{
+              width: 72,
+              height: 72,
+              borderRadius: "50%",
+              backgroundColor: isListening ? "var(--color-danger)" : "var(--color-maroon)",
+              border: "none",
+              color: "var(--color-paper)",
+              fontSize: 18,
+              fontWeight: 600,
+              cursor: "pointer",
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center"
+            }}
+          >
+            <Mic size={20} strokeWidth={2} color="var(--color-paper)" />
+          </button>
+          {isListening && (
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 8, marginLeft: 12 }}>
+              <ThinkingOrb size={20} color="var(--color-maroon)" />
+              <span style={{ fontSize: 14, color: "var(--color-ink-soft)" }}>Listening…</span>
+            </span>
+          )}
+          {listeningError && <span style={{ marginLeft: 8, fontSize: 13, color: "var(--color-danger)" }}>Didn't catch that. Tap to try again.</span>}
+        </>
+      )}
+    </>
+  );
+
+  return (
+    <section className="text-ink font-sans">
+      <div className="mb-3">
+        <h2 className="text-[18px] font-bold text-ink mb-1">Talk to take an order</h2>
+        <p className="text-[15px] text-ink-soft">Tap the button, say the order, check it, then send it.</p>
+      </div>
+
+      <div className="rounded-lg border border-line p-2 mb-3 flex items-center gap-2">
+        {connected ? (
+          <>
+            <Mic size={18} strokeWidth={2} color="var(--color-maroon)" />
+            <span className="text-[14px] text-ink">Voice listening is connected.</span>
+          </>
+        ) : (
+          <>
+            <VolumeX size={18} strokeWidth={2} color="var(--color-warning)" />
+            <span className="text-[14px] px-3 py-1.5 rounded-md" style={{ color: "var(--color-warning-text)", background: "var(--color-white)" }}>
+              Voice listening is not connected yet. The Pi voice service is not set up. Type the order below and it works the same way.
+            </span>
+          </>
+        )}
+      </div>
+
+      {connected ? (
+        <BorderBeam colorVariant="gold" theme="light" active={isListening} duration={2.4} className="mb-4" style={{ borderRadius: 8 }}>
+          <div style={{ padding: 4 }}>
+            <MicButton />
+          </div>
+        </BorderBeam>
+      ) : (
+        <div className="mb-4">
+          <MicButton />
+        </div>
+      )}
+
+      {transcript.length === 0 ? (
+        !connected ? null : (
+        <div className="rounded-lg border border-line bg-white p-3 mb-3 flex items-center gap-2" role="status">
+          <Mic size={16} strokeWidth={2} color="var(--color-ink-soft)" />
+          <span className="text-[15px] text-ink-soft">Voice notes. Nothing captured yet. Tap the mic or type below.</span>
+        </div>
+        )
+      ) : (
+        <div className="rounded-lg border border-line bg-white min-h-[120px] max-h-[280px] overflow-y-auto p-3 mb-4 flex flex-col gap-3">
+          {transcript.map((msg, i) => (
+            <div
+              key={i}
+              className={`flex items-end gap-2 max-w-[85%] ${msg.from === "you" ? "self-end" : "self-start"}`}
+            >
+              <div className={`rounded-lg px-3 py-2 text-[16px] leading-[1.4] whitespace-pre-wrap ${msg.from === "you" ? "bg-maroon text-paper" : "bg-cream-dark text-ink"}`} style={msg.from === "you" ? { borderBottomRightRadius: 2 } : { borderBottomLeftRadius: 2 }}>
+                {msg.text}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="mb-2 flex gap-2 items-end">
+        <input
+          type="text"
+          value={typedValue}
+          onChange={(e) => setTypedValue(e.target.value)}
+          onKeyDown={(e) => e.key === "Enter" && parseTyped()}
+          placeholder='Type it like you would say it: "customer 16 feed 7" or "16 7 capture"'
+          className="input flex-1 min-w-0"
+        />
+        <button
+          type="button"
+          onClick={parseTyped}
+          disabled={!typedValue.trim()}
+          className="btn btn-primary"
+          style={{ width: 92, height: 48 }}
+        >
+          <Send size={18} strokeWidth={2} color="var(--color-paper)" /> Send
+        </button>
+      </div>
+
+      {awaitingQuestion && (
+        <div className="mb-3 text-[14px] text-ink-soft italic">
+          {awaitingQuestion}
+        </div>
+      )}
+
+      {ambiguityOptions && (
+        <div className="mb-3 flex gap-2">
+          <button
+            type="button"
+            onClick={() => chooseAmbiguity(ambiguityOptions.a)}
+            className="btn btn-primary flex-1"
+            style={{ height: 56 }}
+          >
+            {ambiguityOptions.a}
+          </button>
+          <button
+            type="button"
+            onClick={() => chooseAmbiguity(ambiguityOptions.b)}
+            className="btn btn-primary flex-1"
+            style={{ height: 56 }}
+          >
+            {ambiguityOptions.b}
+          </button>
+        </div>
+      )}
+
+      {approval && (
+        <div className="card mb-4" style={{ padding: 16 }}>
+          <div className="mb-2">
+            <span className="text-[18px] font-bold text-ink">Customer {approval.parsed.customerNumber}</span>
+          </div>
+          {approval.parsed.feedNumber !== undefined && (
+            <div className="text-[15px] text-ink-soft mb-1">
+              Feed {approval.parsed.feedNumber} · {feedName(approval.parsed.feedNumber)}
+            </div>
+          )}
+          {approval.parsed.quantityLb && (
+            <div className="text-[15px] text-ink-soft mb-1">{approval.parsed.quantityLb} lbs</div>
+          )}
+          {approval.parsed.delivery && (
+            <span className="tag tag-delivery mb-2">
+              DELIVERY
+            </span>
+          )}
+          <div className="text-[13px] font-label text-ink-soft uppercase mb-2">
+            {approval.parsed.quantityLb ? "Full Weight" : "Tare"}
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={sendOrder}
+              className="btn btn-primary flex-1"
+              style={{ height: 56 }}
+            >
+              Send order
+            </button>
+            <button
+              type="button"
+              onClick={fixIt}
+              className="btn btn-secondary"
+              style={{ width: 100, height: 56 }}
+            >
+              <Pencil size={16} strokeWidth={2} color="var(--color-ink-soft)" /> Fix it
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Defect 6: the Try line duplicated the input placeholder and
+          cost ~25px the 820px form needs. The placeholder says it. */}
+    </section>
+  );
+}
+
+function extractPair(text: string): { a: string; b: string } | null {
+  const words = text.toLowerCase().split(/[^a-z]+/);
+  const nums = words.map((w) => WORD_TO_NUM[w]).filter((n): n is number => typeof n === "number");
+  if (nums.length === 2) {
+    return { a: nums[0].toString(), b: nums[1].toString() };
+  }
+  return null;
+}
+

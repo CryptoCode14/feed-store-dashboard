@@ -1,0 +1,442 @@
+"use client";
+
+// TV board, LIGHT MODE rebuild (DESIGN.md §17, Westin 2026-11-24 23:20 MST).
+// Dark TV is dead. Foundation, from real KDS research (Toast, Volcora,
+// UniKDS, ideku, Plaum): light board, dark ink on paper (WCAG AA 4.5:1,
+// dark-on-light reads better at distance), a compact grid so many tickets
+// fit at once (UniKDS: 5x2 = 10 orders on 1920x1080), oldest top-left,
+// quantity first ("260 lbs Alfalfa Pellets"), a status strip carrying the
+// whole section's workload, and a DONE column (Plaum's fourth-column
+// pattern) so Westin can verify completed orders on the TV. Status is
+// WORDS plus tags — never a left or top border, never a rule on a card
+// (Westin: the top border is the same AI tell as the left border was).
+// Separation is tone + spacing only. NEXT UP is the one bold idea:
+// a solid maroon ticket, everything else a warm tint on paper.
+
+import { useEffect, useRef, useState } from "react";
+import { useStore } from "../lib/store";
+import { playChime, stopChime, unlockChime } from "../lib/chime";
+import { Order, orderCost, money, isMissed, newlyMissed, perFeedAmounts, type PerFeedAmount } from "../lib/data";
+import { Truck } from "lucide-react";
+
+const GRID_SLOTS = 12; // 4 columns x 3 rows of open tickets
+const DONE_COL_MAX = 6; // most recent done tickets on the TV
+
+export default function TvBoard() {
+  const store = useStore();
+  const [now, setNow] = useState(new Date());
+  const [online, setOnline] = useState(typeof navigator !== "undefined" ? navigator.onLine : true);
+  const [lastStatusChange, setLastStatusChange] = useState(() => Date.now());
+  const [flashIds, setFlashIds] = useState<ReadonlySet<string>>(new Set());
+  const prevOrderIdsRef = useRef<ReadonlySet<string>>(new Set());
+
+  useEffect(() => {
+    const t = setInterval(() => setNow(new Date()), 1000);
+    const onOnline = () => {
+      setOnline(true);
+      setLastStatusChange(Date.now());
+    };
+    const onOffline = () => {
+      setOnline(false);
+      setLastStatusChange(Date.now());
+    };
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, []);
+
+  const orders = store.orders;
+
+  const hydratedSeenRef = useRef(false);
+  const flashTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  useEffect(() => {
+    const prev = prevOrderIdsRef.current;
+    const current = new Set(orders.map((o) => o.id));
+    if (!store.hydrated) {
+      prevOrderIdsRef.current = current;
+      return;
+    }
+    if (!hydratedSeenRef.current) {
+      hydratedSeenRef.current = true;
+      prevOrderIdsRef.current = current;
+      return;
+    }
+    const arrived = orders.map((o) => o.id).filter((id) => !prev.has(id));
+    if (arrived.length > 0) {
+      playChime(store.settings.soundOn);
+      setFlashIds((old) => new Set([...old, ...arrived]));
+      arrived.forEach((id) => {
+        const old = flashTimersRef.current.get(id);
+        if (old) clearTimeout(old);
+        flashTimersRef.current.set(
+          id,
+          setTimeout(() => {
+            flashTimersRef.current.delete(id);
+            setFlashIds((prevSet) => {
+              const next = new Set(prevSet);
+              next.delete(id);
+              return next;
+            });
+          }, 900)
+        );
+      });
+    }
+    prevOrderIdsRef.current = current;
+  }, [orders, store.settings.soundOn, store.hydrated]);
+
+  useEffect(
+    () => () => {
+      stopChime();
+      flashTimersRef.current.forEach((t) => clearTimeout(t));
+      flashTimersRef.current.clear();
+    },
+    []
+  );
+
+  // MISSED transition chime: seed on first hydrated render, then chime
+  // once per order the moment it crosses 15 min. Never on load, never twice.
+  const prevMissedRef = useRef<Order[] | null>(null);
+  useEffect(() => {
+    if (!store.hydrated) return;
+    if (prevMissedRef.current === null) {
+      prevMissedRef.current = orders;
+      return;
+    }
+    const crossed = newlyMissed(prevMissedRef.current, orders);
+    prevMissedRef.current = orders;
+    if (crossed.length > 0) playChime(store.settings.soundOn);
+  }, [orders, store.settings.soundOn, store.hydrated]);
+
+  const clock = now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const date = now.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
+
+  const byStatus = (status: Order["status"]) => orders.filter((o: Order) => o.status === status);
+  const openOrders = [...byStatus("incoming"), ...byStatus("weighing"), ...byStatus("ready")].sort((a, b) => b.ageMin - a.ageMin);
+  const doneOrders = byStatus("done").sort((a, b) => (a.doneMinAgo ?? 0) - (b.doneMinAgo ?? 0));
+  // Pass 12 (§27): the Done column's middle was ~450px of tinted
+  // breathing room — the list ended, the summary was pinned to the
+  // foot, and the void sat BETWEEN two content blocks (the worst
+  // kind of empty: it reads as unfinished, not calm). The summary
+  // now follows the list directly, and a real "Today by feed"
+  // ledger fills the middle: pounds summed PER FEED only (same
+  // feed, same price — legal under §26), so Westin can verify the
+  // day's rung-up work feed by feed. Whatever tinted space is left
+  // sits BELOW all content, as bottom breathing room. The column
+  // still spans the full grid height (Pass 11, flush right edge).
+  // Today by feed: aggregate every done order's per-feed lines by
+  // feed name. Pounds add up only within one feed (same price);
+  // dollars are the only number that sums across feeds (§26).
+  const todayByFeed = doneOrders
+    .flatMap((o) => perFeedAmounts(o))
+    .reduce<PerFeedAmount[]>((acc, l) => {
+      const found = acc.find((a) => a.feedName === l.feedName);
+      if (found) {
+        found.qtyLb += l.qtyLb;
+        found.amount += l.amount;
+      } else {
+        acc.push({ ...l });
+      }
+      return acc;
+    }, []);
+  const oldestWaitMin = openOrders.length > 0 ? Math.max(...openOrders.map((o) => o.ageMin)) : 0;
+  const newCount = openOrders.filter((o) => o.ageMin <= 5).length;
+  const readyCount = byStatus("ready").length;
+  const missedCount = openOrders.filter(isMissed).length;
+  const shownOpen = openOrders.slice(0, GRID_SLOTS);
+  const overflowCount = openOrders.length - shownOpen.length;
+  // DENSITY LOCK (Pass 13, §28, Westin 2026-11-25 00:34 MST): the TV
+  // cards kept getting BIGGER every round — first round fit 9, now
+  // down to 6. The causes, in order: Pass 10 reflowed a 5-order queue
+  // to 3 columns (3+2) and grew the type as the board got quieter
+  // (wait 44/56/64px); Pass 11 made rows 1fr so tickets stretched to
+  // ~380px. Westin liked the first size. So: 4 columns ALWAYS, fixed
+  // 250px rows (the 0633 size), base type ALWAYS — no reflow, no
+  // stretch, no quiet-board growth. 12 open tickets fit at rush
+  // (4 columns x 3 rows). These numbers are LOCKED: a future pass
+  // that changes them needs Westin's say-so first, and the lock test
+  // in TvBoard.test.tsx fails if they drift. A short queue shows
+  // OPEN outlines for the empty slots in its rows, and the clear band
+  // below the grid (not a stretched ticket) carries the caught-up
+  // message — the board reads as room for more, not wasted space.
+  const cols = 4;
+  const rowsUsed = shownOpen.length === 0 ? 1 : Math.min(3, Math.ceil(shownOpen.length / cols));
+  const emptySlots = rowsUsed * cols - shownOpen.length;
+  // Locked base type (the 0633 sizes): names 32/34px, feed 22px,
+  // wait 44px, tags 18px. No typeScale — a quiet board does not get
+  // bigger glyphs, it gets OPEN slots and a clear band.
+  const nameSize = 32;
+  const nextUpNameSize = 34;
+  const feedSize = 22;
+  const waitSize = 44;
+  const tagSize = 18;
+
+  const customerLabel = (o: Order) =>
+    o.customerName === `Customer ${o.customerNumber}` ? `Customer ${o.customerNumber}` : `${o.customerName} #${o.customerNumber}`;
+
+  // Feed lines, quantity first (KDS rule): "260 lbs Alfalfa Pellets".
+  // Per-feed only (Westin 00:21 MST, §26): pounds across feeds are
+  // never added up — no "Total 400 lbs" suffix. Each feed is priced
+  // on its own, so a summed poundage would be a wrong ring-up number.
+  const feedText = (o: Order) =>
+    o.lines.map((l) => `${l.qtyLb} lbs ${l.feedName}`).join(" · ");
+
+  const statusWord = (o: Order) =>
+    o.status === "ready" ? "READY TO GO" : isMissed(o) ? "MISSED" : "WAITING";
+
+  return (
+    <main
+      className="bg-paper text-ink font-sans flex flex-col h-screen overflow-hidden px-10 py-4"
+      onPointerDown={unlockChime}
+      onKeyDown={unlockChime}
+    >
+      <header className="flex items-center justify-between gap-8">
+        <div className="flex items-center gap-6">
+          <img src="/brand-logo.png" alt="West Slope Farm & Ranch" width={190} height={105} className="block h-auto" />
+          <h1 className="text-[44px] font-display font-black tracking-tight leading-none" style={{ color: "var(--color-ink)" }}>
+            ORDERS TODAY
+          </h1>
+        </div>
+        <div className="flex items-baseline gap-8">
+          <div
+            className="flex items-center gap-3"
+            role="status"
+            aria-label={online ? `Online, connection status last changed ${Math.max(0, Math.round((now.getTime() - lastStatusChange) / 1000))} seconds ago` : `Offline, connection status last changed ${Math.max(0, Math.round((now.getTime() - lastStatusChange) / 1000))} seconds ago`}
+          >
+            <span aria-hidden="true" className="inline-block h-5 w-5 rounded-full" style={{ backgroundColor: online ? "var(--color-success)" : "var(--color-danger)" }} />
+            <span className="text-[22px]" style={{ color: "var(--color-ink-soft)" }}>{online ? "Online" : "Offline"}</span>
+          </div>
+          <div className="text-right">
+            <div className="text-[52px] font-black tnum leading-none">{clock}</div>
+            <div className="mt-1 text-[20px]" style={{ color: "var(--color-ink-soft)" }}>{date}</div>
+          </div>
+        </div>
+      </header>
+
+      {/* Status strip: the whole section first (MESA). One glance tells
+          the crew where the board stands, before any ticket is read. */}
+      <div className="flex items-baseline gap-10 py-3" role="status">
+        <span className="font-label font-black tracking-wide uppercase" style={{ fontSize: 30 }}>
+          To pull <span className="tnum rounded-full px-3 py-0.5 text-white" style={{ backgroundColor: "var(--color-brand)", fontSize: 26 }}>{openOrders.length}</span>
+        </span>
+        <span className="tnum" style={{ fontSize: 24, color: "var(--color-ink)" }}>NEW {newCount}</span>
+        <span className="tnum" style={{ fontSize: 24, color: "var(--color-success)" }}>READY {readyCount}</span>
+        <span className="tnum" style={{ fontSize: 24, color: "var(--color-maroon-dark)" }}>MISSED {missedCount}</span>
+        <span className="tnum" style={{ fontSize: 24, color: "var(--color-ink-soft)" }}>DONE {doneOrders.length}</span>
+        <span className="tnum" style={{ fontSize: 24, color: "var(--color-ink-soft)", marginLeft: "auto" }}>OLDEST {oldestWaitMin} MIN</span>
+      </div>
+
+      {/* The queue: a compact grid, 4 ticket columns plus a narrow Done
+          column, up to 3 rows — 12 open tickets fit on screen at once
+          (UniKDS grid: 5x2 = 10 on 1920x1080); oldest top-left,
+          row-major so the eye reads left to right. DENSITY LOCK (§28):
+          4 columns always, fixed 250px rows, base type always. Empty
+          slots in a used row are drawn as outlines, so a short queue
+          reads as room for more, not wasted space. When the queue is
+          short the clear band below the grid says so in words — the
+          Pass 6 band, restored — so the space below the grid says
+          "caught up" instead of sitting dead. */}
+      <section className="flex-1 min-h-0 flex flex-col">
+      <div
+        className="grid"
+        style={{ gridTemplateColumns: `repeat(${cols}, 1fr) 300px`, gridTemplateRows: `repeat(${rowsUsed}, 250px)`, gap: 14 }}
+      >
+        {shownOpen.map((o, qi) => {
+          const missed = isMissed(o);
+          const isNew = o.ageMin <= 5;
+          const isNextUp = qi === 0;
+          const timeColor = isNextUp
+            ? "var(--color-bone)"
+            : missed
+              ? "var(--color-maroon-dark)"
+              : "var(--color-ink)";
+          const statusColor = isNextUp
+            ? "var(--color-bone)"
+            : o.status === "ready"
+              ? "var(--color-success)"
+              : missed
+                ? "var(--color-maroon-dark)"
+                : "var(--color-ink-soft)";
+          return (
+            <article
+              key={o.id}
+              className={`ticket-enter flex flex-col justify-between min-h-0${flashIds.has(o.id) ? " new-flash" : ""}`}
+              style={{
+                backgroundColor: isNextUp ? "var(--color-nextup-bg)" : missed ? "var(--color-wash)" : "var(--color-cream)",
+                borderRadius: 10,
+                padding: "18px 20px",
+                color: isNextUp ? "var(--color-bone)" : "var(--color-ink)",
+              }}
+            >
+              <div>
+                <div className="flex items-baseline gap-3 flex-wrap">
+                  <span className="tnum font-black shrink-0" style={{ fontSize: 26, color: isNextUp ? "var(--color-bone)" : "var(--color-ink-soft)" }}>
+                    {String(qi + 1).padStart(2, "0")}
+                  </span>
+                  <span className="font-black tnum leading-none truncate" style={{ fontSize: isNextUp ? nextUpNameSize : nameSize }}>
+                    {customerLabel(o)}
+                  </span>
+                </div>
+                <div className="flex gap-2 flex-wrap" style={{ marginTop: 10 }}>
+                  {isNextUp && (
+                    <span className="tag shrink-0" style={{ background: "var(--color-bone)", color: "var(--color-brand)", fontSize: tagSize, padding: "6px 14px" }}>
+                      NEXT UP
+                    </span>
+                  )}
+                  {isNew && (
+                    <span className="tag shrink-0" style={{ background: "var(--color-ink)", color: "var(--color-paper)", fontSize: tagSize, padding: "6px 14px" }}>
+                      NEW
+                    </span>
+                  )}
+                  {o.delivery && (
+                    <span className="tag tag-delivery flex items-center gap-2 shrink-0" style={{ fontSize: tagSize, padding: "6px 14px" }}>
+                      <Truck size={16} strokeWidth={2} />
+                      DELIVERY
+                    </span>
+                  )}
+                  {missed && (
+                    <span className="tag tag-attention shrink-0" style={{ fontSize: tagSize, padding: "6px 14px" }}>
+                      MISSED
+                    </span>
+                  )}
+                  {/* Claim model killed (Westin 00:19 MST, §25): no
+                      PULLING tag. The ticket is the lock; Mark done is
+                      the only action. */}
+                </div>
+              </div>
+              <div className="font-medium leading-snug" style={{ fontSize: feedSize, marginTop: "auto", marginBottom: "auto", padding: "12px 0" }}>
+                {feedText(o)}
+              </div>
+              <div className="flex items-baseline justify-between gap-4" style={{ marginTop: 12 }}>
+                <span className="tnum font-display font-black leading-none" style={{ fontSize: waitSize, color: timeColor, letterSpacing: "-0.02em" }}>
+                  {o.ageMin} min
+                </span>
+                <span className="font-label font-bold tracking-wide" style={{ fontSize: 18, color: statusColor }}>
+                  {statusWord(o)}
+                </span>
+              </div>
+            </article>
+          );
+        })}
+        {Array.from({ length: emptySlots }).map((_, i) => (
+          <div
+            key={`empty-${i}`}
+            className="flex items-center justify-center min-h-0"
+            style={{ border: "2px dashed var(--color-line)", borderRadius: 10 }}
+            aria-hidden="true"
+          >
+            <span className="font-label font-bold tracking-wide uppercase" style={{ fontSize: 20, color: "var(--color-ink-soft)", opacity: 0.6 }}>
+              Open
+            </span>
+          </div>
+        ))}
+
+        {/* Done column: the most recent done tickets, so Westin can verify
+            on the TV that an order was done right. The full record lives
+            on the phone's Past screen. Pass 11 (§24): the column spans
+            all grid rows, so it ends flush with the tickets instead of
+            stopping halfway down the board as a short stub (defect 2).
+            Pass 12 (§27): the summary is NOT pinned to the foot — that
+            left ~450px of tinted void between the list and the summary.
+            It follows the list directly, and a Today-by-feed ledger
+            fills the middle with real verification content. Tone +
+            spacing only, no rule/border. */}
+        <aside
+          className="flex flex-col min-h-0"
+          style={{ gridColumn: cols + 1, gridRow: `1 / ${rowsUsed + 1}`, alignSelf: "stretch", backgroundColor: "var(--color-bone)", borderRadius: 10, padding: "18px 20px" }}
+          aria-label="Done orders"
+        >
+          <div className="flex items-baseline justify-between">
+            <span className="font-label font-black tracking-wide uppercase" style={{ fontSize: 24, color: "var(--color-success)" }}>
+              Done
+            </span>
+            <span className="tnum font-black" style={{ fontSize: 24 }}>{doneOrders.length}</span>
+          </div>
+          {doneOrders.length === 0 ? (
+            <p style={{ fontSize: 18, color: "var(--color-ink-soft)", marginTop: 12 }}>No orders done yet</p>
+          ) : (
+            <div className="flex flex-col gap-4" style={{ marginTop: 14 }}>
+              {doneOrders.slice(0, DONE_COL_MAX).map((o) => (
+                <div key={o.id}>
+                  <div className="font-bold leading-tight" style={{ fontSize: 22 }}>{customerLabel(o)}</div>
+                  <div style={{ fontSize: 18, color: "var(--color-ink-soft)", marginTop: 2 }}>
+                    {o.lines.map((l) => `${l.qtyLb} lbs ${l.feedName}`).join(" · ")}
+                  </div>
+                  <div className="tnum" style={{ fontSize: 16, color: "var(--color-success)", marginTop: 2 }}>
+                    done {o.doneMinAgo ?? 0} min ago · {money(orderCost(o))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          {/* Today so far follows the list directly (Pass 12, §27):
+              pinning it to the foot left a dead middle. Under it, the
+              Today-by-feed ledger: pounds summed per feed only, so
+              Westin can verify the day's work feed by feed. */}
+          <div style={{ marginTop: 16 }}>
+            <div className="font-label font-black tracking-wide uppercase" style={{ fontSize: 15, color: "var(--color-ink-soft)" }}>
+              Today so far
+            </div>
+            {/* Today so far: dollars rung up, not pounds pulled (§26).
+                Pounds across feeds cannot be added — every feed is a
+                different price — so the day total is money, the only
+                number that sums correctly across feeds. */}
+            <div className="tnum" style={{ fontSize: 20, fontWeight: 700, marginTop: 6, color: "var(--color-ink)" }}>
+              {doneOrders.length} done · {money(doneOrders.reduce((s, o) => s + orderCost(o), 0))} rung up
+            </div>
+            <div style={{ fontSize: 16, color: "var(--color-ink-soft)", marginTop: 4 }}>
+              Next delivery Tuesday {store.settings.tuesdayShowTime}
+            </div>
+          </div>
+          {todayByFeed.length > 0 && (
+            <div style={{ marginTop: 18 }}>
+              <div className="font-label font-black tracking-wide uppercase" style={{ fontSize: 15, color: "var(--color-ink-soft)" }}>
+                Today by feed
+              </div>
+              <div style={{ marginTop: 6, display: "flex", flexDirection: "column", gap: 6 }}>
+                {todayByFeed.map((l) => (
+                  <div key={l.feedName} style={{ display: "flex", justifyContent: "space-between", gap: 12, fontSize: 17 }}>
+                    <span style={{ color: "var(--color-ink)" }}>{l.feedName}</span>
+                    <span className="tnum" style={{ whiteSpace: "nowrap", color: "var(--color-ink-soft)" }}>
+                      {l.qtyLb} lbs · {money(l.amount)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </aside>
+      </div>
+      {/* Clear band, restored (Pass 13, §28 — the 0633 board Westin
+          liked had it): on a short queue the space below the compact
+          grid says "caught up" in words, as a real content block, not
+          a stretched ticket and not one quiet line floating in a void
+          (§23.1 defect 3 was a lone line; this is a bold heading plus
+          a subline). Hidden at rush (3 rows used) — there is no room
+          and no need. The delivery line is NOT repeated here; it lives
+          in the Done summary (Pass 8 duplication lesson). */}
+      {rowsUsed < 3 && (
+        <div style={{ marginTop: 28 }}>
+          <div className="font-display font-black tracking-wide uppercase" style={{ fontSize: 26, color: "var(--color-ink)" }}>
+            Board is clear beyond these orders
+          </div>
+          <div style={{ fontSize: 20, color: "var(--color-ink-soft)", marginTop: 4 }}>
+            All caught up for now
+          </div>
+        </div>
+      )}
+      </section>
+
+      <footer className="text-[20px] font-sans tnum flex justify-between gap-8" style={{ color: "var(--color-ink-soft)", paddingTop: 12 }}>
+        <span>(970) 874-7689 · 551 W Fifth St, Delta, CO</span>
+        <span>
+          {openOrders.length} to pull · oldest waiting {oldestWaitMin} min · {doneOrders.length} done
+          {overflowCount > 0 ? ` · +${overflowCount} more` : ""}
+        </span>
+      </footer>
+    </main>
+  );
+}
