@@ -322,6 +322,50 @@ describe("Phone Past tab: Today so far summary (Pass 18, §33)", () => {
   });
 });
 
+describe("Phone shows the order, not the capture (Pass 32, §47)", () => {
+  it("a weighed order's card still shows ordered lines — no banner, no captured dollars", () => {
+    // Pass 32 probe: Garcia ordered 200 lbs Cracked Corn ($64.00) and
+    // the back weighed 180 lbs ($57.60). The front banner is the
+    // ring-up surface and says $57.60; the phone card is the pick
+    // ticket and must keep saying the ordered 200 lbs / $64.00.
+    // Ordered lines are NEVER replaced by captures (store rule), the
+    // notification is the record of truth for what was weighed, and
+    // the phone worker never rings up — so the phone carries no weigh
+    // banner at all (banners are front-only by design, §21.3). This
+    // locks the distinction so a future pass does not "fix" the card
+    // by swapping in the captured lines, which would also need the
+    // customerNumber match — a heuristic that can hit the wrong
+    // order when a customer has two open.
+    const weighed = INITIAL_ORDERS.map((o) =>
+      o.id === "ord-17" ? { ...o, status: "weighing" as const, netLb: 180, tareLb: 210, fullWeightLb: 390 } : o
+    );
+    localStorage.setItem(
+      LS_KEY,
+      JSON.stringify({
+        orders: weighed,
+        scheduled: [],
+        settings: DEFAULT_SETTINGS,
+        feeds: PLACEHOLDER_FEEDS,
+        lastDone: null,
+        lastDoneStatus: null,
+        notifications: [{ id: "test-garcia", customerNumber: 17, lines: [{ feedNumber: 7, fullWeightLb: 390, netLb: 180 }], receivedAt: Date.now() }],
+      })
+    );
+    render(
+      <StoreProvider>
+        <PhoneRemote />
+      </StoreProvider>
+    );
+    const card = screen.getByText("A. Garcia #17").closest("article")!;
+    expect(within(card).getByText(/200 lbs Cracked Corn · \$64\.00/)).toBeInTheDocument();
+    // The captured dollars appear nowhere on the phone: no banner,
+    // no per-feed capture line, no ring-up.
+    expect(screen.queryByText(/\$57\.60/)).toBeNull();
+    expect(screen.queryByText("WEIGH-IN READY")).toBeNull();
+    expect(screen.queryByText(/Weigh-in/)).toBeNull();
+  });
+});
+
 describe("Phone Ready cards at higher counts (Pass 21, §36)", () => {
   // Ready cards used to print per-feed dollars with no total, and no
   // delivery signal at all — while To Pull and Past both show the
