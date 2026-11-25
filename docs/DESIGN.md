@@ -2377,6 +2377,8 @@ Job 1 was to prove the current main save point buildable and green from a fresh 
 - NOT verified from scratch: every clean-room gate number. The clone is left untouched on disk for the coordinator to run directly (as on the two prior blocks) or to authorize. Do NOT claim the clean-room numbers as green: they were not run.
 - Stale clones were not touched (`cleanroom-main-verify`, `cleanroom-main-2360fec`, `cleanroom-main-f239e2f`, `/tmp/cleanroom-main`).
 
+**RESOLVED (coordinator, 2026-11-25 ~16:40 UTC, no Westin decision needed):** the clone is our own repo, the exact code the working tree has built and tested all night, and the same npm commands this loop has run repeatedly. The coordinator read package.json first (scripts build/dev/lint/start/test:e2e/test, no install hooks) and ran the gates inside ~/workspace/cleanroom-main-cf13340. `npm ci --no-audit --no-fund --ignore-scripts` succeeded (288 packages in 14s, node_modules 732M — no registry 403 this time). Results: build pass (routes /, /_not-found, /privacy); tsc exit 0; vitest 171/171 (10 files); voice-parser 18/18; Python 42/42 (run with the working tree's .venv interpreter); Playwright 19/19 (52.2s). Every number matches the Pass 58 working-tree gate set exactly. Main cf13340 is now clean-room VERIFIED — it builds and passes from a fresh copy. No Westin question remains on this; the clone is left in place for the record. (This paragraph is uncommitted in the working tree; the next pass includes it in its save-point commit, as Pass 42 did for the §56.2 RESOLVED paragraph.)
+
 ### 74.2 Job 2 — working-tree gates (dashboard-v2, HEAD 9f0a09a), all green
 
 | Gate | Working tree | Clean-room (cf13340) |
@@ -2415,3 +2417,59 @@ All numbers match the Pass 58 working-tree set exactly. `:4173` verified 200 bef
 
 
 - PUSHED TO MAIN: save point at this pass. dashboard-v2 `faaa123` ("Record Pass 59 in DESIGN.md"), merged to main as `a5843ed` ("Merge dashboard-v2 into main (save point, Pass 59)"), pushed 2026-11-25 ~16:36 UTC via gh HTTPS as CryptoCode14. Verified on origin: main `a5843ed`, dashboard-v2 `faaa123`. No app code changed this pass; the push carries the §74 record only. Clean-room verification of main cf13340 was NOT run this pass: the clone at ~/workspace/cleanroom-main-cf13340 was blocked by a runtime execution-risk check before any gate ran (§74.1). Work continues on dashboard-v2; push again at the next green checkpoint. The :4173 server is the plain `python3 -m http.server 4173 -d out` (PID 1912), still alive at pass end, serving the rebuilt `out/`.
+
+## 75. Pass 60 — Pi + Telegram re-review against the current front + fresh-eyes sweep (2026-11-25, overnight)
+
+### 75.1 Job 1 — Pi + Telegram re-review: 1 real defect found and fixed, rest verified clean
+
+Re-read `pi/local_api.py`, `telegram/parser.py`, `telegram/bot.py`, `pi/kiosk.sh`, `pi/setup.sh`, all four `pi/*.service` units, and the Python tests. No commits to `lib/voice.ts`, `telegram/parser.py`, `telegram/bot.py`, or `pi/local_api.py` since Pass 42 (d0a176c), but the front changed a lot since (Pass 50 voice flow, Pass 51 capturedLines/displayLines, Pass 54 baked prices + feedsRef, Pass 55 per-tab role), so the review checked agreement with the front's CURRENT rules, not just staleness.
+
+**Defect fixed — /api/capture asked the missing-slot question before the ambiguity flag (§75.1.1).** `parse_command("customer sixteen")` returns BOTH `ambiguous` ("Did you say sixteen or sixty?") and `question` ("Tare or full weight?"). The handler checked `question` first, so the ambiguity was never asked — and because the API is stateless (each POST is one fresh one-shot command), it could never be resolved on a later POST either: answering "tare" loses the ambiguous word, and answering "sixteen" loops back to "Tare or full weight?" forever. The Telegram bot (`run_parse_flow` step 2: "Ambiguous first — before the one-short-question path") and the front (`VoiceEntry handleTranscript`: `if (parsed.ambiguous)` before `continueParsed`) both ask ambiguous first; the Pi API was the odd one out. Reproduced live against the real Handler on an ephemeral port before fixing (3 of 4 inputs returned the slot question: "customer sixteen", "customer 16 feed sixteen", "feed sixteen capture"; the ambiguous-only control already worked). Fix: swap the two checks in `pi/local_api.py` with a comment naming the loop. Regression tests: 4 new cases in `tests/test_local_api.py` (ambiguous customer / feed / missing-customer win over the question; a plain "16 7" still asks "Tare or full weight?"). Repro re-run after the fix: all 4 inputs return "Did you say sixteen or sixty?". GLM 5.3 review (short prompt): reorder likely correct; caveat was that a stateless flow needs pending tracking between requests — does not apply here, because the next POST carries a fresh full command with the disambiguated digit, the same one-shot contract the question path already relies on. Python gate is now 46/46 (was 42/42).
+
+**Parser mirror — verified by differential test, 30/30.** Same 30-input corpus through `telegram/parser.py` (`parse_command`) and `lib/voice.ts` (`parseVoiceText`): digits, word numbers, tens+ones compounds ("sixty seven" = 67), ambiguous words in the customer slot, feed slot, and as bare answers, quantities, delivery, missing slots, "one hundred 7 capture". Zero mismatches on customer/feed/quantity/action/delivery/question/ambiguous-field, after normalizing the one known cosmetic difference: the Python ambiguous text is "Did you say sixteen or sixty?" while the TS text is "sixteen or sixty" — the front adds its own "Did you say …? Tap one:" wrapper (`VoiceEntry.tsx` line 188), so the two strings are intentionally different shapes, not drift. No Pass 50/58 voice-flow change needs a Python counterpart: the fragment-answer merge lives in `VoiceEntry` (it knows which question is pending) and in the bot's `pending`/`awaiting` state, not in the shared parser rules.
+
+**Capture math — agrees with the front (Pass 49 terminology).** Full = running scale reading, Net = full minus last weight, Tare once: `net_weight` in both parsers is `full - last`; the #11 gate is strictly-above in all three places (`local_api.py` `weight <= last`, `bot.py` `full_weight <= tare`, `lib/voice.ts` `validateFullWeight`). Delete-all re-chain verified by reading `_rechain`: nets recomputed from the tare up, `last_weight` left at the last full so the gate still applies to a re-capture, and the `last_weight` row is dropped when no captures remain so the next full asks for a tare instead of failing the gate on a dead number. Tare mid-chain overwrites `last_weight` on both the bot and the API (mirrored); old captures keep their own tare, which is the per-batch truth the front also carries (`tareLb` from the capture batch).
+
+**Price-freeze (§37) — Pi side cannot re-price anything.** Grep: zero "price" mentions in `pi/*.py` or `telegram/*.py`. The captures table has no price column (customer, feed, full, net, tare, created_at); prices are attached only by the front's `receiveWeighResult`, at the order's own line price or the live list via `feedsRef` for a foreign feed, then baked into `capturedLines`. Boundary, documented: the Pi writes weights only.
+
+**Feed-overlap matching (§66.2) — Pi knows customer number only.** Grep: zero "order_id"/"order id" mentions in `pi/*.py` or `telegram/*.py`. The local API and the bot match and store by customer number + feed number, never pretend to know an order id. The front's `orderForCapturedLine` equivalent (`receiveWeighResult`) does the feed-overlap match on its side. Consistent.
+
+**Voice paths.** `/api/voice`: multipart extraction, temp-file cleanup in `finally` (tmp-None guard), ffmpeg-missing → 503 with plain words, transcribe failure → 503. `bot.py` `handle_voice`: download → ffmpeg → faster-whisper inside a `TemporaryDirectory`, every failure step answers in plain words instead of dropping the handler. Both verified by reading; no hardware, no services started.
+
+**Shell + services.** `bash -n` clean on `kiosk.sh` and `setup.sh`; `py_compile` clean on all three Python files. `kiosk.sh` waits up to 30 s for the local board before opening Chromium (and only then), falls back to local when the Vercel URL does not answer. `setup.sh` copies telegram FILES not the folder (no nested copy on re-run), guards the venv, env file, and udev rule, and installs all four units — all four `feedstore-*.service` files exist in `pi/`. `feedstore-board.service` serves the static export on :8000 with Restart always.
+
+**Reviewed and clean, recorded with evidence (not claimed vaguely).** `/board` sums today's nets into one "Total feed X lb" line — a physical scale fact with no dollars attached, the same class as `orderTotalLb` ("a scale fact, NOT a ring-up number"); it prices nothing, so it is not a §26 violation. `bot.py` `/done` only logs and says the board update needs the Supabase sync, which is not connected — honest, not a silent no-op. The front has NO live caller for `/api/capture` or `/api/weight` (only `/api/voice` is called, from `lib/voice.ts`); the only `receiveWeighResult` driver is the `?demoWeigh=16` demo hook — the Pi-to-front capture sync is the §47-closed Supabase item, not a new gap. Pre-existing gap, NOT expanded this pass: `run_parse_flow` (the bot's multi-turn flow) has no test file; the parser is covered by `test_parser.py` and the API path by `test_local_api.py`.
+
+### 75.2 Job 2 — fresh-eyes sweep: 7 standard shots, stamp 202611251645, read by eye
+
+- `tv-202611251645.png` (1920x1080), `front-202611251645.png` (1180x820), `front-weigh-202611251645.png` (1180x820), `phone-202611251645.png` (390x844), `front-weighins-202611251645.png` (1180x820), `front-settings-202611251645.png` (1180x820), `phone-past-202611251645.png` (390x844). Pixel sizes verified with `file` before reading. Shot files KEPT.
+- TV: clean. 5 tickets + Done column, counts (TO PULL 5, NEW 1, READY 1, ON THE SCALE 1, MISSED 1, DONE 2), Done ledger ($50.40, $36.90, 2 done · $87.30 rung up, per-feed Barley 180 lbs · $50.40 / Layer Pellets 90 lbs · $36.90), footer "(970) 874-7689 · 551 W 5th St, Delta, CO · © 2026 West Slope Farm & Ranch Delta · Developed by Kropf Technologies". No left borders, no top rules. The white gap below "All caught up for now" is the ruled-out §28 nit.
+- Front: clean. Form fits at 820/820 with Send order visible; rail shows top 3; footer correct with Privacy link.
+- Front-weigh: banner is three zones, per-feed pounds and dollars exact (Cracked Corn 130 lbs $41.60, Barley 145 lbs $40.60, Layer Pellets 125 lbs $51.25, RING UP $133.45 = sum, verified by eye). Weigh-ins badge 1.
+- Phone: summary (5 TO PULL, 2 DONE, oldest 31 min), waiting list with per-feed amounts and Mark done buttons. Customer 16's card starts below the fold — normal scroll, not missing.
+- Front-weighins: summary strip (1 weighed today, 3 feed lines, $133.45), Customer 16 with Full/Net per feed and "Tare (empty barrel): 210 lbs", "Weighed earlier" (S. Patel #19), "Still waiting (3)". Counts reconcile: 1 today + 1 earlier + 3 waiting = 5 open.
+- Front-settings: summary chips, This device role picker, Tuesday deliveries, Feed list and prices — all clean, no AI tells.
+- Phone-past: "2 done · $87.30 rung up", per-feed ledger, both done entries with Bring back.
+- No app defects found in the sweep; no front code changed this pass. The only code change is the Pi API reorder (§75.1.1).
+
+### 75.3 Gates (dashboard-v2, all green)
+
+| Gate | Result |
+|---|---|
+| Build (routes /, /_not-found, /privacy) | pass, First Load 151 kB |
+| vitest (10 files) | 171/171 |
+| tsc | exit 0 |
+| voice-parser (`node --test`) | 18/18 |
+| Python (`unittest discover -s tests`) | 46/46 (42 + 4 new, §75.1.1) |
+| Playwright | 19/19 (54.4s) |
+| Differential parser test (30 inputs, py vs ts) | 30/30 match |
+
+`:4173` verified 200 before shooting (plain `python3 -m http.server 4173 -d out`, PID 1793 — the Pass 59 server PID 1912 was dead at pass start, restarted with `npm start`). Rebuild was fresh (`npm run build`, routes /, /_not-found, /privacy, First Load 151 kB). Scratch probe scripts (`diff_py.py`, `diff_ts.mts`, `repro60.py`, `shoot60.mjs`) deleted before committing; shots kept.
+
+### 75.4 Open items carried forward, unchanged
+
+- §67.4 pending-line question, §66.2 residual risk, §67.3 strip limit, §68.6 banner priority, §55.3 frozen-tab catch-up, `reloadOnOnline`/precache `/` rejections, §47 closure: all unchanged, none touched.
+- The §74.1 RESOLVED paragraph (coordinator's clean-room verification of main cf13340) was uncommitted in the working tree at pass start; it is included in this pass's save-point commit exactly as it stood, as Pass 42 did for the §56.2 RESOLVED paragraph.
+- Remaining nits (recorded, not blocking): front rail under a MISSED status still says "waiting 22 min" (§66.7); 5-line form boundary (§46 ruling); Done-column empty bottom at 0 done (§29 ruling); ~230px white paper on a 5-order queue (§28 lock).
+- Pre-existing test gap (noted, not expanded): the Telegram bot's multi-turn `run_parse_flow` has no test file.
+

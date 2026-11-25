@@ -90,6 +90,43 @@ class LocalApiAuthTests(unittest.TestCase):
             {"X-Feedstore-Token": "wrong-token"})
         self.assertEqual(status, 401)
 
+    def test_ambiguous_before_question_customer(self):
+        # Pass 60 (§75): "customer sixteen" is BOTH ambiguous and
+        # missing an action. The ambiguity must win — the bot
+        # (run_parse_flow step 2) and the front (VoiceEntry) both ask
+        # it first. The question used to win here, and the ambiguity
+        # could then never be resolved through this stateless API.
+        status, body = self._request(
+            "POST", "/api/capture", {"text": "customer sixteen"},
+            {"X-Feedstore-Token": "test-token"})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body).get("question"),
+                         "Did you say sixteen or sixty?")
+
+    def test_ambiguous_before_question_feed(self):
+        status, body = self._request(
+            "POST", "/api/capture", {"text": "customer 16 feed sixteen"},
+            {"X-Feedstore-Token": "test-token"})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body).get("question"),
+                         "Did you say sixteen or sixty?")
+
+    def test_ambiguous_before_question_missing_customer(self):
+        status, body = self._request(
+            "POST", "/api/capture", {"text": "feed sixteen capture"},
+            {"X-Feedstore-Token": "test-token"})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body).get("question"),
+                         "Did you say sixteen or sixty?")
+
+    def test_plain_question_still_asked_when_nothing_ambiguous(self):
+        status, body = self._request(
+            "POST", "/api/capture", {"text": "16 7"},
+            {"X-Feedstore-Token": "test-token"})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body).get("question"),
+                         "Tare or full weight?")
+
     def test_weight_without_token_is_open(self):
         status, _ = self._request("GET", "/api/weight")
         self.assertEqual(status, 200)
