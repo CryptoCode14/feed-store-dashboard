@@ -1714,3 +1714,5 @@ The new test passed, then failed, then passed twice, then failed — about 1 in 
 ### 61.6 Open items carried forward, unchanged
 
 - Real feed list, Pi sync, BotFather token, frozen-tab catch-up semantics unmeasured (§55.3). The `/done` board update still waits on the Supabase sync. Nothing new needs Westin's call. The Pass 45 gap is closed: single-visit offline reload now renders the board AND `/privacy/`.
+
+- PUSHED TO MAIN: save point at this pass. dashboard-v2 `8adf1a7` ("Pass 46: privacy warm-up + disable injected reloadOnOnline listener"), merged to main as `08a5efe` ("Merge dashboard-v2 into main (save point, Pass 46)"), pushed 2026-11-25 ~13:55 UTC via gh HTTPS as CryptoCode14. Verified on origin: main `08a5efe`, dashboard-v2 `8adf1a7`. Work continues on dashboard-v2; push again at the next green checkpoint.
