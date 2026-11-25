@@ -469,7 +469,22 @@ export default function TvBoard() {
         <span>(970) 874-7689 · 551 W Fifth St, Delta, CO</span>
         <span>
           {openOrders.length} to pull · oldest waiting {oldestWaitMin} min · {doneOrders.length} done
-          {overflowCount > 0 ? ` · +${overflowCount} more` : ""}
+          {/* Pass 15 (§30): overflow used to whisper "+N more" in quiet
+              20px ink-soft at the end of this line — the board hid work
+              and the only reconciliation was the smallest text on the
+              screen. The hidden orders are the newest; the strip's TO
+              PULL count already includes them, so the footer says so in
+              bold maroon, in words that cannot misread as 15+3=18. The
+              strip itself stays untouched: a second count there would
+              look additive (GLM 5.3 picked the footer over the strip). */}
+          {overflowCount > 0 && (
+            <>
+              {" · "}
+              <strong style={{ color: "var(--color-maroon-dark)" }}>
+                +{overflowCount} more — newest not shown, already counted in TO PULL {openOrders.length}
+              </strong>
+            </>
+          )}
         </span>
       </footer>
     </main>

@@ -495,6 +495,12 @@ export default function FrontApp() {
                     const s = boardStatus(o);
                     const word = s === "ready" ? "READY" : s === "missed" ? "MISSED" : s === "weighing" ? "ON THE SCALE" : "WAITING";
                     const wordColor = s === "ready" ? "var(--color-success)" : s === "missed" ? "var(--color-maroon-dark)" : s === "weighing" ? "var(--color-ink)" : "var(--color-ink-soft)";
+                    // Pass 15 (§30): the age line said "waiting N min"
+                    // under every status word — including READY, which
+                    // contradicts it. The verb follows the status: a
+                    // ready order is on the board, a weighing order is
+                    // on the scale, only the rest are waiting.
+                    const ageVerb = s === "ready" ? "on the board" : s === "weighing" ? "on the scale" : "waiting";
                     return (
                       <div key={o.id} style={{ padding: "6px 0" }}>
                         <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
@@ -503,13 +509,16 @@ export default function FrontApp() {
                         </div>
                         {/* §26: per-feed pounds, never a summed total.
                             Pass 14 (§29): one feed per line, so a
-                            quantity never splits from its feed name. */}
+                            quantity never splits from its feed name.
+                            Pass 15 (§30): quantity first, like every
+                            other screen — "260 lbs Alfalfa Pellets",
+                            not "Alfalfa Pellets 260 lbs". */}
                         {o.lines.map((l) => (
                           <div key={l.feedName}>
-                            <span style={{ whiteSpace: "nowrap" }}>{feedName(l.feedNumber)} {l.qtyLb} lbs</span>
+                            <span style={{ whiteSpace: "nowrap" }}>{l.qtyLb} lbs {feedName(l.feedNumber)}</span>
                           </div>
                         ))}
-                        <div style={{ color: "var(--color-ink-soft)", whiteSpace: "nowrap" }}>waiting {o.ageMin} min</div>
+                        <div style={{ color: "var(--color-ink-soft)", whiteSpace: "nowrap" }}>{ageVerb} {o.ageMin} min</div>
                       </div>
                     );
                   })
@@ -532,7 +541,10 @@ export default function FrontApp() {
                             only number that sums across feeds. */}
                         {n.lines.map((line) => (
                           <div key={`${n.id}-${line.feedNumber}`} style={{ marginTop: 2 }}>
-                            {feedName(line.feedNumber)} <span className="tnum">{line.netLb} lbs</span> · <span className="tnum">{money(line.netLb * priceForFeed(line.feedNumber))}</span>
+                            {/* Pass 15 (§30): quantity first, like the TV
+                                tickets — "130 lbs Cracked Corn", not
+                                "Cracked Corn 130 lbs". */}
+                            <span className="tnum">{line.netLb} lbs</span> {feedName(line.feedNumber)} · <span className="tnum">{money(line.netLb * priceForFeed(line.feedNumber))}</span>
                           </div>
                         ))}
                         <div style={{ marginTop: 2 }}>
@@ -565,7 +577,10 @@ export default function FrontApp() {
                         <div style={{ fontWeight: 700, fontSize: 15, color: "var(--color-ink)" }}>Customer {order.customerNumber} — {order.customerName}</div>
                         <span className="tag tag-delivery">DELIVERY</span>
                       </div>
-                      <div style={{ fontSize: 13, color: "var(--color-ink-soft)", marginTop: 4 }}>{order.lines.map((l) => feedName(l.feedNumber) + " " + l.qtyLb + " lbs").join(", ")}</div>
+                      {/* Pass 15 (§30): quantity first, like the TV
+                          tickets — "300 lbs Cracked Corn", not
+                          "Cracked Corn 300 lbs". */}
+                      <div style={{ fontSize: 13, color: "var(--color-ink-soft)", marginTop: 4 }}>{order.lines.map((l) => l.qtyLb + " lbs " + feedName(l.feedNumber)).join(", ")}</div>
                       <div style={{ fontSize: 13, color: "var(--color-ink-soft)", marginTop: 4 }}>Tuesday at {store.settings.tuesdayShowTime}</div>
                     </div>
                     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -735,6 +750,12 @@ export default function FrontApp() {
                       <h3 className="font-sans text-[18px] font-bold" style={{ margin: "0 0 8px" }}>
                         Weighed earlier
                       </h3>
+                      {/* Pass 15 (§30): this note used to print on EVERY
+                          earlier card — the same 15 words stamped three
+                          times. It belongs to the section, said once. */}
+                      <p style={{ margin: "0 0 8px", fontSize: 13, color: "var(--color-ink-soft)" }}>
+                        Weighed before today — per-feed net was not kept, so this is the ordered amount per feed.
+                      </p>
                       <div style={{ display: "flex", flexDirection: "column", gap: 12, marginBottom: 16 }}>
                         {earlier.map((order) => {
                           const displayName = order.customerName === `Customer ${order.customerNumber}` ? `Customer ${order.customerNumber}` : `${order.customerName} #${order.customerNumber}`;
@@ -747,9 +768,6 @@ export default function FrontApp() {
                                 <div style={{ fontWeight: 700, fontSize: 17, color: "var(--color-ink)" }}>{displayName}</div>
                                 <span className="tag tag-success">WEIGHED</span>
                               </div>
-                              <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--color-ink-soft)" }}>
-                                Weighed before today — per-feed net was not kept, so this is the ordered amount per feed.
-                              </p>
                               <div style={{ marginTop: 10, fontSize: 15, color: "var(--color-ink)" }}>
                                 {order.lines.map((l) => (
                                   <div key={`${order.id}-${l.feedNumber}`} style={{ display: "flex", justifyContent: "space-between", gap: 12, marginBottom: 4 }}>
@@ -760,11 +778,23 @@ export default function FrontApp() {
                                   </div>
                                 ))}
                               </div>
-                              <div className="summary-row" style={{ marginTop: 10 }}>
-                                <span style={{ fontSize: 15 }}>
-                                  Ring up: <strong className="tnum">{matches ? money(ringUp) : "—"}</strong>
-                                </span>
-                              </div>
+                              {/* Pass 15 (§30): the Ring up row repeated
+                                  the card's only dollar amount — a
+                                  single-feed card printed $78.00 on its
+                                  line and "Ring up: $78.00" below it,
+                                  the same duplication §26.4 killed on
+                                  the phone. The row renders only when
+                                  it adds information: a real sum over
+                                  more than one feed, or the "—" warning
+                                  when the ordered lines do not add up
+                                  to the captured total. */}
+                              {(order.lines.length > 1 || !matches) && (
+                                <div className="summary-row" style={{ marginTop: 10 }}>
+                                  <span style={{ fontSize: 15 }}>
+                                    Ring up: <strong className="tnum">{matches ? money(ringUp) : "—"}</strong>
+                                  </span>
+                                </div>
+                              )}
                             </div>
                           );
                         })}
@@ -786,8 +816,11 @@ export default function FrontApp() {
                                 <strong>{displayName}</strong>
                                 <span style={{ color: "var(--color-ink-soft)", whiteSpace: "nowrap" }}>waiting {order.ageMin} min</span>
                               </div>
+                              {/* Pass 15 (§30): quantity first, like the
+                                  TV tickets — "200 lbs Cracked Corn",
+                                  not "Cracked Corn 200 lbs". */}
                               <div style={{ marginTop: 4, color: "var(--color-ink-soft)" }}>
-                                {order.lines.map((l) => `${feedName(l.feedNumber)} ${l.qtyLb} lbs`).join(", ")} — no weigh-in yet.
+                                {order.lines.map((l) => `${l.qtyLb} lbs ${feedName(l.feedNumber)}`).join(", ")} — no weigh-in yet.
                               </div>
                             </div>
                           );

@@ -198,6 +198,56 @@ describe("TvBoard new-order flash", () => {
     expect(screen.getByText("All caught up for now")).toBeInTheDocument();
   });
 
+  it("overflow past 12: the grid stays 12 tickets and the footer names the hidden newest orders (§30)", () => {
+    // Pass 15 (§30): with 15 open orders the grid shows the 12
+    // oldest and the only overflow signal was small grey "+3 more"
+    // at the end of the footer — the board hid work and the
+    // reconciliation was the smallest text on the screen. The footer
+    // now names the hidden orders in bold maroon, in words that
+    // cannot misread as 15+3=18: the strip's TO PULL 15 already
+    // counts them. The strip itself stays untouched — a second count
+    // there would look additive (GLM 5.3 picked the footer).
+    const extra = Array.from({ length: 10 }, (_, i) => ({
+      ...INITIAL_ORDERS[1],
+      id: `ord-9${i}`,
+      customerNumber: 90 + i,
+      customerName: `T. Extra ${i}`,
+      status: "incoming" as const,
+      delivery: false,
+      ageMin: i + 1,
+    }));
+    localStorage.setItem(
+      LS_KEY,
+      JSON.stringify({
+        orders: [...INITIAL_ORDERS, ...extra],
+        scheduled: [],
+        settings: DEFAULT_SETTINGS,
+        feeds: PLACEHOLDER_FEEDS,
+        lastDone: null,
+        lastDoneStatus: null,
+        notifications: [],
+      })
+    );
+    render(
+      <StoreProvider>
+        <Probe>
+          <TvBoard />
+        </Probe>
+      </StoreProvider>
+    );
+    // Still 12 tickets at the locked sizes — overflow never grows
+    // the grid, and all 3 rows are used (no clear band: the board is
+    // not clear, it is hiding three orders).
+    expect(document.querySelectorAll("section article").length).toBe(12);
+    expect(document.querySelector('[style*="repeat(3, 250px)"]')).not.toBeNull();
+    expect(screen.queryByText("Board is clear beyond these orders")).toBeNull();
+    // The footer names the 3 hidden newest orders, bold maroon.
+    const overflow = screen.getByText(/newest not shown, already counted in TO PULL 15/);
+    expect(overflow.textContent).toContain("+3 more");
+    expect(overflow.closest("strong")).not.toBeNull();
+    expect(overflow.closest("strong")!.style.color).toBe("var(--color-maroon-dark)");
+  });
+
   it("Done column spans the full grid height, summary follows the list with a today-by-feed ledger, amount on every done entry", () => {
     // Pass 11 (§24, defect 2): the Done column was a short stub ending
     // halfway down the board while the grid ran to ~850px — a ragged

@@ -132,10 +132,15 @@ export default function SettingsPanel() {
         </span>
       </div>
 
-      {/* Saved feedback: a fixed-height slot, so the message never pushes
-          the sections below it around when it appears or clears. */}
-      <div aria-live="polite" role="status" style={{ minHeight: 44, marginBottom: 8 }}>
-        {savedMessage && (
+      {/* Saved feedback: renders only when there is a message (Pass 15,
+          §30). It used to reserve a permanent 44px empty slot above
+          "This device" — a ghost band on every Settings visit, the same
+          class as the Pass 14 totals ghost line. The layout shifts only
+          at the moment of a save, when the eye is on the control just
+          changed; a settings page can afford that, a permanent void it
+          cannot. */}
+      {savedMessage && (
+        <div aria-live="polite" role="status" style={{ marginBottom: 8 }}>
           <div
             style={{
               padding: "12px 16px",
@@ -151,8 +156,8 @@ export default function SettingsPanel() {
           >
             {savedMessage} <Save className="w-4 h-4" />
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* 1. This device */}
       <div style={{ background: "var(--color-paper)", border: "2px solid var(--color-line)", borderRadius: 8, padding: 16, marginBottom: 12 }}>
