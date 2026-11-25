@@ -1805,3 +1805,5 @@ Pass 47 found `npm start` broken and only documented it. This pass fixes it. Job
 ### 63.5 Open items carried forward, unchanged
 
 - Real feed list, Pi sync, BotFather token, frozen-tab catch-up semantics unmeasured (§55.3). The `/done` board update still waits on the Supabase sync. Nothing new needs Westin's call. `npm start` now works: `npm run build && npm start` serves the board on :4173.
+
+- PUSHED TO MAIN: save point at this pass. dashboard-v2 `def60ff` ("Pass 48: fix npm start to serve the static export + fresh-eyes sweep, no defects"), merged to main as `bd493b2` ("Merge dashboard-v2 into main (save point, Pass 48)"), pushed 2026-11-25 ~14:10 UTC via gh HTTPS as CryptoCode14. Verified on origin: main `bd493b2`, dashboard-v2 `def60ff`. Work continues on dashboard-v2; push again at the next green checkpoint.
