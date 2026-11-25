@@ -134,13 +134,24 @@ async def board(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     db_path = get_db_path()
     today = datetime.now().date().isoformat()
-    with sqlite3.connect(db_path) as conn:
-        conn.row_factory = sqlite3.Row
-        rows = conn.execute(
-            "SELECT customer_number, feed_number, net FROM captures "
-            "WHERE date(created_at) = ? ORDER BY rowid",
-            (today,),
-        ).fetchall()
+    # The DB read happens before any reply: a dead DB path used to raise
+    # out of the handler with no reply at all, the same class as the
+    # Pass 62 handle_voice defect (§77.1.2) and the handle_text one
+    # below (§78.1.1). Answer in plain words instead.
+    try:
+        with sqlite3.connect(db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute(
+                "SELECT customer_number, feed_number, net FROM captures "
+                "WHERE date(created_at) = ? ORDER BY rowid",
+                (today,),
+            ).fetchall()
+    except Exception:
+        log.exception("Failed to read today's captures for /board")
+        await update.message.reply_text(
+            "Something went wrong reading today's captures. Try again in a bit."
+        )
+        return
     if not rows:
         await update.message.reply_text(
             "No captures recorded today yet. Open the board on the TV for the live queue."
@@ -207,7 +218,20 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         log.info("Ignoring update from unauthorized chat %s", update.effective_chat.id)
         return
     text = update.message.text or ""
-    await run_parse_flow(update, context, text)
+    # A failure inside the flow (a dead DB path, a scale read that blows
+    # up outside its own guard) must still answer in plain words instead
+    # of raising out of the handler with no reply — the same class as
+    # the Pass 62 handle_voice defect (§77.1.2, §78.1.1). The first
+    # sentence reuses the voice failure voice; the remedy differs on
+    # purpose: the clerk already typed this order, so "type it instead"
+    # would be nonsense — the honest remedy is to send it again.
+    try:
+        await run_parse_flow(update, context, text)
+    except Exception:
+        log.exception("run_parse_flow failed for typed text")
+        await update.message.reply_text(
+            "Something went wrong saving that order. Try sending it again."
+        )
 
 
 async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
