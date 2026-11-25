@@ -120,17 +120,52 @@ export default function FrontApp() {
   // receiveWeighResult match, §66.2), then the first open order, then
   // any order for the customer. A multi-feed notification can span two
   // orders, so the lookup is per feed, not per notification.
+  // Pass 54 (§69): the order lookup is CAPTURE-AWARE as well as
+  // feed-aware. It used to match on ordered lines only, so a MIXED
+  // capture — ordered Corn plus a foreign feed the customer never
+  // ordered, attached to the order by receiveWeighResult — read the
+  // foreign feed at the LIVE list price on the banner, strip, and
+  // cards, while the ticket, the phone, and Done priced the same
+  // weigh at the price baked into capturedLines. Editing Barley
+  // 0.28 → 0.50 re-priced Garcia's 100 lbs Barley from $28.00 to
+  // $50.00 on the front (strip $85.60 → $107.60) while the phone
+  // still said $85.60 — two dollars for one weigh, a $22.00
+  // overcharge on the ring-up surface (probe54-B). The match now
+  // also finds the order actually CARRYING the capture, and the
+  // price reads the captured price first: it is the price the
+  // ticket, the phone, and Done already use, so the front cannot
+  // disagree with them. For an ordered feed the captured price IS
+  // the order-line price by construction (receiveWeighResult bakes
+  // it from the order), so nothing changes there; for a foreign
+  // feed the baked price is the only recorded price. The ordered-qty
+  // annotation below still reads the ordered lines only — a feed
+  // the order never ordered has no ordered qty to show.
   const orderForCapturedLine = (customerNumber: number, feedNumber: number) => {
+    const hasFeed = (o: Order) =>
+      o.lines.some((l) => l.feedNumber === feedNumber) ||
+      o.capturedLines?.some((l) => l.feedNumber === feedNumber);
     const open = store.orders.filter((o) => o.customerNumber === customerNumber && o.status !== "done");
     return (
-      open.find((o) => o.lines.some((l) => l.feedNumber === feedNumber)) ??
+      open.find(hasFeed) ??
       open[0] ??
+      store.orders.filter((o) => o.customerNumber === customerNumber).find(hasFeed) ??
       store.orders.find((o) => o.customerNumber === customerNumber)
     );
   };
   const priceForCapturedLine = (customerNumber: number, feedNumber: number): number => {
     const order = orderForCapturedLine(customerNumber, feedNumber);
-    return order?.lines.find((l) => l.feedNumber === feedNumber)?.pricePerLb ?? priceForFeed(feedNumber);
+    // Captured price first (Pass 54, §69): the ticket, phone, and
+    // Done all price through displayLines, i.e. the baked captured
+    // price — the front surfaces must read the same number, never a
+    // re-derived one. Falls back to the order-line price, then the
+    // live list price when no order carries the feed at all (a
+    // foreign-feed capture with no attach: a new weigh, so the
+    // current list is the only honest source).
+    return (
+      order?.capturedLines?.find((l) => l.feedNumber === feedNumber)?.pricePerLb ??
+      order?.lines.find((l) => l.feedNumber === feedNumber)?.pricePerLb ??
+      priceForFeed(feedNumber)
+    );
   };
 
   const addLine = () => setForm((prev) => ({ ...prev, lines: [...prev.lines, { feed: "", qty: "" }] }));
