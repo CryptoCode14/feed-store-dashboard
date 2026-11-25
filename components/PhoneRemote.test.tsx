@@ -76,6 +76,31 @@ describe("PhoneRemote bottom nav (Westin 23:20 MST)", () => {
     // D. Miller is back on the working board.
     expect(screen.getByText(/D\. Miller/)).toBeInTheDocument();
   });
+
+  it("switching to Past opens at the top, not at the old scroll offset (Pass 25, §40)", () => {
+    // One window scroll shared by both tabs: the switch used to keep the
+    // old offset, so tapping Past after scrolling Orders landed at the
+    // OLDEST done orders. Past opens at its top (most recent first); the
+    // Orders offset is remembered for the return trip (covered by e2e,
+    // where layout scroll is real — jsdom has no layout to restore).
+    const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+    Object.defineProperty(window, "scrollY", { value: 1500, configurable: true });
+    try {
+      render(
+        <StoreProvider>
+          <PhoneRemote />
+        </StoreProvider>
+      );
+      // Mount also opens at the remembered top; clear it so the assertion
+      // proves the switch, not the mount.
+      scrollTo.mockClear();
+      fireEvent.click(screen.getByRole("button", { name: /Past orders/ }));
+      expect(scrollTo).toHaveBeenCalledWith(0, 0);
+    } finally {
+      scrollTo.mockRestore();
+      Object.defineProperty(window, "scrollY", { value: 0, configurable: true });
+    }
+  });
 });
 
 describe("Phone lists follow work order (DESIGN.md §31)", () => {

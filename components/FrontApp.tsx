@@ -25,10 +25,20 @@ export default function FrontApp() {
   const [activeSection, setActiveSection] = useState<"orders" | "scheduled" | "settings" | "weighins">("orders");
   // Opening the Weigh-ins tab is the only thing that clears the unread
   // badge. Dismissing a banner does not call this.
+  // Pass 25 (§40): same shared-scroll fix as the phone — one window scroll
+  // across sections. A section switch used to keep the old offset, so
+  // leaving a scrolled Weigh-ins list for New order landed mid-form. Each
+  // section remembers its offset; a section never visited yet opens at top.
+  const sectionScrollPos = useRef({ orders: 0, scheduled: 0, settings: 0, weighins: 0 });
   const setSection = (section: "orders" | "scheduled" | "settings" | "weighins") => {
     if (section === "weighins") store.markWeighInsRead();
+    sectionScrollPos.current[activeSection] = window.scrollY;
     setActiveSection(section);
   };
+  useEffect(() => {
+    const y = sectionScrollPos.current[activeSection];
+    if (window.scrollY !== y) window.scrollTo(0, y);
+  }, [activeSection]);
   const searchParams = useSearchParams();
   // Header clock ticks; the old render-time new Date() froze at load time.
   const [now, setNow] = useState(() => new Date());
