@@ -1618,3 +1618,5 @@ No code changed this pass. The Pass 43 fixes were verified in a fresh build and 
 ### 59.7 Open items carried forward, unchanged
 
 - Real feed list, Pi sync, BotFather token, frozen-tab catch-up semantics unmeasured (§55.3). The `/done` board update still waits on the Supabase sync. Nothing new opened this pass; nothing in the sweep needs Westin's call.
+
+- PUSHED TO MAIN: save point at this pass. dashboard-v2 `d809ae5` ("Pass 44: fresh-eyes sweep + manifest end-to-end + voice re-check, no defects"), merged to main as `1a3b06b` ("Merge dashboard-v2 into main (save point, Pass 44)"), pushed 2026-11-25 ~13:15 UTC via gh HTTPS as CryptoCode14. Verified on origin: main `1a3b06b`, dashboard-v2 `d809ae5`. Work continues on dashboard-v2; push again at the next green checkpoint.
