@@ -434,6 +434,79 @@ describe("TvBoard new-order flash", () => {
     expect(doneCol.textContent).toContain("9 done · $460.45 rung up");
   });
 
+  it("Done budget prices entries by feed count — 3-feed done entries cost 6 lines each (§31, Pass 28)", () => {
+    // Pass 28 (§43): the budget tests above all use single-feed done
+    // entries (4 lines each). The line budget's whole point is that a
+    // fixed entry count cannot be right — a 3-feed entry is two lines
+    // taller than a 1-feed one — so this locks the multi-feed path in
+    // both grid states, with the same 6 done orders. Done dollars:
+    // 600 $133.45, 601 $152.20, 602 $144.90, 603 $54.40, 604 $63.00,
+    // 605 $57.40 — $605.35 total. Ledger: Cracked Corn 410 lbs ·
+    // $131.20, Barley 325 · $91.00, Layer Pellets 355 · $145.55,
+    // Sweet Feed 360 · $129.60, Alfalfa Pellets 360 · $108.00.
+    // Stored oldest-first (doneMinAgo descending) so the test proves
+    // the sort, like MANY_DONE_ORDERS.
+    const base = INITIAL_ORDERS[1];
+    const multiDone = [
+      { ...base, id: "ord-605", customerNumber: 605, customerName: "Customer 605", lines: [doneLine(9, "Layer Pellets", 140, 0.41)], status: "done" as const, delivery: false, ageMin: 40, doneMinAgo: 25 },
+      { ...base, id: "ord-604", customerNumber: 604, customerName: "Customer 604", lines: [doneLine(11, "Alfalfa Pellets", 210, 0.3)], status: "done" as const, delivery: false, ageMin: 36, doneMinAgo: 18 },
+      { ...base, id: "ord-603", customerNumber: 603, customerName: "Customer 603", lines: [doneLine(7, "Cracked Corn", 170, 0.32)], status: "done" as const, delivery: false, ageMin: 32, doneMinAgo: 12 },
+      { ...base, id: "ord-602", customerNumber: 602, customerName: "Customer 602", lines: [doneLine(8, "Barley", 180, 0.28), doneLine(9, "Layer Pellets", 90, 0.41), doneLine(10, "Sweet Feed", 160, 0.36)], status: "done" as const, delivery: false, ageMin: 28, doneMinAgo: 7 },
+      { ...base, id: "ord-601", customerNumber: 601, customerName: "Customer 601", lines: [doneLine(10, "Sweet Feed", 200, 0.36), doneLine(11, "Alfalfa Pellets", 150, 0.3), doneLine(7, "Cracked Corn", 110, 0.32)], status: "done" as const, delivery: false, ageMin: 24, doneMinAgo: 4 },
+      { ...base, id: "ord-600", customerNumber: 600, customerName: "Customer 600", lines: [doneLine(7, "Cracked Corn", 130, 0.32), doneLine(8, "Barley", 145, 0.28), doneLine(9, "Layer Pellets", 125, 0.41)], status: "done" as const, delivery: false, ageMin: 20, doneMinAgo: 1 },
+    ];
+    const open12 = MANY_DONE_ORDERS.filter((o) => o.status !== "done");
+    // Rush (3 rows, 22 lines): 3 three-feed entries (18) + the
+    // more-note (2) + the full 5-feed ledger (6) is 26 — too many —
+    // so it shows the 2 most recent entries and the COMPLETE ledger
+    // instead (12 + 2 + 6 = 20). The third 3-feed entry is hidden.
+    localStorage.setItem(LS_KEY, JSON.stringify({ orders: [...open12, ...multiDone], scheduled: [], settings: DEFAULT_SETTINGS, feeds: PLACEHOLDER_FEEDS, lastDone: null, lastDoneStatus: null, notifications: [] }));
+    const { unmount } = render(
+      <StoreProvider>
+        <Probe>
+          <TvBoard />
+        </Probe>
+      </StoreProvider>
+    );
+    let doneCol = screen.getByLabelText("Done orders");
+    expect(doneCol.textContent).toContain("Customer 600");
+    expect(doneCol.textContent).toContain("Customer 601");
+    expect(doneCol.textContent).not.toContain("Customer 602");
+    expect(doneCol.textContent).toContain("+4 more done");
+    expect(doneCol.textContent).toContain("6 done · $605.35 rung up");
+    expect(doneCol.textContent).toContain("410 lbs · $131.20");
+    expect(doneCol.textContent).toContain("360 lbs · $108.00");
+    expect(doneCol.textContent).not.toContain("more feeds");
+    unmount();
+    // 2 rows (11 lines): 1 three-feed entry (6) + the more-note (2)
+    // leaves room for 1 ledger row plus the rollup (1 + 1 + 1) — the
+    // other 4 feeds fold into one dollars-only rollup: Barley $91.00
+    // + Layer Pellets $145.55 + Sweet Feed $129.60 + Alfalfa $108.00
+    // = $474.15.
+    localStorage.setItem(LS_KEY, JSON.stringify({ orders: [...open12.slice(0, 6), ...multiDone], scheduled: [], settings: DEFAULT_SETTINGS, feeds: PLACEHOLDER_FEEDS, lastDone: null, lastDoneStatus: null, notifications: [] }));
+    render(
+      <StoreProvider>
+        <Probe>
+          <TvBoard />
+        </Probe>
+      </StoreProvider>
+    );
+    doneCol = screen.getByLabelText("Done orders");
+    expect(doneCol.textContent).toContain("Customer 600");
+    expect(doneCol.textContent).not.toContain("Customer 601");
+    expect(doneCol.textContent).toContain("+5 more done");
+    // The shown entry itself lists Barley and Layer Pellets as feed
+    // lines, so the ledger check is on the amounts, not the names:
+    // only the Cracked Corn ledger row survives, the rest fold into
+    // the rollup.
+    expect(doneCol.textContent).toContain("410 lbs · $131.20");
+    expect(doneCol.textContent).not.toContain("325 lbs · $91.00");
+    expect(doneCol.textContent).not.toContain("355 lbs · $145.55");
+    expect(doneCol.textContent).toContain("+4 more feeds");
+    expect(doneCol.textContent).toContain("$474.15");
+    expect(doneCol.textContent).toContain("6 done · $605.35 rung up");
+  });
+
   it("Grid never drops below 2 rows — a 2-open board keeps a usable Done column (§31)", () => {
     // 2 open + 2 done: the old 1-row grid gave the Done column a
     // 250px box for ~320px of content, so it overflowed on any quiet
