@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useStore } from '../lib/store'
 import {
   Order,
@@ -44,6 +44,23 @@ export default function PhoneRemote() {
   }, [])
 
   const [tab, setTab] = useState<"orders" | "past">("orders")
+
+  // Pass 25 (§40): one window scroll shared by both tabs. A switch used to
+  // keep the old offset, so tapping Past after scrolling Orders landed at
+  // the OLDEST done orders — the opposite end from the order just done,
+  // which is what Past is for (§17.1). Each tab remembers its own offset
+  // and returns to it; a tab never visited yet opens at its top (0).
+  // Plain scroll-to-top on every switch was rejected: it throws away the
+  // clerk's place in Orders when they flip back (GLM 5.3).
+  const scrollPos = useRef<{ orders: number; past: number }>({ orders: 0, past: 0 });
+  const switchTab = (next: "orders" | "past") => {
+    scrollPos.current[tab] = window.scrollY;
+    setTab(next);
+  };
+  useEffect(() => {
+    const y = scrollPos.current[tab];
+    if (window.scrollY !== y) window.scrollTo(0, y);
+  }, [tab]);
 
   // Phone lists follow the same work order as the TV (Pass 16, §31):
   // To Pull and Ready oldest first (what has waited longest is the
@@ -391,7 +408,7 @@ export default function PhoneRemote() {
         <div className="max-w-[430px] mx-auto px-4 py-3">
           <div className="flex gap-2" style={{ background: "var(--color-bone)", borderRadius: 999, padding: 4 }}>
             <button
-              onClick={() => setTab("orders")}
+              onClick={() => switchTab("orders")}
               aria-current={tab === "orders" ? "page" : undefined}
               className="flex-1 font-label font-bold"
               style={{
@@ -405,7 +422,7 @@ export default function PhoneRemote() {
               Orders{waiting.length + ready.length > 0 ? ` (${waiting.length + ready.length})` : ""}
             </button>
             <button
-              onClick={() => setTab("past")}
+              onClick={() => switchTab("past")}
               aria-current={tab === "past" ? "page" : undefined}
               className="flex-1 font-label font-bold"
               style={{

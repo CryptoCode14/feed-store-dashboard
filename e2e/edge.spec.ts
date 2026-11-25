@@ -45,3 +45,79 @@ test("offline fallback page is on-brand and states nothing false", async ({ requ
   expect(body).not.toContain("the last one the tablet saved");
   expect(body).toContain("West Slope Farm");
 });
+
+test("phone tab switch opens Past at the newest order and restores the Orders position on return", async ({ page }) => {
+  // Pass 25 (§40): one window scroll shared by both tabs. A switch used to
+  // keep the old offset, so tapping Past after scrolling Orders landed at
+  // the OLDEST done orders — the opposite end from the order just done.
+  // Each tab remembers its offset; a tab never visited yet opens at top.
+  // Customer numbers only, feeds only from the placeholder list.
+  const feeds = [
+    { feedNumber: 7, feedName: "Cracked Corn", pricePerLb: 0.32 },
+    { feedNumber: 8, feedName: "Barley", pricePerLb: 0.28 },
+    { feedNumber: 9, feedName: "Layer Pellets", pricePerLb: 0.41 },
+    { feedNumber: 10, feedName: "Sweet Feed", pricePerLb: 0.36 },
+    { feedNumber: 11, feedName: "Alfalfa Pellets", pricePerLb: 0.3 },
+  ];
+  const ages = [41, 36, 31, 27, 22, 19, 14, 11, 8, 6, 4, 3];
+  const statuses = ["incoming", "incoming", "weighing", "incoming", "weighing", "incoming", "ready", "incoming", "weighing", "ready", "incoming", "incoming"];
+  const open = ages.map((ageMin, i) => {
+    const n = 24 + i;
+    const f = feeds[i % feeds.length];
+    return {
+      id: `ord-${n}`,
+      customerNumber: n,
+      customerName: `Customer ${n}`,
+      lines: [{ feedNumber: f.feedNumber, feedName: f.feedName, qtyLb: 100 + i * 10, pricePerLb: f.pricePerLb }],
+      status: statuses[i],
+      delivery: i === 3,
+      scheduled: false,
+      ageMin,
+      acknowledged: i > 1,
+    };
+  });
+  const done = [2, 7, 12, 17, 22, 27, 32, 37].map((doneMinAgo, i) => {
+    const n = 36 + i;
+    const f = feeds[(i + 2) % feeds.length];
+    return {
+      id: `ord-d${n}`,
+      customerNumber: n,
+      customerName: `Customer ${n}`,
+      lines: [{ feedNumber: f.feedNumber, feedName: f.feedName, qtyLb: 120 + i * 15, pricePerLb: f.pricePerLb }],
+      status: "done",
+      delivery: false,
+      scheduled: false,
+      ageMin: 50 + i * 5,
+      doneMinAgo,
+      acknowledged: true,
+    };
+  });
+  const seed = JSON.stringify({
+    orders: [...open, ...done],
+    scheduled: [],
+    lastDone: done[0],
+    lastDoneStatus: "done",
+    notifications: [],
+    lastWeighInsReadAt: 0,
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.addInitScript((s) => localStorage.setItem("feedstore-v2-state-v1", s), seed);
+  await page.goto("/?role=phone");
+  await expect(page.getByRole("heading", { name: "To Pull" })).toBeVisible();
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await page.waitForTimeout(200);
+  const ordersY = await page.evaluate(() => window.scrollY);
+  expect(ordersY).toBeGreaterThan(500);
+  // Past opens at its top: the most recent done order, not the oldest.
+  await page.getByRole("button", { name: /Past orders/ }).click();
+  await page.waitForTimeout(200);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  await expect(page.getByText("done 2 min ago")).toBeInViewport();
+  // Scroll Past down, then back to Orders: the Orders position returns.
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await page.waitForTimeout(200);
+  await page.getByRole("button", { name: /Orders/ }).click();
+  await page.waitForTimeout(200);
+  const backY = await page.evaluate(() => window.scrollY);
+  expect(Math.abs(backY - ordersY)).toBeLessThan(60);
+});
