@@ -109,10 +109,27 @@ export default function FrontApp() {
   // uses the order lines — still said $133.45. Two dollars for one
   // order, and the counter would have rung up the wrong one. Falls back
   // to the live price when no matching order exists on the board.
+  // Pass 53 (§68): the order lookup is FEED-AWARE. It used to take the
+  // first order for the customer, so with two open orders for one
+  // customer (the §66.2/§67.3 family) a Barley weigh read the Cracked
+  // Corn order, found no Barley line, and fell back to the live price
+  // — wrong whenever the order's price was edited — and the Weigh-ins
+  // card lost its "ordered … · short …" annotation for the same
+  // reason (probe53-b: Barley 140 lbs showed no "ordered 150 lbs ·
+  // short 10 lbs"). Feed overlap first (same principle as the
+  // receiveWeighResult match, §66.2), then the first open order, then
+  // any order for the customer. A multi-feed notification can span two
+  // orders, so the lookup is per feed, not per notification.
+  const orderForCapturedLine = (customerNumber: number, feedNumber: number) => {
+    const open = store.orders.filter((o) => o.customerNumber === customerNumber && o.status !== "done");
+    return (
+      open.find((o) => o.lines.some((l) => l.feedNumber === feedNumber)) ??
+      open[0] ??
+      store.orders.find((o) => o.customerNumber === customerNumber)
+    );
+  };
   const priceForCapturedLine = (customerNumber: number, feedNumber: number): number => {
-    const order =
-      store.orders.find((o) => o.customerNumber === customerNumber && o.status !== "done") ??
-      store.orders.find((o) => o.customerNumber === customerNumber);
+    const order = orderForCapturedLine(customerNumber, feedNumber);
     return order?.lines.find((l) => l.feedNumber === feedNumber)?.pricePerLb ?? priceForFeed(feedNumber);
   };
 
@@ -924,9 +941,12 @@ export default function FrontApp() {
                         // was weighed; the order is the record of what was
                         // ordered, done or not. Same fallback shape as
                         // priceForCapturedLine above.
-                        const order =
-                          store.orders.find((o) => o.customerNumber === n.customerNumber && o.status !== "done") ??
-                          store.orders.find((o) => o.customerNumber === n.customerNumber);
+                        // Pass 53 (§68): the lookup is per feed, via
+                        // orderForCapturedLine — a customer with two open
+                        // orders used to read the FIRST order for every
+                        // line, so a Barley weigh against a Cracked Corn
+                        // first order found no Barley line and lost its
+                        // "ordered … · short …" annotation (probe53-b).
                         return (
                           <div key={n.id} className="card" data-testid={`weighed-card-${n.customerNumber}`} style={{ padding: 16 }}>
                             <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
@@ -940,7 +960,9 @@ export default function FrontApp() {
                             </div>
                             <div style={{ marginTop: 10, fontSize: 15, color: "var(--color-ink)" }}>
                               {n.lines.map((line) => {
-                                const ordered = order?.lines.find((l) => l.feedNumber === line.feedNumber)?.qtyLb;
+                                const ordered = orderForCapturedLine(n.customerNumber, line.feedNumber)?.lines.find(
+                                  (l) => l.feedNumber === line.feedNumber
+                                )?.qtyLb;
                                 const short = ordered !== undefined && line.netLb < ordered;
                                 return (
                                   <div key={`${n.id}-${line.feedNumber}`} style={{ display: "flex", justifyContent: "space-between", gap: 12, marginBottom: 6 }}>
