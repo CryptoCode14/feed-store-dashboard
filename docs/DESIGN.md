@@ -3742,3 +3742,7 @@ Captured lines replace ordered lines on both surfaces: the TV ticket flips from 
 - Banner priority for re-weighs (§68.6): a re-weigh that is not among the two newest arrivals gets no banner — the Weigh-ins tab/badge carries it. Design call for Westin, not a bug fix.
 - Known limitation, NOT fixed (out of scope — needs the live Pi-to-front sync, §47): a bot capture still creates no front order. The delivery flag survives inside the bot's own world (reply + SQLite + /board); the front only learns of a delivery when the order is entered there.
 - Locked rules untouched: per-feed ring-up (§26, `perFeedAmounts()` single source), no claim model (§25), TV density lock (§28, lock test in `TvBoard.test.tsx` passing), no left/top borders, palette A2, price edits price new orders only (§37 rule), show ORDERED until the final weight comes in (§47, `displayLines()` single source). Talk-to-front button NOT built (DECIDED). No Supabase/Vercel/deploy. The --duration-*/--ease-brand motion tokens stay (deliberately left, §58.3).
+
+### 95.7 Push record
+
+- Work commit `8a9a1ad` merged dashboard-v2 INTO main as `0b0e3d7`, pushed to origin 2026-11-25 ~21:23 UTC. Verified on origin: main `0b0e3d7`; dashboard-v2 is this record commit.
