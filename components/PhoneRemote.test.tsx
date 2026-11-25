@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, within } from "@testing-library/react";
 import PhoneRemote from "./PhoneRemote";
 import { StoreProvider, LS_KEY } from "../lib/store";
 import { INITIAL_ORDERS, DEFAULT_SETTINGS, PLACEHOLDER_FEEDS } from "../lib/data";
@@ -204,5 +204,52 @@ describe("Per-feed ring-up on the phone (DESIGN.md §26)", () => {
       </StoreProvider>
     );
     expect(screen.getAllByText(/\$64\.00/)).toHaveLength(1);
+  });
+});
+
+describe("Phone Past tab: Today so far summary (Pass 18, §33)", () => {
+  const openPast = () => {
+    render(
+      <StoreProvider>
+        <PhoneRemote />
+      </StoreProvider>
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Past orders/ }));
+    return screen.getByTestId("past-summary");
+  };
+
+  it("leads with dollars rung up and a per-feed ledger, same words as the TV Done column", () => {
+    // Default state: D. Miller (180 lbs Barley $50.40) + K. Brooks
+    // (90 lbs Layer Pellets $36.90) = 2 done · $87.30 rung up — the
+    // same line the TV Done column prints. The ledger sums pounds
+    // per feed only; the day total is dollars, never a summed
+    // poundage (§26).
+    const summary = openPast();
+    expect(within(summary).getByText(/2 done · \$87\.30 rung up/)).toBeInTheDocument();
+    expect(within(summary).getByText("Today so far")).toBeInTheDocument();
+    expect(within(summary).getByText("Today by feed")).toBeInTheDocument();
+    expect(within(summary).getByText("Barley")).toBeInTheDocument();
+    expect(within(summary).getByText(/180 lbs · \$50\.40/)).toBeInTheDocument();
+    expect(within(summary).getByText(/90 lbs · \$36\.90/)).toBeInTheDocument();
+    // No summed poundage: 270 lbs (180 + 90 across feeds) must not
+    // appear anywhere in the summary.
+    expect(within(summary).queryByText(/270 lbs/)).toBeNull();
+  });
+
+  it("at 9 done it totals the full record — 9 done · $460.45, five feeds", () => {
+    // Same 9-done seed as the §31 order test and the TvBoard budget
+    // tests: the TV prints "9 done · $460.45 rung up" and the phone
+    // must agree, feed by feed.
+    localStorage.setItem(
+      LS_KEY,
+      JSON.stringify({ orders: DONE_9_ORDERS, scheduled: [], settings: DEFAULT_SETTINGS, feeds: PLACEHOLDER_FEEDS, lastDone: null, lastDoneStatus: null, notifications: [] })
+    );
+    const summary = openPast();
+    expect(within(summary).getByText(/9 done · \$460\.45 rung up/)).toBeInTheDocument();
+    expect(within(summary).getByText(/480 lbs · \$134\.40/)).toBeInTheDocument(); // Barley 200+100+180
+    expect(within(summary).getByText(/290 lbs · \$92\.80/)).toBeInTheDocument(); // Cracked Corn 150+140
+    expect(within(summary).getByText(/285 lbs · \$102\.60/)).toBeInTheDocument(); // Sweet Feed 120+165
+    expect(within(summary).getByText(/165 lbs · \$67\.65/)).toBeInTheDocument(); // Layer Pellets 90+75
+    expect(within(summary).getByText(/210 lbs · \$63\.00/)).toBeInTheDocument(); // Alfalfa Pellets
   });
 });

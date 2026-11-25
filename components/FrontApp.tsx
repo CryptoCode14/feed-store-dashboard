@@ -243,8 +243,24 @@ export default function FrontApp() {
           one owner (28px), one price (28px bold). Per-feed lines stay
           small — they are the receipt, not the glance. Solid maroon
           panel: the banner is the one thing that must shout. */}
+      {/* Pass 18 (§33): the banner wrapper used to be position:sticky,
+          top 0 — with two banners up it pinned 517px of maroon over a
+          820px viewport while the clerk scrolled the new-order form to
+          Send order, so the form was worked in a ~300px slot at the
+          bottom and the voice panel slid under the banners (measured
+          in the real browser, Send order at 1221px, scroll 1417px).
+          Same mistake the phone already learned: its bottom note is
+          static because a sticky bar covered the last card. The
+          banner's job is the instant of arrival — chime + first thing
+          on screen — and the signal survives without it: the rail
+          "Weigh-in ready" panel and the Weigh-ins tab badge both
+          carry the weigh-in once the banner scrolls away. Banners are
+          not sticky; they sit at the top of the page and scroll off
+          like any announcement. GLM 5.3 picked this over collapsing
+          the stack to a slim strip (a strip still taxes height and
+          adds a scroll-state transition to get wrong). */}
       {visibleNotifications.length > 0 && (
-        <div aria-live="polite" role="status" style={{ position: "sticky", top: 0, zIndex: 1000, display: "flex", flexDirection: "column", gap: 10 }}>
+        <div aria-live="polite" role="status" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           {latestNotifications.map((n) => {
             const order = orderForNotification(n.customerNumber);
             const ringUp = n.lines.reduce((sum, line) => sum + line.netLb * priceForFeed(line.feedNumber), 0);

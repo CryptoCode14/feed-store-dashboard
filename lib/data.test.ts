@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { newlyMissed, isMissed, boardStatus, perFeedAmounts, orderCost, INITIAL_ORDERS, type Order } from "./data";
+import { newlyMissed, isMissed, boardStatus, perFeedAmounts, aggregateByFeed, orderCost, INITIAL_ORDERS, type Order } from "./data";
 
 // Claim model killed (Westin 2026-11-25 00:19 MST, DESIGN.md §25):
 // isClaimed / isClaimStale / CLAIM_STALE_MIN no longer exist. The
@@ -58,5 +58,23 @@ describe("Per-feed ring-up (DESIGN.md §26)", () => {
     // Only the dollars sum: 41.60 + 40.60 + 51.25 = $133.45.
     expect(lines.reduce((s, l) => s + l.amount, 0)).toBeCloseTo(orderCost(order), 2);
     expect(orderCost(order)).toBeCloseTo(133.45, 2);
+  });
+});
+
+describe("Day ledger (Pass 18, §33)", () => {
+  it("aggregateByFeed sums pounds within one feed only, never across feeds", () => {
+    // Two done orders sharing Barley, plus a third feed: Barley adds
+    // (180 + 100), Layer Pellets stands alone, and there is no summed
+    // poundage anywhere — the day total is dollars, summed by the
+    // caller from orderCost.
+    const done = [
+      base({ status: "done", lines: [{ feedNumber: 8, feedName: "Barley", qtyLb: 180, pricePerLb: 0.28 }] }),
+      base({ status: "done", lines: [{ feedNumber: 8, feedName: "Barley", qtyLb: 100, pricePerLb: 0.28 }, { feedNumber: 9, feedName: "Layer Pellets", qtyLb: 90, pricePerLb: 0.41 }] }),
+    ];
+    expect(aggregateByFeed(done)).toEqual([
+      { feedName: "Barley", qtyLb: 280, amount: 78.4 },
+      { feedName: "Layer Pellets", qtyLb: 90, amount: 36.9 },
+    ]);
+    expect(aggregateByFeed([])).toEqual([]);
   });
 });

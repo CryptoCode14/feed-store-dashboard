@@ -495,3 +495,39 @@ describe("Pass 17 (§32): weigh-in surfaces at higher counts — one dollar per 
     expect(within(banner).getByText("$133.45")).toBeInTheDocument();
   });
 });
+
+describe("Pass 18 (§33): weigh banners scroll away, they never pin over the form", () => {
+  it("the banner stack is not sticky — two banners must not cover the 820px viewport while the clerk works the form", () => {
+    // Measured in the real browser: with two banners up, the sticky
+    // stack pinned 517px of maroon over an 820px viewport while the
+    // clerk scrolled to Send order (at 1221px) — the form was worked
+    // in a ~300px slot at the bottom and the voice panel slid under
+    // the banners. Same mistake the phone already learned (its
+    // bottom note is static because a sticky bar covered the last
+    // card). The banner's job is the instant of arrival; the rail
+    // panel and the Weigh-ins badge carry the weigh-in after it
+    // scrolls away. jsdom has no layout, so this asserts the locked
+    // property directly; the real-browser measurement asserts the
+    // layout (see DESIGN.md §33).
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <StoreProvider>
+        <Probe>{children}</Probe>
+      </StoreProvider>
+    );
+    render(<FrontApp />, { wrapper });
+    act(() =>
+      captured!.receiveWeighResult(16, [
+        { feedNumber: 7, fullWeightLb: 340, netLb: 130 },
+        { feedNumber: 8, fullWeightLb: 485, netLb: 145 },
+        { feedNumber: 9, fullWeightLb: 610, netLb: 125 },
+      ])
+    );
+    act(() =>
+      captured!.receiveWeighResult(22, [{ feedNumber: 7, fullWeightLb: 390, netLb: 180 }])
+    );
+    expect(document.querySelectorAll(".weigh-arrive")).toHaveLength(2);
+    const stack = (document.querySelector(".weigh-arrive") as HTMLElement).parentElement!;
+    expect(stack.style.position).not.toBe("sticky");
+    expect(stack.style.position).toBe("");
+  });
+});

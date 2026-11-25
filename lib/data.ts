@@ -225,6 +225,28 @@ export function perFeedAmounts(o: Order): PerFeedAmount[] {
   return o.lines.map((l) => ({ feedName: l.feedName, qtyLb: l.qtyLb, amount: l.qtyLb * l.pricePerLb }));
 }
 
+/** Day ledger, one source (Pass 18, §33): aggregate a set of orders'
+    per-feed lines by feed name. Pounds add up only within one feed
+    (same feed, same price — legal under §26); dollars are the only
+    number that sums across feeds, so a caller that wants a day total
+    sums orderCost, never these pounds. The TV Done column used to
+    carry this reduce inline; the phone Past tab needs the same
+    ledger, and two copies would drift. First-seen feed order. */
+export function aggregateByFeed(orders: Order[]): PerFeedAmount[] {
+  return orders
+    .flatMap((o) => perFeedAmounts(o))
+    .reduce<PerFeedAmount[]>((acc, l) => {
+      const found = acc.find((a) => a.feedName === l.feedName);
+      if (found) {
+        found.qtyLb += l.qtyLb;
+        found.amount += l.amount;
+      } else {
+        acc.push({ ...l });
+      }
+      return acc;
+    }, []);
+}
+
 export function money(n: number): string {
   return `$${n.toFixed(2)}`;
 }
