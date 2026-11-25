@@ -3392,3 +3392,91 @@ Three classes, all the probe's fault, all fixed in the re-run probe before any r
 - Banner priority for re-weighs (§68.6): a re-weigh that is not among the two newest arrivals gets no banner — the Weigh-ins tab/badge carries it. Design call for Westin, not a bug fix.
 - Known limitation, NOT fixed (out of scope — needs the live Pi-to-front sync, §47): a bot capture still creates no front order. The delivery flag survives inside the bot's own world (reply + SQLite + /board); the front only learns of a delivery when the order is entered there.
 - Flake watch carried forward: `e2e/tv69.spec.ts:151` passed in both full runs this pass (45/45 twice) after flaking once in Pass 74 with no captured detail. Two clean runs do not prove it dead — the next pass still watches it, and if it flakes again the full error detail gets captured BEFORE `test-results/` is touched.
+
+### 90.7 Push record
+
+- Work commit `c49d30e` merged dashboard-v2 INTO main as `90b4a0b`, pushed to origin 2026-11-25 ~20:10 UTC. Verified on origin: main `90b4a0b`; dashboard-v2 is this record commit.
+
+## 91. Pass 76 — front re-verification at the combined worst case + price-freeze re-check across surfaces + fresh-eyes sweep (2026-11-25, overnight)
+
+Job 1: front probe in a real browser (probe `probe76.mjs`, deleted before committing; 95 checks, green on the final build). Job 2: rebuild fresh, shoot all 7 standard shots, read every one by eye under §23, plus a nits re-measure probe (`probe76n.mjs`, deleted). No app defect found — probe-only + DESIGN.md, so no new tests and no code changed. Probe stamps: 202611252017 (first run, 93/95 — 2 probe artifacts, §91.7) and 202611252018 (95/95). Standard shots stamp 202611252019, all 7 read by eye.
+
+### 91.0 Brief correction — Probe 3's premise was half wrong, and the code is right (recorded so the next pass does not re-derive it or "fix" it)
+
+The task brief asked to prove that "two weigh-ins for the same customer collapse to the latest notification (no double banner, no double-count in the strip)". That conflates two different surfaces, and only half of it is the design. The code and the locked history say: **the banners do NOT collapse** — a re-weigh keeps BOTH banners, newest first ($57.60, then $60.80), and BOTH Weigh-ins cards (§67.2 probe (e): "front shows BOTH banners"; §66.2 rule 3: "Both notifications stay: the front record keeps every weigh"). What collapses is the **strip dollars only**: the Weigh-ins strip sums the LATEST notification per customer ($57.60, never $118.40), fixed in Pass 52 (§67.3) after the probe caught the $118.40 overcount. The order's `capturedLines` DO replace on a re-weigh (180 replaces 190 on the ticket/phone/Done), but the notification record stacks. This pass re-verifies exactly that split (§91.5): two banners present, strip latest-only, dismiss-one-leaves-the-other. A future brief that says "no double banner" for a re-weigh is asking for a redesign of the Pass 51/52 record-keeping, not a re-verification — do not "fix" the second banner.
+
+### 91.1 Job 1A — combined worst case, re-measured identical to Pass 65 (no drift since)
+
+Probe `probe76.mjs` context A: the Pass 65 shape rebuilt from the same seed (2 notifications C16 + Garcia, 6 typed exchanges, 4-line form, rail), Playwright Chromium against :4173, 1180x820. Independent sums (GLM 5.3 agrees, §91.8): 130×0.32 + 145×0.28 + 125×0.41 + 150×0.36 = $187.45; C16 $133.45; Garcia $57.60; strip $191.05.
+
+- Banners newest first (Garcia $57.60 on top, C16 $133.45 below with per-feed $41.60 / $40.60 / $51.25), badge "2", footnote once ("Captured lines are also on the Weigh-ins tab."). Transcript 10 bubbles (6 user + 4 pi — "tare" and "full" resolve to approval cards, §80.1) and pinned (scrollTop = scrollHeight − clientHeight). Totals panel exact: per-feed lines + $187.45, no summed poundage ("550 lbs" absent). Rail top 3 (Patel READY, Garcia MISSED showing captured 180 lbs, Chen WAITING). No horizontal overflow (scrollW == clientW == 1180).
+- Send sits exactly where Pass 65 measured it: top **1570–1618** at scrollY 0, 750px below the 820px fold; page 1713px tall. One scroll lands it fully in view at **677–725**, and at that scroll both banners have scrolled away (tops −821 / −620, Pass 18 fix holding in the combined state). Shot `probe76-A-combined-202611252018.png` (1180x820, verified) and `probe76-A-send-202611252018.png`, read by eye: banners solid maroon with the per-feed receipt and ring-up co-hero, voice panel honest, rail clean. The half-cut "customer 42 feed 9" bubble at the top of the A-send shot is scroll position (the transcript pins to latest), not a defect.
+- Dismiss flow, re-verified live: dismiss Garcia (newest) → C16 stays, badge stays "2"; dismiss C16 → 0 banners, badge STILL "2" — only opening the Weigh-ins tab clears it. Weigh-ins tab after both dismissals: strip "Weighed today 2 · Feed lines weighed 4 · To ring up $191.05", Garcia card "Full 390 lbs · Net 180 lbs · $57.60 · ordered 200 lbs · short 20 lbs", tare 210 lbs; badge clears on tab open. Shot `probe76-A-weighins-202611252018.png`.
+
+### 91.2 Job 1A2 — the 5-line §46 boundary, re-measured byte-identical
+
+Clean page, no banners, no transcript, 5 lines: totals **$217.45** exact (adds Alfalfa 100 lbs · $30.00); Send **807–855**, 13px visible, scrollHeight **949** — identical to Pass 30/31/65. Fitting 5 would still need ~53px and start eating the voice panel or touch targets. NOT chased, per the §46 ruling. Shot `probe76-A2-5line-202611252018.png`.
+
+### 91.3 Job 1B — combined worst case at 800px wide, re-verified
+
+Single column below 900px (`globals.css`, Pass 65): 2 banners, totals $187.45, Send top 1570 at rest; rail stacks below the form (rail top 1671 vs form bottom 1655, no overlap), page 2718px tall, no horizontal overflow (scrollW 800 == clientW 800). Scrolled to Send: top 386–434, banners scrolled away (tops −1112 / −911). Banners render cleanly at 800px: per-feed + ring-up co-hero intact, no crowding. Shot `probe76-B-800-202611252018.png`, read by eye.
+
+### 91.4 Job 1C — form validation, driven through the real UI (fresh page per case)
+
+- Feed but no pounds: customer 42, line 1 Cracked Corn, qty blank → Send blocked with "Line 1: Cracked Corn needs a weight over 0 lbs.", no sent card.
+- Pounds but no feed: line 1 qty 130, feed reset to "Pick a feed" → blocked with "Line 1: pick a feed for the 130 lbs.", no sent card.
+- Empty customer number: line 1 Cracked Corn 100 lbs, customer blank → blocked with "Which customer? Enter the customer number.", no sent card.
+- The order that does send: customer 42, Cracked Corn 145 lbs + Layer Pellets 130 lbs → totals **$99.70** ($46.40 + $53.30, per-feed only, no "275 lbs" anywhere), sent card "Order sent — Customer 42: Cracked Corn 145 lbs, Layer Pellets 130 lbs.", form resets. Shot `probe76-C-sent-202611252018.png`. The validation itself is Pass 30 code, unchanged; this pass proves it still blocks all three half-filled shapes live.
+
+### 91.5 Job 1D — banner-stack dedup, re-verified as designed (§91.0 correction applied)
+
+Seed: Garcia weighed twice — 190 lbs ($60.80) then 180 lbs ($57.60) — plus C16's order carrying a capture but no notification (so C16 correctly lands in "Weighed earlier", §79 rule).
+
+- **Banners:** BOTH show, newest first ($57.60 on top, $60.80 below), badge "2" — the designed record-keeping, not a double-banner defect. Shot `probe76-D-reweigh-202611252018.png`, read by eye: two maroon banners, same customer, different weights, footnote once.
+- **Strip:** latest-per-customer only — "Weighed today 2 · Feed lines weighed 2 · To ring up **$57.60**", no $118.40 anywhere (§67.3 fix holding). Both Garcia cards kept below (Full 390 · Net 180 · $57.60 · ordered 200 lbs · short 20 lbs; Full 410 · Net 190 · $60.80 · ordered 200 lbs · short 10 lbs). Shot `probe76-D-weighins-202611252018.png`, read by eye.
+- **Dismiss independence:** dismiss the newest ($57.60) → the older $60.80 banner stays, badge still "2"; dismiss it → 0 banners, badge still "2". Dismissing one banner never dismisses the other, same-customer or not. (The §68.6 banner-priority note stands untouched: a re-weigh that is not among the two newest arrivals gets no banner — the Weigh-ins tab/badge carries it. Westin's call, not a bug fix.)
+
+### 91.6 Job 1E — price freeze across TV / front / phone after the Pass 69–75 changes
+
+One browser context, three tabs sharing localStorage (front first with the seed, then TV 1920x1080, then phone 390x844 — no reloads). Seed: Garcia ordered 200 lbs Cracked Corn ($64.00 @ $0.32) with a capture of 180 lbs ($57.60), C16 multi-feed capture ($133.45), Patel/Chen open, Miller/Brooks done ($87.30 base).
+
+- **Before the edit, all surfaces agree:** TV ticket "180 lbs Cracked Corn", Done "2 done · $87.30 rung up"; phone card "180 lbs Cracked Corn · $57.60", no $64.00; front banner "RING UP $57.60" (Garcia) and "$133.45" (C16). No $90.00 on any tab.
+- **The edit (real Settings UI):** Corn price input 0.32 → 0.50, committed on blur (Tab); stored price verified 0.50 in localStorage.
+- **After the edit, every surface still says $57.60:** front banner $57.60 / $133.45, Weigh-ins strip $191.05, Garcia card $57.60 with the short-20 annotation intact; TV Garcia still 180 lbs, Done still $87.30; phone Garcia still $57.60. No $90.00 anywhere. The baked captured price in localStorage reads **0.32** while the live list reads **0.50** — the freeze is the baked price, not a display trick. Shots `probe76-E-tv-after-202611252018.png` and `probe76-E-phone-after-202611252018.png`, read by eye.
+- **A NEW order after the edit prices at the new list on all three surfaces:** customer 43, 100 lbs Cracked Corn — form totals **$50.00**, lands on the TV live ("100 lbs Cracked Corn") and on the phone ("$50.00"); Garcia still $57.60 on the phone, no $90.00 on any tab. Shots `probe76-E-tv-neworder-202611252018.png`, `probe76-E-phone-neworder-202611252018.png`.
+
+### 91.7 Probe artifacts, not app defects (first run 93/95)
+
+1. **Missing base URL (crash before any check).** The probe's first `page.goto("/?role=front")` threw "Cannot navigate to invalid URL" — `probe76.mjs` was written without the `http://localhost:4173` base. Fixed in the probe (all gotos), no app change.
+2. **Strip textContent concatenation (2 fails in context D).** The Weigh-ins strip is a 3-cell grid — label and number are separate elements, so `textContent` concatenates them ("To ring up$57.60", "Weighed today2") and the `"To ring up $57.60"` / `"Weighed today 2"` substrings fail while the strip is correct. Same artifact family as the §69.7 innerText lesson (label and amount split across elements). Fixed by matching the concatenation in the probe; the strip itself was verified by eye in `probe76-D-weighins-202611252018.png` (2 / 2 / $57.60, both Garcia cards). No app change; re-run 95/95.
+3. **"done 0 min ago" in the E-tv shots (not a check failure, observed while reading).** The probe seed set `doneAt` but not `doneMinAgo` — the TV/phone render `doneMinAgo ?? 0` (TvBoard.tsx:474, PhoneRemote.tsx:395), so the seeded done orders read "done 0 min ago". The standard seed sets `doneMinAgo: 12 / 25` (lib/data.ts:184/197) and the standard shots read correctly. Probe-seed omission, not an app defect.
+
+### 91.8 Models
+
+- GLM 5.3 (free/glm-5.3, one short prompt): arithmetic check only — returned 187.45, 217.45, 133.45, 57.60, 60.80, 99.70, 50.00, 191.05, agreeing with the probe, the app, and an independent recomputation. No code-review flags raised; nothing to review beyond the sums (no app code changed this pass).
+
+### 91.9 Job 2 — fresh-eyes re-review (stamp 202611252019, all 7 shots read by eye; pixel size verified first)
+
+- TV: 5 to pull, Done 2 · $87.30, C16 per-feed lines, Garcia delivery wash + DELIVERY, Patel NEXT UP maroon, 28px air under the header, clear band, footer NAP + copyright, green Online dot. Density lock holding; no counts strip; section "ORDERS TODAY".
+- Front: bare tab row, honest voice stub, form fits exactly at 820 with one feed line, "On the board" rail top 3, totals panel grey/empty, green Online dot beside the clock, footer one line.
+- Weigh banner: C16 per-feed 130 lbs $41.60 / 145 lbs $40.60 / 125 lbs $51.25, ring-up $133.45. Solid maroon. Weigh-ins badge 1.
+- Weigh-ins: strip 1 / 3 / $133.45, C16 card Full/Net per feed, tare 210 lbs; "Weighed earlier" Patel $78.00; "Still waiting (3)".
+- Settings: summary strip, bone pill track, Front tablet active, Tuesday 8:00 AM, price table with the placeholder note.
+- Phone: 5 to pull / 2 done, both numerals maroon, "West Slope Scale Bot" one line, Online dot + word one unit, Garcia Delivery + Missed tags, per-line amounts ($64.00, $30.80), Mark done maroon only, no claim UI, no talk-to-front button (decided, §88.0). Phone Past: "2 done · $87.30 rung up", Today-by-feed Barley 180 lbs · $50.40 / Layer Pellets 90 lbs · $36.90, Bring back.
+- Per-feed ring-up intact everywhere ($133.45 = $41.60 + $40.60 + $51.25; Past ledger $50.40 + $36.90 = $87.30). No summed poundage anywhere.
+- §23 verdict: nothing reads cheap on any screen; no defect found, no fix made in Job 2. Scope, stated plainly: the verdict covers the 7 standard screens at the standard seed; edge states are covered functionally by the e2e + unit suites and visually by the Job 1 probes.
+- Standing nits, re-checked this pass and confirmed unchanged (measured, not assumed): white below the TV clear band — 231px this pass (clear-band subline bottom 765, footer top 996; Pass 72 recorded 266px and Pass 75 "same shape" without a fresh number — the difference is the measurement anchor, not a layout change; still Westin's call); front rail under a MISSED status still says "waiting 22 min" (§66.7 wording judgment, not a wrong number); phone Past copyright wraps to two lines at 390px (§81.6 — measured box 36px high in `probe76n-phone-past-footer-202611252019.png`); 5-line form boundary (§46 ruling — re-measured identical, §91.2); settings role labels wrap to two lines at 390px (§86.3 — measured span 51px high in 56px buttons, photographed in `probe76n-settings390-202611252019.png`, buttons hold them). "To Pull" still says "To Pull" on the phone — expected, NOT renamed (Westin's call, §83.5).
+
+### 91.10 Gates (all green, this tree)
+
+- vitest **181/181** (10 files), tsc exit 0, voice-parser **18/18** (`node --test tests/voice-parser.test.ts`), Python **96/96** (`.venv/bin/python -m unittest discover -s tests`), build pass (routes /, /_not-found, /privacy, First Load 151 kB), Playwright **45/45** (42 + 3 from Pass 72 in e2e/pass72.spec.ts) — run TWICE in full this pass, 45/45 both times.
+- Playwright flake watch: `e2e/tv69.spec.ts:151` ("TV arrival at rush announces in the footer") did NOT flake in either full run this pass (45/45 twice, after passing twice in Pass 75 and flaking once in Pass 74). No `test-results/` was produced (no failures), so there was no failure detail to capture — the watch instruction never triggered. The flake stays a watch item for the next pass, not a closed item.
+- No product code changed this pass (probe-only + DESIGN.md), so no new tests. The behaviors probed are already locked: combined worst case + dismiss (e2e/weigh65.spec.ts, Pass 65), re-weigh strip (FrontApp.test.tsx, Pass 52), price freeze (e2e/edge.spec.ts Pass 54 test + settings67, Pass 67), form validation (Pass 30 code + tests). Scratch probes (`probe76.mjs`, `probe76n.mjs`) deleted before committing; shots kept (shots/ is gitignored). The :4173 server is the plain `python3 -m http.server 4173 -d out` (PID 2293), still alive at pass end, serving the rebuilt `out/`.
+
+### 91.11 Open items carried forward, unchanged
+
+- Real feed list, Pi sync, BotFather token, frozen-tab catch-up semantics unmeasured (§55.3). The `/done` board update still waits on the Supabase sync. Nothing new needs Westin's call except the §67.4 question (does the back ever split a weigh across barrels / short a feed?).
+- §83.5 open questions: phone "To Pull" vs TV "Orders" (still Westin's call); white below the TV clear band (231px measured this pass, still Westin's call); talk-to-front button on the phone (DECIDED — no button, walkie-talkies, §88.0, do not revisit).
+- Remaining nits (recorded, not blocking): front rail under a MISSED status still says "waiting 22 min" (§66.7); 5-line form boundary (§46 ruling); Done-column empty bottom at 0 done on a rush board (§29 ruling); phone Past footer copyright wraps to two lines at 390px (§81.6); after a 5+ exchange voice transcript the form Send order sits ~142px below the 820 fold (§85.4); settings role labels wrap to two lines at 390px (§86.3 — the buttons hold them, pre-existing shape).
+- Banner priority for re-weighs (§68.6): a re-weigh that is not among the two newest arrivals gets no banner — the Weigh-ins tab/badge carries it. Design call for Westin, not a bug fix.
+- Known limitation, NOT fixed (out of scope — needs the live Pi-to-front sync, §47): a bot capture still creates no front order. The delivery flag survives inside the bot's own world (reply + SQLite + /board); the front only learns of a delivery when the order is entered there.
