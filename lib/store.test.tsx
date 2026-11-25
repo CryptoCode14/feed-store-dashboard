@@ -92,6 +92,56 @@ describe("receiveWeighResult: ordered lines survive, one order only", () => {
     expect(getStore().notifications[0].customerNumber).toBe(99);
     expect(getStore().unreadWeighCount).toBe(1);
   });
+
+  // Pass 38 (§53): the capture is the on-the-scale signal — an
+  // incoming order becomes weighing the moment its first capture
+  // lands, so the TV and phone stop saying WAITING about a barrel
+  // that is already on the scale. Before this, no real action could
+  // ever set the weighing status (only seeds had it).
+  it("moves an incoming order onto the scale, leaves ready and weighing alone", () => {
+    const store = getStore();
+    expect(getStore().orders.find((o) => o.id === "ord-17")?.status).toBe("incoming");
+    act(() =>
+      store.receiveWeighResult(17, [{ feedNumber: 7, fullWeightLb: 410, netLb: 200 }])
+    );
+    expect(getStore().orders.find((o) => o.id === "ord-17")?.status).toBe("weighing");
+    // Ready stays ready: a staged order being re-weighed is not back
+    // on the scale as a new job.
+    act(() =>
+      store.receiveWeighResult(19, [{ feedNumber: 11, fullWeightLb: 470, netLb: 260 }])
+    );
+    expect(getStore().orders.find((o) => o.id === "ord-19")?.status).toBe("ready");
+    // Already weighing stays weighing; a second capture is a top-up,
+    // not a new transition.
+    act(() =>
+      store.receiveWeighResult(16, [{ feedNumber: 7, fullWeightLb: 340, netLb: 130 }])
+    );
+    expect(getStore().orders.find((o) => o.id === "ord-16")?.status).toBe("weighing");
+  });
+
+  it("does not flip status on a capture with no lines", () => {
+    const store = getStore();
+    act(() => store.receiveWeighResult(17, []));
+    expect(getStore().orders.find((o) => o.id === "ord-17")?.status).toBe("incoming");
+    expect(getStore().notifications).toHaveLength(1);
+  });
+
+  // Pass 38 (§53, GLM 5.3 point 1 — agreed): the flip reads the
+  // order's status inside the map, not the snapshotted target. A done
+  // tap landing in the same tick as a capture must not be flipped back
+  // to weighing — the capture totals still land (the record), only the
+  // terminal status must never resurrect.
+  it("a done tap in the same tick as a capture stays done", () => {
+    const store = getStore();
+    act(() => {
+      store.setStatus("ord-17", "done");
+      store.receiveWeighResult(17, [{ feedNumber: 7, fullWeightLb: 410, netLb: 200 }]);
+    });
+    const after = getStore().orders.find((o) => o.id === "ord-17");
+    expect(after?.status).toBe("done");
+    expect(after?.netLb).toBe(200);
+    expect(getStore().lastDone?.id).toBe("ord-17");
+  });
 });
 
 describe("store undo + lastDone persistence", () => {
