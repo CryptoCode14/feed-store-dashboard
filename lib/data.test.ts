@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { newlyMissed, isMissed, perFeedAmounts, orderCost, INITIAL_ORDERS, type Order } from "./data";
+import { newlyMissed, isMissed, boardStatus, perFeedAmounts, orderCost, INITIAL_ORDERS, type Order } from "./data";
 
 // Claim model killed (Westin 2026-11-25 00:19 MST, DESIGN.md §25):
 // isClaimed / isClaimStale / CLAIM_STALE_MIN no longer exist. The
@@ -30,6 +30,19 @@ describe("newlyMissed", () => {
     expect(newlyMissed([ready, done], [ready, done])).toEqual([]);
     expect(isMissed(ready)).toBe(false);
     expect(isMissed(done)).toBe(false);
+  });
+});
+
+describe("boardStatus (DESIGN.md §29)", () => {
+  it("says ON THE SCALE for a weighing order, not WAITING", () => {
+    expect(boardStatus(base({ status: "weighing", ageMin: 6 }))).toBe("weighing");
+    expect(boardStatus(base({ status: "incoming", ageMin: 6 }))).toBe("waiting");
+  });
+
+  it("keeps READY first, and MISSED beats ON THE SCALE past 15 min", () => {
+    expect(boardStatus(base({ status: "ready", ageMin: 31 }))).toBe("ready");
+    expect(boardStatus(base({ status: "incoming", ageMin: 22 }))).toBe("missed");
+    expect(boardStatus(base({ status: "weighing", ageMin: 20 }))).toBe("missed");
   });
 });
 

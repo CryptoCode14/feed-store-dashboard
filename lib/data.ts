@@ -234,6 +234,22 @@ export function isMissed(o: Order): boolean {
   return o.status !== "ready" && o.status !== "done" && o.ageMin >= 15;
 }
 
+/** Board status word, one source for all three screens (Pass 14, §29):
+    an order ON the scale is not WAITING — a worker already has the
+    barrel on the scale in the back, and the board has to say so, or
+    the crew cannot tell it from an untouched incoming order. The
+    weigh flow is the implicit signal (§25.2); this is where it
+    becomes visible. Precedence: READY, then MISSED, then ON THE
+    SCALE, then WAITING. A weighing order that crosses 15 min is
+    MISSED first — it has waited too long even at the scale. */
+export type BoardStatus = "ready" | "missed" | "weighing" | "waiting";
+export function boardStatus(o: Order): BoardStatus {
+  if (o.status === "ready") return "ready";
+  if (isMissed(o)) return "missed";
+  if (o.status === "weighing") return "weighing";
+  return "waiting";
+}
+
 /**
  * Orders that just crossed into MISSED since the previous snapshot:
  * missed now, not missed before, and not ready/done. Used by the TV

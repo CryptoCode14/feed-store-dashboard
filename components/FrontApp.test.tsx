@@ -59,12 +59,13 @@ describe("Weigh banner: per-feed pounds and dollars, never a summed poundage (DE
     expect(screen.queryByText(/400 lbs/)).toBeNull();
   });
 
-  it("centers the per-feed block in its zone, so the banner is three zones, not two islands", () => {
-    // Pass 12 (§27): the per-feed block sat at the left edge, leaving
-    // ~450px of empty maroon between it and the ring-up — two islands
-    // in a wide slab. Centered, the banner reads as three zones
-    // (customer, weights, ring-up) with the space split as deliberate
-    // spacing, not a void.
+  it("centers the weights + ring-up as one group, so the banner is one composition, not two islands", () => {
+    // Pass 14 (§29, supersedes the Pass 12 centering): centering the
+    // per-feed block in its own flex:1 zone still left ~400px of dead
+    // maroon between the weights and the ring-up — one-sided dead
+    // space reads as a layout accident, and the total floats unowned.
+    // The weights and the ring-up are now one centered group with a
+    // fixed gap, so the leftover maroon is symmetric outer margin.
     const wrapper = ({ children }: { children: React.ReactNode }) => (
       <StoreProvider>
         <Probe>{children}</Probe>
@@ -81,6 +82,8 @@ describe("Weigh banner: per-feed pounds and dollars, never a summed poundage (DE
     const perFeed = screen.getByTestId("weigh-per-feed");
     expect(perFeed.style.alignItems).toBe("center");
     expect(perFeed.style.flexDirection).toBe("column");
+    const row = screen.getByTestId("weigh-row");
+    expect(row.style.justifyContent).toBe("center");
   });
 });
 
@@ -94,20 +97,18 @@ describe("Next-up rail: waiting time never wraps mid-phrase", () => {
 });
 
 describe("Totals panel: empty state shows no stray dash", () => {
-  it("shows no brass dash for Amount to ring up until a feed and weight are entered", () => {
+  it("shows no value line at all for Amount to ring up until a feed and weight are entered", () => {
     // Pass 8: the empty-state "—" rendered at 32px in brass — a stray
-    // mark, not a total. Empty state renders blank (the hint below
-    // already says what to do); the dash survives only as a quiet
-    // bone-dim placeholder once a line is half-filled.
+    // mark, not a total. Pass 14 (§29): the blank replacement was
+    // still a 32px ghost line that pushed the hint to the bottom of
+    // the panel, two islands in a quiet stone panel. Empty, there is
+    // no value line at all — the hint sits right under the label; the
+    // dash survives only as a quiet bone-dim placeholder once a line
+    // is half-filled.
     renderApp();
     const amountLabel = screen.getByText("Amount to ring up");
-    const amountValue = amountLabel.parentElement!.querySelector(".tnum") as HTMLElement;
-    expect(amountValue.textContent).not.toContain("—");
-    expect(amountValue.textContent!.trim()).toBe("");
-    // Pass 12 (§27): empty, the amount is a quiet ink-soft blank on
-    // a stone panel — not bone-dim on maroon. The strong colour
-    // appears only once a real total exists.
-    expect(amountValue.style.color).toBe("var(--color-ink-soft)");
+    expect(amountLabel.parentElement!.querySelector(".tnum")).toBeNull();
+    expect(screen.getByText("Add a feed and a weight to see the total.")).toBeInTheDocument();
   });
 
   it("renders as a quiet stone panel when empty, not a maroon slab", () => {
@@ -269,5 +270,25 @@ describe("On the board rail: top 3 with status words, no single current order (D
     expect(screen.getByText("READY")).toBeInTheDocument();
     expect(screen.getByText("MISSED")).toBeInTheDocument();
     expect(screen.getByText("WAITING")).toBeInTheDocument();
+  });
+
+  it("says ON THE SCALE for the weighing order once it reaches the rail", () => {
+    // Pass 14 (§29): Customer 16 is weighing, but the rail shows only
+    // the three oldest open orders, so it starts off the rail. Mark
+    // the three older orders done and it surfaces — as ON THE SCALE,
+    // not WAITING.
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <StoreProvider>
+        <Probe>{children}</Probe>
+      </StoreProvider>
+    );
+    render(<FrontApp />, { wrapper });
+    act(() => {
+      captured!.setStatus("ord-19", "done");
+      captured!.setStatus("ord-17", "done");
+      captured!.setStatus("ord-21", "done");
+    });
+    expect(screen.getByText("ON THE SCALE")).toBeInTheDocument();
+    expect(screen.getByText("Customer 16")).toBeInTheDocument();
   });
 });
