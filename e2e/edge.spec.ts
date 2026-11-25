@@ -258,3 +258,56 @@ test("role switch shows the saved notice on the new screen, then clears it", asy
   await page.goto("/");
   await expect(page.getByText("PHONE REMOTE", { exact: true })).toBeVisible();
 });
+
+test("board renders offline after a SINGLE online visit (TV)", async ({ page }) => {
+  // Pass 45 (§60): the first navigation happens before the service worker
+  // controls the page, so it is never runtime-cached; an offline reload
+  // after that one visit used to lose the board and serve offline.html,
+  // even though the worker was installed and every asset precached. The
+  // layout's first-visit warm-up fetch now puts this exact URL in the
+  // runtime cache, so the reload serves the board. This test fails
+  // without the warm-up (the reload lands on "You are offline").
+  await page.goto("/?role=tv");
+  await expect(page.getByText("ORDERS TODAY")).toBeVisible();
+  // Wait for the warm-up to land: this URL must be in some cache.
+  await expect
+    .poll(async () => {
+      return page.evaluate(async () => {
+        const keys = await caches.keys();
+        for (const k of keys) {
+          const c = await caches.open(k);
+          if (await c.match(window.location.href)) return true;
+        }
+        return false;
+      });
+    })
+    .toBe(true);
+  await page.context().setOffline(true);
+  await page.reload({ waitUntil: "load" });
+  await expect(page.getByText("ORDERS TODAY")).toBeVisible();
+  await expect(page.getByText("Offline")).toBeVisible();
+  await expect(page.getByText("You are offline")).toHaveCount(0);
+});
+
+test("board renders offline after a SINGLE online visit (front)", async ({ page }) => {
+  // Pass 45 (§60): same first-visit gap, front URL — the warm-up caches
+  // the exact URL visited, so each role warms its own entry.
+  await page.goto("/?role=front");
+  await expect(page.getByText("FRONT COUNTER")).toBeVisible();
+  await expect
+    .poll(async () => {
+      return page.evaluate(async () => {
+        const keys = await caches.keys();
+        for (const k of keys) {
+          const c = await caches.open(k);
+          if (await c.match(window.location.href)) return true;
+        }
+        return false;
+      });
+    })
+    .toBe(true);
+  await page.context().setOffline(true);
+  await page.reload({ waitUntil: "load" });
+  await expect(page.getByText("FRONT COUNTER")).toBeVisible();
+  await expect(page.getByText("You are offline")).toHaveCount(0);
+});
