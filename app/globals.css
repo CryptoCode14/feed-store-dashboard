@@ -778,3 +778,53 @@ body {
     gap: 2px !important;
   }
 }
+
+/* Pass 85 (§99): the same squeeze one level up, on the weigh banner
+   hero itself. Below ~451px the per-feed row (~371px: 150 name +
+   123 weight + 75 dollars + gaps) is wider than the banner's content
+   box (viewport - 80), so the centered row overflowed the maroon by
+   ~7px left / ~6px right at 390px and the first letter of each feed
+   name and the last digit of each per-feed dollar painted white on
+   white outside the box ("racked Corn", "$41.6?") — measured in
+   probe85n/probe85dbg4, not guessed. Below 520px each row wraps
+   (name + weight on line one, dollars on line two, centered) and is
+   capped at the column width so the wrap can actually happen.
+   These three properties are NOT set inline on the row, so no
+   !important is needed — the inline styles keep winning everywhere
+   else, and above 520px nothing changes: one row per feed, as
+   before. The ring-up stacking below the weights at 390 (§98.6) is
+   kept, but its gap is fixed below: the weigh-row's 96px gap is the
+   desktop column gap, and once the ring-up wraps below the per-feed
+   block that same 96px becomes a vertical void — ~55px of dead
+   maroon between the last per-feed dollar and RING UP, measured on
+   the 390px shot (probe85-withfix). The gap is inline, so the
+   override needs !important. The ring-up block is text-align:right
+   for its desktop right-hand zone; wrapped below and centered, the
+   RING UP label sat right-aligned over the number's right edge
+   instead of centered over it, so it centers when stacked. */
+@media (max-width: 520px) {
+  .weigh-banner-line {
+    flex-wrap: wrap;
+    justify-content: center;
+    max-width: 100%;
+  }
+  .weigh-arrive [data-testid="weigh-row"] {
+    gap: 20px !important;
+  }
+  .weigh-arrive [data-testid="weigh-row"] > div:last-child {
+    text-align: center !important;
+  }
+  /* Pass 85 (§99): the phone copyright is 409px at 12px in a 356px
+     column, so "Technologies" orphaned onto line two (§81.6). At
+     ≤520px the middot becomes a zero-height block, breaking the line
+     at the natural seam instead: "© 2026 West Slope Farm & Ranch
+     Delta" / "Developed by Kropf Technologies", both lines centered
+     at 12px. The middot stays in the text; above 520px nothing
+     changes. */
+  .phone-copy-sep {
+    display: block;
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
+  }
+}
