@@ -5,7 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { Plus, Truck, Undo2, Trash2, X } from "lucide-react";
 import { useStore } from "../lib/store";
 import { playChime, stopChime, unlockChime } from "../lib/chime";
-import { Order, money, feedName, feedPrice, CUSTOMER_16_CAPTURE, boardStatus } from "../lib/data";
+import { Order, money, feedName, feedPrice, CUSTOMER_16_CAPTURE, boardStatus, displayLines } from "../lib/data";
 import VoiceEntry from "./VoiceEntry";
 import SettingsPanel from "./SettingsPanel";
 
@@ -684,8 +684,11 @@ export default function FrontApp() {
                             quantity never splits from its feed name.
                             Pass 15 (§30): quantity first, like every
                             other screen — "260 lbs Alfalfa Pellets",
-                            not "Alfalfa Pellets 260 lbs". */}
-                        {o.lines.map((l) => (
+                            not "Alfalfa Pellets 260 lbs". Pass 51
+                            (§66): displayLines — a weighed order on
+                            the board shows what was actually weighed,
+                            like the TV ticket for the same order. */}
+                        {displayLines(o).map((l) => (
                           <div key={l.feedName}>
                             <span style={{ whiteSpace: "nowrap" }}>{l.qtyLb} lbs {feedName(l.feedNumber)}</span>
                           </div>

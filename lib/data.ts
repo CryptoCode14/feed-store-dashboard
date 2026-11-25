@@ -32,6 +32,16 @@ export interface Order {
   tareLb?: number;
   fullWeightLb?: number;
   netLb?: number;
+  /** Weighed lines, attached by receiveWeighResult (Pass 51, §66,
+      Westin's decision): qtyLb is the NET weighed pounds per feed,
+      pricePerLb frozen at the order's own line price for that feed
+      (§37 — a price edit never re-prices an existing order or
+      capture). Present only once a weigh capture has been attached
+      to THIS order; absent (or empty) means no capture yet, and the
+      order shows its ordered lines. The ordered lines in `lines`
+      are never replaced — they stay the record of what was ordered,
+      and the Weigh-ins tab still compares ordered vs captured. */
+  capturedLines?: FeedLine[];
 }
 
 export interface ScheduledOrder {
@@ -106,6 +116,15 @@ export const INITIAL_ORDERS: Order[] = [
     tareLb: 210,
     fullWeightLb: 610,
     netLb: 400,
+    // Pass 51 (§66): the seed capture, attached as capturedLines —
+    // the weighed pounds equal the ordered pounds here, so the
+    // display is unchanged, but the order now carries a real capture
+    // instead of only a total.
+    capturedLines: [
+      { feedNumber: 7, feedName: "Cracked Corn", qtyLb: 130, pricePerLb: 0.32 },
+      { feedNumber: 8, feedName: "Barley", qtyLb: 145, pricePerLb: 0.28 },
+      { feedNumber: 9, feedName: "Layer Pellets", qtyLb: 125, pricePerLb: 0.41 },
+    ],
   },
   {
     id: "ord-17",
@@ -200,6 +219,20 @@ export const DEFAULT_SETTINGS: Settings = {
   voiceEndpoint: "",
 };
 
+/** The lines an order DISPLAYS (Pass 51, §66 — Westin's decision):
+    what was actually WEIGHED once a capture is attached to the
+    order, what was ORDERED until then. Single source of truth for
+    the switch: TV tickets, phone cards, Done totals, the per-feed
+    ledger, and the front "On the board" rail all read through here
+    (via perFeedAmounts / orderCost), so no surface re-derives the
+    decision and they cannot disagree. An order with only a capture
+    TOTAL (netLb, no capturedLines — a legacy seed, or old persisted
+    state) still shows its ordered lines: a total is not per-feed
+    lines, and guessing the split would be a wrong ring-up. */
+export function displayLines(o: Order): FeedLine[] {
+  return o.capturedLines && o.capturedLines.length > 0 ? o.capturedLines : o.lines;
+}
+
 /** Physical total weight of an order in pounds. This is a scale fact,
     NOT a ring-up number: never show it to the front as what to charge
     (Westin 00:21 MST, DESIGN.md §26). Every feed has its own price, so
@@ -208,21 +241,28 @@ export function orderTotalLb(o: Order): number {
   return o.lines.reduce((s, l) => s + l.qtyLb, 0);
 }
 
+/** Ring-up amount for an order (Pass 51, §66): follows the CAPTURED
+    lines when a capture is attached (displayLines), the ordered lines
+    otherwise — the rung-up amount follows the captured amount, per
+    Westin's decision. Every ring-up surface (TV Done totals, phone
+    Past totals, per-feed ledger) reads through here. */
 export function orderCost(o: Order): number {
-  return o.lines.reduce((s, l) => s + l.qtyLb * l.pricePerLb, 0);
+  return displayLines(o).reduce((s, l) => s + l.qtyLb * l.pricePerLb, 0);
 }
 
 /** Per-feed ring-up (Westin 00:21 MST, DESIGN.md §26): the only correct
     way to show what a customer owes. Each feed is priced on its own —
     qty × that feed's price — and only the DOLLARS are summed. Every
-    ring-up surface must show these lines first, then the total $. */
+    ring-up surface must show these lines first, then the total $.
+    Pass 51 (§66): reads displayLines, so a weighed order prices its
+    captured lines, not its ordered ones. */
 export interface PerFeedAmount {
   feedName: string;
   qtyLb: number;
   amount: number;
 }
 export function perFeedAmounts(o: Order): PerFeedAmount[] {
-  return o.lines.map((l) => ({ feedName: l.feedName, qtyLb: l.qtyLb, amount: l.qtyLb * l.pricePerLb }));
+  return displayLines(o).map((l) => ({ feedName: l.feedName, qtyLb: l.qtyLb, amount: l.qtyLb * l.pricePerLb }));
 }
 
 /** Day ledger, one source (Pass 18, §33): aggregate a set of orders'

@@ -9,7 +9,8 @@ import {
   isMissed,
   boardStatus,
   perFeedAmounts,
-  aggregateByFeed
+  aggregateByFeed,
+  displayLines
 } from '../lib/data'
 import {
   CheckCircle2,
@@ -158,7 +159,7 @@ export default function PhoneRemote() {
                       <span className="whitespace-nowrap">
                         {l.qtyLb} lbs {l.feedName} · {formatMoney(l.amount)}
                       </span>
-                      {i < order.lines.length - 1 ? " " : ""}
+                      {i < displayLines(order).length - 1 ? " " : ""}
                     </span>
                   ))}
                 </p>
@@ -170,7 +171,7 @@ export default function PhoneRemote() {
                     line prints the same number twice on one card. The
                     total dollars show only when there is more than one
                     feed to add up. */}
-                {order.lines.length > 1 && (
+                {displayLines(order).length > 1 && (
                   <p className="tnum text-[16px] font-semibold text-ink mb-3">
                     {formatMoney(orderCost(order))}
                   </p>
@@ -252,7 +253,7 @@ export default function PhoneRemote() {
                       <span className="whitespace-nowrap">
                         {l.qtyLb} lbs {l.feedName} · {formatMoney(l.amount)}
                       </span>
-                      {i < order.lines.length - 1 ? " " : ""}
+                      {i < displayLines(order).length - 1 ? " " : ""}
                     </span>
                   ))}
                 </p>
@@ -267,7 +268,7 @@ export default function PhoneRemote() {
                     Same predicate, same line as To Pull; single-feed
                     cards still show the amount once, on the per-feed
                     line. */}
-                {order.lines.length > 1 && (
+                {displayLines(order).length > 1 && (
                   <p className="tnum text-[16px] font-semibold text-ink mb-3">
                     {formatMoney(orderCost(order))}
                   </p>
@@ -355,13 +356,13 @@ export default function PhoneRemote() {
                   {perFeedAmounts(order).map((l, i) => (
                     <span key={l.feedName}>
                       <span className="whitespace-nowrap">{l.qtyLb} lbs {l.feedName} · {formatMoney(l.amount)}</span>
-                      {i < order.lines.length - 1 ? " " : ""}
+                      {i < displayLines(order).length - 1 ? " " : ""}
                     </span>
                   ))}
                 </p>
                 {/* §26 re-review: same as To Pull — a single-feed past
                     order already shows its amount on the per-feed line. */}
-                {order.lines.length > 1 && (
+                {displayLines(order).length > 1 && (
                   <p className="tnum text-[16px] font-semibold text-ink mb-1">
                     {formatMoney(orderCost(order))}
                   </p>

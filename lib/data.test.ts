@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { newlyMissed, isMissed, boardStatus, perFeedAmounts, aggregateByFeed, orderCost, INITIAL_ORDERS, type Order } from "./data";
+import { newlyMissed, isMissed, boardStatus, perFeedAmounts, aggregateByFeed, orderCost, displayLines, INITIAL_ORDERS, type Order } from "./data";
 
 // Claim model killed (Westin 2026-11-25 00:19 MST, DESIGN.md §25):
 // isClaimed / isClaimStale / CLAIM_STALE_MIN no longer exist. The
@@ -76,5 +76,65 @@ describe("Day ledger (Pass 18, §33)", () => {
       { feedName: "Layer Pellets", qtyLb: 90, amount: 36.9 },
     ]);
     expect(aggregateByFeed([])).toEqual([]);
+  });
+});
+
+describe("Captured lines replace ordered lines on display (Pass 51, §66)", () => {
+  // Westin's decision: show what was ORDERED until the final weight
+  // comes in, then switch to what was actually WEIGHED; the rung-up
+  // amount follows the captured amount. Garcia ordered 200 lbs
+  // Cracked Corn ($64.00), the back weighed 180 lbs ($57.60).
+  const garcia = () =>
+    base({
+      status: "weighing",
+      lines: [{ feedNumber: 7, feedName: "Cracked Corn", qtyLb: 200, pricePerLb: 0.32 }],
+      capturedLines: [{ feedNumber: 7, feedName: "Cracked Corn", qtyLb: 180, pricePerLb: 0.32 }],
+      netLb: 180,
+    });
+
+  it("displayLines shows the captured lines once a capture is attached", () => {
+    expect(displayLines(garcia())).toEqual([
+      { feedNumber: 7, feedName: "Cracked Corn", qtyLb: 180, pricePerLb: 0.32 },
+    ]);
+    expect(perFeedAmounts(garcia())).toEqual([{ feedName: "Cracked Corn", qtyLb: 180, amount: 57.6 }]);
+    expect(orderCost(garcia())).toBeCloseTo(57.6, 2);
+  });
+
+  it("without a capture the ordered lines still show", () => {
+    const ordered = base({
+      lines: [{ feedNumber: 7, feedName: "Cracked Corn", qtyLb: 200, pricePerLb: 0.32 }],
+    });
+    expect(displayLines(ordered)).toEqual(ordered.lines);
+    expect(orderCost(ordered)).toBeCloseTo(64, 2);
+  });
+
+  it("a capture TOTAL alone (netLb, no capturedLines) does not flip the display", () => {
+    // Legacy seeds and old persisted state carry netLb without
+    // per-feed captured lines. A total is not a per-feed split, and
+    // guessing the split would be a wrong ring-up — so the ordered
+    // lines stay until real captured lines are attached.
+    const legacy = base({
+      status: "weighing",
+      lines: [{ feedNumber: 7, feedName: "Cracked Corn", qtyLb: 200, pricePerLb: 0.32 }],
+      netLb: 180,
+    });
+    expect(displayLines(legacy)).toEqual(legacy.lines);
+    expect(orderCost(legacy)).toBeCloseTo(64, 2);
+  });
+
+  it("Done totals and the per-feed ledger use the captured amount for a weighed done order", () => {
+    const done = [
+      base({ status: "done", lines: [{ feedNumber: 7, feedName: "Cracked Corn", qtyLb: 200, pricePerLb: 0.32 }], capturedLines: [{ feedNumber: 7, feedName: "Cracked Corn", qtyLb: 180, pricePerLb: 0.32 }] }),
+      base({ status: "done", lines: [{ feedNumber: 8, feedName: "Barley", qtyLb: 100, pricePerLb: 0.28 }] }),
+    ];
+    expect(done.reduce((s, o) => s + orderCost(o), 0)).toBeCloseTo(57.6 + 28, 2);
+    const ledger = aggregateByFeed(done);
+    expect(ledger).toHaveLength(2);
+    expect(ledger[0].feedName).toBe("Cracked Corn");
+    expect(ledger[0].qtyLb).toBe(180);
+    expect(ledger[0].amount).toBeCloseTo(57.6, 2);
+    expect(ledger[1].feedName).toBe("Barley");
+    expect(ledger[1].qtyLb).toBe(100);
+    expect(ledger[1].amount).toBeCloseTo(28, 2);
   });
 });

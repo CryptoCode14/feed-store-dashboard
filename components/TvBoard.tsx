@@ -16,7 +16,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useStore } from "../lib/store";
 import { playChime, stopChime, unlockChime } from "../lib/chime";
-import { Order, orderCost, money, isMissed, newlyMissed, boardStatus, aggregateByFeed, type PerFeedAmount } from "../lib/data";
+import { Order, orderCost, money, isMissed, newlyMissed, boardStatus, aggregateByFeed, displayLines, type PerFeedAmount } from "../lib/data";
 import { Truck } from "lucide-react";
 
 const GRID_SLOTS = 12; // 4 columns x 3 rows of open tickets
@@ -196,7 +196,7 @@ export default function TvBoard() {
   const BOX_LINES = gridRows === 3 ? 22 : 11;
   const budgetDone = () => {
     const maxEntries = gridRows === 3 ? 4 : 2;
-    const entryLines = (o: Order) => 3 + o.lines.length;
+    const entryLines = (o: Order) => 3 + displayLines(o).length;
     const ledgerCost = (rows: number, rollup: boolean) => 1 + rows + (rollup ? 1 : 0);
     for (let n = Math.min(doneOrders.length, maxEntries); n >= 1; n--) {
       const entries = doneOrders.slice(0, n);
@@ -238,9 +238,11 @@ export default function TvBoard() {
   // Per-feed only (Westin 00:21 MST, §26): pounds across feeds are
   // never added up — no "Total 400 lbs" suffix. Each feed is priced
   // on its own, so a summed poundage would be a wrong ring-up number.
+  // Pass 51 (§66): displayLines — a weighed ticket shows what was
+  // actually weighed, an unweighed one what was ordered.
   const feedLines = (o: Order) => (
     <>
-      {o.lines.map((l) => (
+      {displayLines(o).map((l) => (
         <div key={l.feedName}>
           <span style={{ whiteSpace: "nowrap" }}>
             {l.qtyLb} lbs {l.feedName}
@@ -449,9 +451,14 @@ export default function TvBoard() {
                   <div className="font-bold leading-tight" style={{ fontSize: 22 }}>{customerLabel(o)}</div>
                   {/* Pass 14 (§29): one feed per line here too — the
                       joined "·" string could split a quantity from its
-                      feed name mid-phrase on a multi-feed done order. */}
+                      feed name mid-phrase on a multi-feed done order.
+                      Pass 51 (§66): displayLines — a done order that
+                      was weighed rings up on what was actually weighed,
+                      so the entry, the "Today so far" total, and the
+                      ledger (all orderCost / aggregateByFeed, same
+                      source) agree to the cent. */}
                   <div style={{ fontSize: 18, color: "var(--color-ink-soft)", marginTop: 2 }}>
-                    {o.lines.map((l) => (
+                    {displayLines(o).map((l) => (
                       <div key={l.feedName}>
                         <span style={{ whiteSpace: "nowrap" }}>
                           {l.qtyLb} lbs {l.feedName}

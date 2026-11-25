@@ -6,6 +6,8 @@ import {
   INITIAL_ORDERS,
   INITIAL_SCHEDULED,
   PLACEHOLDER_FEEDS,
+  feedName,
+  feedPrice,
   Order,
   ScheduledOrder,
   Settings,
@@ -376,21 +378,80 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           prev.map((f) => (f.feedNumber === feedNumber ? { ...f, pricePerLb } : f))
         ),
       /** Back/Pi sync layer calls this when a weigh result arrives.
-       * The Pi only knows the customer number, not an order id, so the
-       * capture is matched to the single most recent non-done order for
-       * that customer (first in array order; addOrder prepends). That is
-       * a heuristic: a customer with two open orders can be matched to
-       * the wrong one, and the notification card is the record of truth
-       * for what was actually weighed. Only that one order is touched,
-       * and only its totals: ordered lines are NEVER replaced, so the
-       * ordered qty survives the weigh-in (replacing lines was a bug:
-       * it lost the ordered qty and overwrote every order for the
-       * customer with the same captured lines). Read the target from
-       * ordersRef, not the memo closure's `orders`: a handler captured
-       * before a re-render would otherwise match against stale orders
-       * and update the wrong one (caught by the ord-16b test). */
+       * MATCHING RULE (Pass 51, §66 — Westin's decision): the capture
+       * is attached to the ORDER itself, as capturedLines, so TV,
+       * phone, Done totals, and the per-feed ledger all read the same
+       * captured-vs-ordered decision through displayLines (lib/data.ts)
+       * instead of each surface re-deriving it. The Pi only knows the
+       * customer number, not an order id, so the match is: among the
+       * customer's non-done orders (most recent first — addOrder
+       * prepends), the first whose ordered lines contain at least one
+       * of the captured feeds wins. That feed-overlap check is the
+       * strengthening over plain most-recent: a customer with two open
+       * orders (recent: Cracked Corn, older: Barley) whose Barley is
+       * weighed must land on the Barley order, not the recent one.
+       * If NO open order for the customer contains any captured feed
+       * (a feed weighed that was never ordered — a substitution, or
+       * an order taken by phone and never entered), the capture
+       * attaches to NO order at all: the notification below is still
+       * recorded, the front banner still rings it up, and no real
+       * order gets a feed it never ordered on its ticket (GLM 5.3
+       * dissent, adopted — the first version fell back to the most
+       * recent order, which would have mis-priced a real order).
+       * A second capture for the same order REPLACES its capturedLines
+       * (a re-weigh corrects the last weigh; merging would
+       * double-count the same feed). An empty capture attaches
+       * nothing and leaves an existing capture in place. A capture
+       * with no open order for the customer touches no order at all —
+       * but the notification below is still recorded, so the weigh is
+       * never lost. LIMIT, stated plainly:
+       * when two open orders for one customer contain the SAME feed,
+       * the most recent one wins and the older one can still be
+       * mis-matched; the Pi carries no order id, so no rule in this
+       * codebase can tell them apart. Ordered lines are NEVER
+       * replaced, so the ordered qty survives the weigh-in (replacing
+       * lines was a bug: it lost the ordered qty and overwrote every
+       * order for the customer with the same captured lines). Read the
+       * target from ordersRef, not the memo closure's `orders`: a
+       * handler captured before a re-render would otherwise match
+       * against stale orders and update the wrong one (caught by the
+       * ord-16b test). */
       receiveWeighResult: (customerNumber, lines) => {
-        const target = ordersRef.current.find((o) => o.customerNumber === customerNumber && o.status !== "done");
+        const candidates = ordersRef.current.filter(
+          (o) => o.customerNumber === customerNumber && o.status !== "done"
+        );
+        // Feed-overlap only — there is NO most-recent fallback (Pass 51,
+        // §66, GLM 5.3 dissent adopted): if no open order for the
+        // customer contains any captured feed, the capture attaches to
+        // NO order. Attaching it to the most recent order anyway would
+        // put a feed the customer never ordered onto a real order's
+        // ticket and ring-up — a wrong dollar amount on a real order.
+        // The capture is not lost: the notification below is still
+        // recorded, the front banner still rings it up (the front is
+        // where ring-up happens), and the Weigh-ins tab keeps the
+        // record. The usual cause is an order taken verbally and never
+        // entered, or a wrong customer number keyed at the scale.
+        const target =
+          candidates.find((o) =>
+            o.lines.some((l) => lines.some((c) => c.feedNumber === l.feedNumber))
+          );
+        // Captured lines, priced at the order's own line price for
+        // that feed (§37: a price edit never re-prices an existing
+        // order or capture). A feed weighed that is not on the order
+        // has no order-time price, so it takes the current list price
+        // — the only honest source — and the notification still names
+        // exactly what was weighed.
+        const capturedLines =
+          target && lines.length > 0
+            ? lines.map((c) => ({
+                feedNumber: c.feedNumber,
+                feedName: feedName(c.feedNumber),
+                qtyLb: c.netLb,
+                pricePerLb:
+                  target.lines.find((l) => l.feedNumber === c.feedNumber)?.pricePerLb ??
+                  feedPrice(c.feedNumber),
+              }))
+            : undefined;
         if (target) {
           // Pass 38 (§53): the capture IS the on-the-scale signal
           // (§25.2) — the barrel is on the scale in the back — so an
@@ -413,6 +474,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               return {
                 ...o,
                 ...(o.status === "incoming" && lines.length > 0 ? { status: "weighing" as const } : {}),
+                ...(capturedLines ? { capturedLines } : {}),
                 tareLb: lines.length > 0 ? lines[0].fullWeightLb - lines[0].netLb : o.tareLb,
                 fullWeightLb: lines.length > 0 ? lines[lines.length - 1].fullWeightLb : o.fullWeightLb,
                 netLb: lines.reduce((s, l) => s + l.netLb, 0),
