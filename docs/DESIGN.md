@@ -3555,3 +3555,7 @@ Second call returned all six lines as FLAG (i.e. the model agrees the docs are s
 - Banner priority for re-weighs (§68.6): a re-weigh that is not among the two newest arrivals gets no banner — the Weigh-ins tab/badge carries it. Design call for Westin, not a bug fix.
 - Known limitation, NOT fixed (out of scope — needs the live Pi-to-front sync, §47): a bot capture still creates no front order. The delivery flag survives inside the bot's own world (reply + SQLite + /board); the front only learns of a delivery when the order is entered there.
 - Audit-process note for the next docs pass: gate counts drift almost every pass (D1 is the third stale-counts fix), so the next audit should re-run the gates first and re-date the counts, the way this pass did — and the palette lock now covers delivery-wash, so a future token addition needs its SHIPPED_PALETTE row in the same pass that ships it.
+
+### 92.7 Push record
+
+- Work commit `4dbf5e8` merged dashboard-v2 INTO main as `c165157`, pushed to origin 2026-11-25 ~20:40 UTC. Verified on origin: main `c165157`; dashboard-v2 is this record commit.
