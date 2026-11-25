@@ -358,7 +358,22 @@ export default function FrontApp() {
       )}
 
       <main className="max-w-[1180px] mx-auto" style={{ padding: 12 }}>
-        <nav className="seg" aria-label="Front counter sections" style={{ display: "flex", gap: 4, flexWrap: "wrap", background: "transparent", border: "none", padding: 0, marginBottom: 12 }}>
+        {/* Pass 26 (§41): the tab row is position:sticky, top 0. It used
+            to be in-flow below the banners, and that broke the Pass 25
+            remembered-offset fix on a long list: to tap a tab from the
+            bottom of a 4200px Weigh-ins list the clerk had to scroll up
+            first, and that scroll overwrote the remembered offset at tap
+            time, so returning landed at 167 (where the row became
+            reachable) instead of the bottom (3402). Sticky keeps the tap
+            from needing a scroll at all, so the offset saved on switch is
+            the reading position — the same reason the phone's bottom nav
+            is fixed. This is not the Pass 18 banner mistake: the banners
+            were 517px of pinned maroon covering the form; this is 60px
+            of chrome, and sticky (unlike fixed) keeps its in-flow space,
+            so nothing is overlaid. Opaque paper background so list text
+            never shows through while it is stuck; at rest it sits on the
+            same paper, so it looks unchanged. */}
+        <nav className="seg" aria-label="Front counter sections" style={{ display: "flex", gap: 4, flexWrap: "wrap", background: "var(--color-paper)", border: "none", padding: 0, marginBottom: 12, position: "sticky", top: 0, zIndex: 10 }}>
           {["orders", "scheduled", "weighins", "settings"].map((key) => {
             const active = activeSection === key;
             const labels: Record<string, string> = { orders: "New order", scheduled: "Scheduled", weighins: "Weigh-ins", settings: "Settings" };

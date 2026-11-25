@@ -355,9 +355,16 @@ describe("Front tabs: bare pill row, no container box", () => {
     // Pass 9 (DESIGN.md 20.3 F3): the segmented-control box was the AI
     // tell in a new place. Tabs are plain text on white; only the active
     // tab is a solid maroon pill.
+    // Pass 26 (§41): the background is now var(--color-paper), not
+    // transparent — the row is sticky, and list text would show through
+    // a transparent row while it is stuck. Paper IS the page
+    // background, so at rest it still reads as plain text on white;
+    // the "no container box" rule is about bone, not about paper.
+    // Updated with the reason recorded, not silently.
     renderApp();
     const nav = screen.getByRole("navigation", { name: /Front counter sections/i });
-    expect(nav.style.backgroundColor).toBe("transparent");
+    expect(nav.style.background).toBe("var(--color-paper)");
+    expect(nav.style.background).not.toContain("bone");
     expect(nav.style.borderStyle).toBe("none");
     const active = screen.getByRole("button", { name: /New order/i });
     expect(active.className).toContain("active");
@@ -544,6 +551,28 @@ describe("Pass 18 (§33): weigh banners scroll away, they never pin over the for
     const stack = (document.querySelector(".weigh-arrive") as HTMLElement).parentElement!;
     expect(stack.style.position).not.toBe("sticky");
     expect(stack.style.position).toBe("");
+  });
+});
+
+describe("Pass 26 (§41): front tab row sticks, so the remembered offset is the reading position", () => {
+  it("the section nav is sticky top 0 on opaque paper", () => {
+    // Pass 25 (§40) made each front section remember its scroll offset,
+    // but the tab row was in-flow below the banners: from the bottom of
+    // a 4200px Weigh-ins list the clerk had to scroll up to reach it,
+    // and that scroll overwrote the remembered offset at tap time, so
+    // returning landed at 167 instead of 3402 (proved with a scrollTo
+    // interceptor in the real browser). Sticky keeps the tap from
+    // needing a scroll, so the saved offset is the reading position.
+    // jsdom has no layout, so this asserts the locked properties
+    // directly; the real-browser e2e proves the round trip. The
+    // background must be opaque paper, not transparent, or list text
+    // shows through while the row is stuck.
+    renderApp();
+    const nav = screen.getByRole("navigation", { name: "Front counter sections" });
+    expect(nav.style.position).toBe("sticky");
+    expect(nav.style.top).toBe("0px");
+    expect(nav.style.background).toBe("var(--color-paper)");
+    expect(nav.style.zIndex).toBe("10");
   });
 });
 

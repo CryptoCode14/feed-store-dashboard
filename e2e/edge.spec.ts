@@ -121,3 +121,97 @@ test("phone tab switch opens Past at the newest order and restores the Orders po
   const backY = await page.evaluate(() => window.scrollY);
   expect(Math.abs(backY - ordersY)).toBeLessThan(60);
 });
+
+test("front Weigh-ins at the 20 cap: 20 cards, exact summary, sticky tabs return to the bottom", async ({ page }) => {
+  // Pass 26 (§41). The Weigh-ins long list at the prune cap, seeded via
+  // localStorage. Customer numbers only, feeds only from the placeholder
+  // list — no invented feed names, no fake person names. Orders carry
+  // netLb exactly as receiveWeighResult writes it, so the per-card
+  // "ordered X lbs" annotations match the captures.
+  const feeds = [
+    { feedNumber: 7, feedName: "Cracked Corn", pricePerLb: 0.32 },
+    { feedNumber: 8, feedName: "Barley", pricePerLb: 0.28 },
+    { feedNumber: 9, feedName: "Layer Pellets", pricePerLb: 0.41 },
+    { feedNumber: 10, feedName: "Sweet Feed", pricePerLb: 0.36 },
+    { feedNumber: 11, feedName: "Alfalfa Pellets", pricePerLb: 0.3 },
+  ];
+  const now = Date.now();
+  const notifs = [];
+  for (let i = 0; i < 20; i++) {
+    const num = 24 + i;
+    const net = 100 + (i % 5) * 30;
+    const f1 = feeds[i % feeds.length].feedNumber;
+    const lines = [{ feedNumber: f1, fullWeightLb: net + 210, netLb: net }];
+    if (i % 4 === 3) lines.push({ feedNumber: feeds[(i + 2) % feeds.length].feedNumber, fullWeightLb: 80 + 210, netLb: 80 });
+    notifs.push({ id: `n${num}`, customerNumber: num, lines, receivedAt: now - (200 - i * 10) * 60000 });
+  }
+  const line = (feedNumber: number, qtyLb: number) => {
+    const f = feeds.find((x) => x.feedNumber === feedNumber)!;
+    return { feedNumber, feedName: f.feedName, qtyLb, pricePerLb: f.pricePerLb };
+  };
+  const orders = [
+    ...notifs.map((n, i) => ({
+      id: `ord-${n.customerNumber}`,
+      customerNumber: n.customerNumber,
+      customerName: `Customer ${n.customerNumber}`,
+      lines: n.lines.map((l) => line(l.feedNumber, l.netLb)),
+      status: "incoming",
+      delivery: false,
+      scheduled: false,
+      ageMin: 200 - i * 10,
+      acknowledged: true,
+      netLb: n.lines.reduce((s, l) => s + l.netLb, 0),
+      tareLb: 210,
+      fullWeightLb: n.lines[n.lines.length - 1].fullWeightLb,
+    })),
+    { id: "ord-44", customerNumber: 44, customerName: "Customer 44", lines: [line(7, 150)], status: "incoming", delivery: false, scheduled: false, ageMin: 5, acknowledged: true },
+    { id: "ord-45", customerNumber: 45, customerName: "Customer 45", lines: [line(9, 90)], status: "incoming", delivery: false, scheduled: false, ageMin: 2, acknowledged: true },
+    { id: "ord-46", customerNumber: 46, customerName: "Customer 46", lines: [line(8, 240)], status: "incoming", delivery: false, scheduled: false, ageMin: 33, acknowledged: true, netLb: 240 },
+  ];
+  const seed = JSON.stringify({
+    orders,
+    scheduled: [],
+    settings: { role: "front", tuesdayShowTime: "8:00 AM", soundOn: false, voiceEndpoint: "" },
+    feeds,
+    lastDone: null,
+    lastDoneStatus: null,
+    notifications: notifs,
+    lastWeighInsReadAt: 0,
+  });
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await page.addInitScript((s) => localStorage.setItem("feedstore-v2-state-v1", s), seed);
+  await page.goto("/?role=front");
+  await page.waitForTimeout(500);
+  for (let i = 0; i < 2; i++) {
+    const btn = page.getByRole("button", { name: "Dismiss notification" }).first();
+    if (await btn.count()) await btn.click();
+    await page.waitForTimeout(200);
+  }
+  await page.getByRole("button", { name: /^Weigh-ins/ }).click();
+  await page.waitForTimeout(500);
+  // All 20 render, newest first; the summary strip is exact — 20 weighed,
+  // 25 feed lines, $1207.20 to ring up (the independent sum of the seed).
+  const cards = page.locator("[data-testid^='weighed-card-']");
+  await expect(cards).toHaveCount(20);
+  await expect(cards.first()).toContainText("Customer 43");
+  await expect(cards.last()).toContainText("Customer 24");
+  const strip = await page.evaluate(
+    () => document.body.innerText.match(/Weighed today\s*(\d+)\s*Feed lines weighed\s*(\d+)\s*To ring up\s*(\$[\d.]+)/)?.slice(1)
+  );
+  expect(strip).toEqual(["20", "25", "$1207.20"]);
+  // Scroll to the bottom: the tab row pins at the viewport top, so the
+  // switch back needs no scroll-up and the remembered offset is the
+  // reading position — before the fix the return landed at 167.
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await page.waitForTimeout(300);
+  const bottomY = await page.evaluate(() => window.scrollY);
+  expect(bottomY).toBeGreaterThan(3000);
+  const navBox = await page.getByRole("navigation", { name: "Front counter sections" }).boundingBox();
+  expect(navBox?.y).toBe(0);
+  await page.getByRole("button", { name: "New order" }).click();
+  await page.waitForTimeout(300);
+  await page.getByRole("button", { name: /^Weigh-ins/ }).click();
+  await page.waitForTimeout(300);
+  const backY = await page.evaluate(() => window.scrollY);
+  expect(Math.abs(backY - bottomY)).toBeLessThan(60);
+});

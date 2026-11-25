@@ -199,3 +199,26 @@ describe("no assignment (DESIGN.md §25): done is the only action, first done wi
     expect(getStore().orders.find((o) => o.id === id)!.status).not.toBe("done");
   });
 });
+
+describe("weigh notifications prune at 20 (Pass 26, §41)", () => {
+  it("the 21st weigh-in drops the oldest, never a newer one", () => {
+    // pruneNotifications keeps today only, oldest first, at most the last
+    // 20 — the Weigh-ins tab's cap. The tab itself was verified at 20 in
+    // the real browser (seed26); this proves the store drops the right
+    // end when the 21st arrives, so the tab can never show 21 cards.
+    for (let i = 0; i < 21; i++) {
+      const n = 24 + i;
+      // Re-fetch each time: the memoised store value is stale after the
+      // first update, and the loop must prove 21 live arrivals, not 21
+      // replays of the first closure.
+      act(() =>
+        getStore().receiveWeighResult(n, [{ feedNumber: 7, fullWeightLb: 310, netLb: 100 }])
+      );
+    }
+    const notes = getStore().notifications;
+    expect(notes).toHaveLength(20);
+    expect(notes.map((n) => n.customerNumber)).not.toContain(24);
+    expect(notes[0].customerNumber).toBe(25);
+    expect(notes[notes.length - 1].customerNumber).toBe(44);
+  });
+});
