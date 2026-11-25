@@ -58,7 +58,7 @@ describe("role switch: the saved notice survives the switch (Pass 27, §42)", ()
     renderHome();
     fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
     fireEvent.click(screen.getByRole("button", { name: /TV board/i }));
-    fireEvent.click(screen.getByRole("button", { name: /Tap again to confirm/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Tap again/i }));
     // The new screen is up (TV board), and the notice is on it. The
     // notice text itself is the assertion — getByRole("status") would
     // match the TV's own status regions too (Online indicator, header

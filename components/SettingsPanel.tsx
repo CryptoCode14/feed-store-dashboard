@@ -211,8 +211,16 @@ export default function SettingsPanel() {
                       active role armed silently — the button kept its
                       label and the only clue was the helper line below.
                       A second tap confirms (a no-op role change plus
-                      the saved notice), so showing the label is safe. */}
-                  {armed ? "Tap again to confirm" : config.label}
+                      the saved notice), so showing the label is safe.
+                      Pass 70 (§85): the label was "Tap again to
+                      confirm" — at 390px it wrapped to 4 lines in
+                      the fixed 56px button and clipped to "again /
+                      to" (the outer words fell outside the pill,
+                      white on white). "Tap again" fits everywhere —
+                      one line at 1180/1920, two at most at 390 —
+                      and the armed helper line below already says
+                      the rest. */}
+                  {armed ? "Tap again" : config.label}
                 </span>
               </button>
             );

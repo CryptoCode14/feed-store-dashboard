@@ -256,10 +256,10 @@ test("switching one tab's role leaves the other tabs' screens alone; toast shows
   await openSettings(page);
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.getByRole("button", { name: "TV board" }).click();
-  await expect(page.getByRole("button", { name: "Tap again to confirm" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Tap again" })).toBeVisible();
   // The arm alone switches nothing.
   await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
-  await page.getByRole("button", { name: "Tap again to confirm" }).click();
+  await page.getByRole("button", { name: "Tap again" }).click();
   await expect(page.getByText("ORDERS TODAY")).toBeVisible();
   // The toast is on the new TV screen, one line, inside the viewport.
   const tvToast = page.getByText("Saved — this device is now the TV board.");
@@ -280,7 +280,7 @@ test("switching one tab's role leaves the other tabs' screens alone; toast shows
   await page.setViewportSize({ width: 390, height: 844 });
   await openSettings(page);
   await page.getByRole("button", { name: "Phone remote" }).click();
-  await page.getByRole("button", { name: "Tap again to confirm" }).click();
+  await page.getByRole("button", { name: "Tap again" }).click();
   await expect(page.getByText("PHONE REMOTE", { exact: true })).toBeVisible();
   const phoneToast = page.getByText("Saved — this device is now the Phone remote.");
   await expect(phoneToast).toBeVisible();
