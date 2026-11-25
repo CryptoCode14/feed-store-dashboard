@@ -2518,3 +2518,58 @@ New file `tests/test_bot_flow.py`: 14 tests driving `run_parse_flow` directly wi
 
 
 - PUSHED TO MAIN: save point at this pass. dashboard-v2 `e67e0d3` ("Pass 61: Telegram bot multi-turn flow tests (14 new) — fix word answers to the ambiguity question looping forever; fresh-eyes sweep clean"), merged to main as `5e6dd64` ("Merge dashboard-v2 into main (save point, Pass 61)"), pushed 2026-11-25 ~16:59 UTC via gh HTTPS as CryptoCode14. Verified on origin: main `5e6dd64`, dashboard-v2 `e67e0d3`. The push carries the §76 record, the bot.py word-answer ambiguity fix with 14 regression tests, and the fresh-eyes sweep (clean). Work continues on dashboard-v2; push again at the next green checkpoint. The :4173 server is the plain `python3 -m http.server 4173 -d out` (PID 1793), still alive at pass end, serving the rebuilt `out/`.
+
+## 77. Pass 62 — `handle_voice` failure-path tests + differential corpus extension + fresh-eyes sweep (2026-11-25, overnight)
+
+### 77.1 Job 1 — `handle_voice` failure paths: 2 real defects found and fixed, rest reviewed-and-locked
+
+New file `tests/test_bot_voice.py`: 14 tests driving `handle_voice` directly with minimal fakes (a `_FakeBot` for `send_chat_action`, a `_FakeVoice` whose `get_file` returns a `_FakeTgFile`, a fake `faster_whisper` module injected in `sys.modules` so no model is ever loaded, ffmpeg faked via `mock.patch` on `subprocess.run` to touch the wav), temp DB per test, no token, no Telegram network, no services started. A scratch probe (`/tmp/probe62.py`, deleted) drove all paths first; every listed path behaved correctly except the two below.
+
+**Reviewed and locked (already correct — tests, not fixes).** Each asserts the exact plain-words reply, no raise out of the handler, and nothing saved (captures 0, last_weight 0): `get_file` raising → the shared voice-service sentence; download failure (the Pass 42 fix, still holding) → same sentence; ffmpeg raising → same sentence; faster-whisper missing (the real env here: not installed; `sys.modules["faster_whisper"] = None` makes the lazy import raise `ImportError`) → same sentence; transcription raising → same sentence; empty transcript → "I didn't catch anything in that voice note…"; a transcript that parses to nothing ("banana") → "Which customer?" with `awaiting` customer; a transcript that parses but names no customer and has no pending flow ("tare", "full weight") → "Which customer?". Success control: "16 7 tare" saves the tare and replies "Tare saved…". The Pass 61 fix through the voice path it matters most on: "customer sixteen" → ambiguous question, then a spoken word answer "sixty" resolves to customer 60 and asks "Tare or full weight?" (never digits). Disallowed chat locked: no reply, no `send_chat_action`, nothing saved.
+
+**Defect fixed — `send_chat_action` failure raised out of the handler with no reply (§77.1.1).** The typing indicator is the first call in `handle_voice` and had no guard: a network failure there propagated the exception before any reply, the same class as the Pass 42 download bug. Fix: wrap it in try/except, log, and continue — the indicator is cosmetic, the voice flow must still run. Regression test: `fail_action=True` with a good "16 7 tare" transcript still completes ("Tare saved…", last_weight row written).
+
+**Defect fixed — a `run_parse_flow` failure after a good transcript raised out of the handler with no reply (§77.1.2).** Probed with a dead DB path (`FEEDSTORE_DB` in a nonexistent directory): transcript "16 7 tare", scale answering, `sqlite3.connect` raises `OperationalError`, no reply. Fix: wrap the `run_parse_flow` call in try/except with the plain-words reply "Something went wrong saving that order. Type it instead — it works the same way." (distinct wording on purpose: the voice service worked fine, the save failed). Regression test asserts the exact reply. Partial-state note: the failure in the test happens at connect, before any write; for a mid-transaction failure the sqlite `with` block rolls back on close, and `pending` was already popped, matching the completed-order state.
+
+**`/api/voice` endpoint case — mapped to the code that actually serves it (§77.1.3).** `bot.py` `handle_voice` never calls `/api/voice`; it transcribes locally (ffmpeg + faster-whisper), so the task's "endpoint unreachable / non-200 / 503 (no ffmpeg/whisper)" case is the bot's local ffmpeg/whisper steps, covered by the tests above. The endpoint itself lives in `pi/local_api.py` and the front calls it (`lib/voice.ts` `startRecording` throws plain words on non-ok). Its failure behavior is now locked too: 3 new tests in `tests/test_local_api.py` against the real Handler on an ephemeral port — a garbage multipart clip → 503 with "Type the order instead" and no traceback (ffmpeg chokes on the bytes before whisper is reached, so the 503 holds whether or not faster-whisper is installed), non-multipart → 400, no token → 401.
+
+**GLM 5.3 review (one short prompt) — all four caveats checked, none are holes.** (a) "Later steps could still raise" — misreads the order: `send_chat_action` is first, and every later step already has its own guard, each now tested. (b) "Fake whisper may not exercise the real import path" — the code's lazy import is exactly `from faster_whisper import WhisperModel`, so the fake goes through the real statement; the "missing" test mirrors the true environment (faster-whisper genuinely absent here). (c) "patching subprocess.run misses Popen/shell" — grep: the only subprocess call in `bot.py` and `local_api.py` is `subprocess.run`. (d) "Fix tests may pass even if reverted" — both assert exact reply text plus DB state, and both error (raise) on revert, not pass.
+
+**Differential parser corpus — extended 30 → 42 inputs, 42/42 match.** Scratch scripts (`diff_py.py`, `diff_ts.mts`, deleted after the run) ran the same corpus through `telegram/parser.py` and `lib/voice.ts`, comparing customer/feed/quantity/action/delivery/question/ambiguous/ambiguous-field after normalizing the one known cosmetic difference (Python "Did you say sixteen or sixty?" vs TS "sixteen or sixty"). New cases from the Pass 61 flow: bare "sixty seven", "sixty"/"sixteen" as feed answers ("feed sixty", "feed sixteen"), "feed sixty seven", bare "tare"/"full"/"full weight" as action answers, "customer sixty seven", ambiguous feed words ("feed seventy", "feed seventeen"), "sixty seven capture", "customer 16 feed 7 sixty pounds". Zero mismatches. Notable agreed behaviors (identical on both sides, not drift): bare "sixty seven" raises no ambiguous flag (the bare-answer rule is single words only) and asks "Which customer?"; "feed sixty seven" parses feed 60 and flags the feed ambiguity (the regex takes "sixty"); "sixty pounds" and "customer 16 feed 7 sixty pounds" raise no flag and set no quantity (quantity is digits-only).
+
+**Not fixed (out of scope, recorded).** `handle_text` calls `run_parse_flow` unguarded — the same class as §77.1.2, but the task's job is `handle_voice`; a DB failure on a typed order would still raise out of `handle_text`. Carried forward as the next test gap, not silently redesigned.
+
+### 77.2 Job 2 — fresh-eyes sweep: 7 standard shots, stamp 202611251702, read by eye
+
+- `tv-202611251702.png` (1920x1080), `front-202611251702.png` (1180x820), `front-weigh-202611251702.png` (1180x820), `phone-202611251702.png` (390x844), `front-weighins-202611251702.png` (1180x820), `front-settings-202611251702.png` (1180x820), `phone-past-202611251702.png` (390x844). Pixel sizes verified with `file` before reading. Shot files KEPT.
+- TV: clean. 5 tickets + Done column, counts (TO PULL 5, NEW 1, READY 1, ON THE SCALE 1, MISSED 1, DONE 2), Done ledger ($50.40, $36.90, 2 done · $87.30 rung up, per-feed Barley 180 lbs · $50.40 / Layer Pellets 90 lbs · $36.90), footer "(970) 874-7689 · 551 W 5th St, Delta, CO · © 2026 West Slope Farm & Ranch Delta · Developed by Kropf Technologies". No left borders, no top rules. The white gap below "All caught up for now" is the ruled-out §28 nit.
+- Front: clean. Form fits at 820/820 with Send order visible; rail shows top 3; footer correct with Privacy link.
+- Front-weigh: banner is three zones, per-feed pounds and dollars exact (Cracked Corn 130 lbs $41.60, Barley 145 lbs $40.60, Layer Pellets 125 lbs $51.25, RING UP $133.45 = sum, verified by eye). Weigh-ins badge 1.
+- Phone: summary (5 TO PULL, 2 DONE, oldest 31 min), waiting list with per-feed amounts and Mark done buttons. Customer 16's card starts below the fold — normal scroll, not missing.
+- Front-weighins: summary strip (1 weighed today, 3 feed lines, $133.45), Customer 16 with Full/Net per feed and "Tare (empty barrel): 210 lbs", "Weighed earlier" (S. Patel #19), "Still waiting (3)". Counts reconcile: 1 today + 1 earlier + 3 waiting = 5 open.
+- Front-settings: summary chips, This device role picker, Tuesday deliveries, Feed list and prices — all clean, no AI tells.
+- Phone-past: "2 done · $87.30 rung up", per-feed ledger, both done entries with Bring back.
+- No app defects found in the sweep; no front code changed this pass. The only code change is the two `bot.py` guards (§77.1.1, §77.1.2) plus the new test files.
+
+### 77.3 Gates (dashboard-v2, all green)
+
+| Gate | Result |
+|---|---|
+| Build (routes /, /_not-found, /privacy) | pass, First Load 151 kB |
+| vitest (10 files) | 171/171 |
+| tsc | exit 0 |
+| voice-parser (`node --test`) | 18/18 |
+| Python (`unittest discover -s tests`) | 77/77 (60 + 14 new voice + 3 new /api/voice) |
+| Playwright | 19/19 (52.8s) |
+| Differential parser test (42 inputs, py vs ts) | 42/42 match |
+
+`:4173` verified 200 before shooting (plain `python3 -m http.server 4173 -d out`, PID 1793, still alive from Pass 60, serving the rebuilt `out/`). Rebuild was fresh (`npm run build`, routes /, /_not-found, /privacy, First Load 151 kB). Scratch probe/diff scripts (`/tmp/probe62.py`, `diff_py.py`, `diff_ts.mts`) deleted before committing; shots kept.
+
+### 77.4 Open items carried forward, unchanged
+
+- §67.4 pending-line question, §66.2 residual risk, §67.3 strip limit, §68.6 banner priority, §55.3 frozen-tab catch-up, `reloadOnOnline`/precache `/` rejections, §47 closure: all unchanged, none touched.
+- Newly noted (not fixed): `handle_text` calls `run_parse_flow` unguarded — same class as §77.1.2, next test gap.
+- Remaining nits (recorded, not blocking): front rail under a MISSED status still says "waiting 22 min" (§66.7); 5-line form boundary (§46 ruling); Done-column empty bottom at 0 done (§29 ruling); ~230px white paper on a 5-order queue (§28 lock).
+
+
+- PUSHED TO MAIN: save point at this pass. dashboard-v2 `fb2432b` ("Pass 62: handle_voice failure-path tests (17 new) — fix send_chat_action and run_parse_flow raising with no reply; differential parser corpus 42/42; fresh-eyes sweep clean"), merged to main as `b03a9d6` ("Merge dashboard-v2 into main (save point, Pass 62)"), pushed 2026-11-25 ~17:04 UTC via gh HTTPS as CryptoCode14. Verified on origin: main `b03a9d6`, dashboard-v2 `fb2432b`. The push carries the §77 record, the two bot.py voice guards with 14 regression tests, 3 /api/voice endpoint tests, and the fresh-eyes sweep (clean). Work continues on dashboard-v2; push again at the next green checkpoint. The :4173 server is the plain `python3 -m http.server 4173 -d out` (PID 1793), still alive at pass end, serving the rebuilt `out/`.
