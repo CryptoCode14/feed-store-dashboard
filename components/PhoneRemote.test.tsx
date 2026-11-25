@@ -237,6 +237,31 @@ describe("Per-feed ring-up on the phone (DESIGN.md §26)", () => {
     expect(screen.getByText("On the scale")).toBeInTheDocument();
   });
 
+  it("an aged weighing order reads Missed, not On the scale (Pass 29, §44)", () => {
+    // Pass 14 (§29) precedence is READY, then MISSED, then ON THE
+    // SCALE: a weighing order past 15 min has waited too long even at
+    // the scale, so MISSED wins and the scale tag must not appear.
+    // The Pass 29 browser probe (Old Scale, weighing, 55 min) showed
+    // Missed only; this locks it so a future reorder of the
+    // boardStatus branches cannot silently resurrect the tag.
+    const aged = INITIAL_ORDERS.map((o) =>
+      o.id === "ord-16" ? { ...o, ageMin: 55 } : o
+    );
+    localStorage.setItem(
+      LS_KEY,
+      JSON.stringify({ orders: aged, scheduled: [], settings: DEFAULT_SETTINGS, feeds: PLACEHOLDER_FEEDS, lastDone: null, lastDoneStatus: null, notifications: [] })
+    );
+    render(
+      <StoreProvider>
+        <PhoneRemote />
+      </StoreProvider>
+    );
+    const card = screen.getByText("Customer 16").closest("article")!;
+    expect(within(card).getByText("Missed")).toBeInTheDocument();
+    expect(within(card).queryByText("On the scale")).toBeNull();
+    expect(screen.queryByText("On the scale")).toBeNull();
+  });
+
   it("single-feed card prints its amount once — the per-feed line is the total", () => {
     // §26 re-review: A. Garcia has one feed, 200 lbs Cracked Corn at
     // $0.32 = $64.00. Printing it again as a total line repeats the
