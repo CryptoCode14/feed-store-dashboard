@@ -13,7 +13,7 @@
 //   the overflow line) — the chime signal now lives there, not in
 //   the strip.
 // - Silent-arm (§82.5): tapping the already-active role in Settings
-//   now shows "Tap again to confirm" on the button itself.
+//   now shows "Tap again" on the button itself.
 //
 // Seed pattern (Pass 67/68, §82.3/§83.2): poll until LS_KEY exists
 // (the store's first persist flush) before overwriting, then reload.
@@ -169,16 +169,16 @@ test("TV arrival at rush announces in the footer: 13 orders + overflow line (Pas
   await expect(page.locator("section article")).toHaveCount(12);
 });
 
-test("Settings: tapping the already-active role shows Tap again to confirm (Pass 69, §84)", async ({ page }) => {
+test("Settings: tapping the already-active role shows Tap again (Pass 69, §84)", async ({ page }) => {
   await page.goto("http://localhost:4173/?role=front&section=settings");
   await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
   // Front tablet is the active role on this device; the first tap
   // arms it, and the arm must be visible on the button itself.
   await page.getByRole("button", { name: "Front tablet" }).click();
-  await expect(page.getByRole("button", { name: "Tap again to confirm" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Tap again" })).toBeVisible();
   // Second tap confirms (a no-op role change): the label goes back
   // and the saved notice appears.
-  await page.getByRole("button", { name: "Tap again to confirm" }).click();
+  await page.getByRole("button", { name: "Tap again" }).click();
   await expect(page.getByRole("button", { name: "Front tablet" })).toBeVisible();
   await expect(page.getByText("Saved — this device is now the Front tablet.")).toBeVisible();
 });

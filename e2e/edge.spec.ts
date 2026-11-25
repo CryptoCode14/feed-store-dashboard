@@ -231,7 +231,7 @@ test("role switch shows the saved notice on the new screen, then clears it", asy
   await page.goto("/?role=front&section=settings");
   await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
   await page.getByRole("button", { name: /Phone remote/ }).click();
-  await page.getByRole("button", { name: "Tap again to confirm" }).click();
+  await page.getByRole("button", { name: "Tap again" }).click();
   // The phone screen is up, and the notice is on it. Exact match:
   // the toast text ("…now the Phone remote.") also contains
   // "Phone remote", so a substring getByText would match twice

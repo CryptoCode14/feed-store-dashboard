@@ -448,8 +448,8 @@ describe("Settings: role change needs two taps", () => {
     fireEvent.click(tvButton);
     // First tap only arms: no notice emitted, button asks to confirm.
     expect(captured!.roleNotice).toBeNull();
-    expect(screen.getByRole("button", { name: /Tap again to confirm/i })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Tap again to confirm/i }));
+    expect(screen.getByRole("button", { name: /Tap again/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Tap again/i }));
     expect(captured!.settings.role).toBe("tv");
     expect(captured!.roleNotice).toMatch(/now the TV board/);
     // The panel itself renders no saved-message region at all — the
@@ -463,12 +463,12 @@ describe("Settings: role change needs two taps", () => {
     renderApp();
     fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
     fireEvent.click(screen.getByRole("button", { name: /TV board/i }));
-    expect(screen.getByRole("button", { name: /Tap again to confirm/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Tap again/i })).toBeInTheDocument();
     // 10s pass with no second tap: the arm expires, no switch happened.
     act(() => {
       vi.advanceTimersByTime(10000);
     });
-    expect(screen.queryByRole("button", { name: /Tap again to confirm/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Tap again/i })).not.toBeInTheDocument();
     expect(screen.queryByText(/now the TV board/)).not.toBeInTheDocument();
   });
 
@@ -489,8 +489,8 @@ describe("Settings: role change needs two taps", () => {
     fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
     fireEvent.click(screen.getByRole("button", { name: /Front tablet/i }));
     expect(captured!.roleNotice).toBeNull();
-    expect(screen.getByRole("button", { name: /Tap again to confirm/i })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /Tap again to confirm/i }));
+    expect(screen.getByRole("button", { name: /Tap again/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Tap again/i }));
     expect(captured!.settings.role).toBe("front");
     expect(captured!.roleNotice).toMatch(/now the Front tablet/);
   });
@@ -624,7 +624,7 @@ describe("Settings: saved notice lives in the store, not the panel (Pass 27, §4
     // header's connection dot now carries role="status" too.
     expect(screen.queryByText(/Saved —/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /TV board/i }));
-    fireEvent.click(screen.getByRole("button", { name: /Tap again to confirm/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Tap again/i }));
     expect(screen.queryByText(/Saved —/)).toBeNull();
     expect(captured!.roleNotice).toMatch(/now the TV board/);
   });
