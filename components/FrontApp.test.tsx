@@ -89,10 +89,24 @@ describe("Weigh banner: per-feed pounds and dollars, never a summed poundage (DE
 
 describe("Next-up rail: waiting time never wraps mid-phrase", () => {
   it("puts 'waiting N min' on its own nowrap line in the 340px rail", () => {
+    // Pass 15 (§30): this used to assert "waiting 31 min" — but 31 min
+    // belongs to S. Patel, who is READY, and the age line no longer
+    // says "waiting" under a READY word (it contradicts it). L. Chen
+    // is the waiting row now: "waiting 14 min", still nowrap.
     renderApp();
-    const waiting = screen.getByText(/waiting 31 min/);
+    const waiting = screen.getByText(/waiting 14 min/);
     expect(waiting).toBeInTheDocument();
     expect(waiting.style.whiteSpace).toBe("nowrap");
+  });
+
+  it("says 'on the board N min', not 'waiting N min', under a READY word", () => {
+    // Pass 15 (§30): the rail showed READY in green at the top of the
+    // row and "waiting 31 min" at the bottom of the same row. A clerk
+    // reading it sees a contradiction: is it ready or waiting? The
+    // verb follows the status now.
+    renderApp();
+    expect(screen.getByText(/on the board 31 min/)).toBeInTheDocument();
+    expect(screen.queryByText(/waiting 31 min/)).toBeNull();
   });
 });
 
@@ -230,6 +244,90 @@ describe("Weigh-ins tab: events first, waiting after", () => {
     // Orders with no capture and not done: still waiting.
     expect(screen.getByText(/Still waiting \(3\)/)).toBeInTheDocument();
     expect(screen.getByText(/A\. Garcia/)).toBeInTheDocument();
+  });
+});
+
+describe("Pass 15 (§30): quantity first everywhere, earlier cards say each fact once", () => {
+  it("lists feed lines quantity-first on the rail, Scheduled tab, and Still waiting rows", () => {
+    // The TV tickets are quantity-first ("260 lbs Alfalfa Pellets",
+    // the KDS rule); the front listed feed name first in three
+    // places. One rule everywhere now.
+    renderApp();
+    // Rail: S. Patel, ready, 260 lbs Alfalfa Pellets.
+    expect(screen.getByText(/260 lbs Alfalfa Pellets/)).toBeInTheDocument();
+    // Scheduled tab: M. Johnson, 300 lbs Cracked Corn.
+    fireEvent.click(screen.getByRole("button", { name: /Scheduled/ }));
+    expect(screen.getByText(/300 lbs Cracked Corn/)).toBeInTheDocument();
+    // Weigh-ins tab, Still waiting: A. Garcia, 200 lbs Cracked Corn.
+    fireEvent.click(screen.getByRole("button", { name: "Weigh-ins" }));
+    expect(screen.getByText(/200 lbs Cracked Corn/)).toBeInTheDocument();
+  });
+
+  it("says the Weighed-earlier note once and drops the duplicate Ring up row on single-feed cards", () => {
+    renderApp();
+    fireEvent.click(screen.getByRole("button", { name: "Weigh-ins" }));
+    // The note was stamped on every earlier card; now it is said once
+    // under the section heading.
+    expect(screen.getAllByText(/Weighed before today/)).toHaveLength(1);
+    // The seed earlier cards are Patel, Miller, Brooks (single-feed,
+    // matching totals) plus Customer 16 (three feeds). A single-feed
+    // card's Ring up row only repeated the line's dollars, so those
+    // are gone: each single-feed amount appears exactly once, on its
+    // line. Customer 16's row survives — $133.45 is a real sum over
+    // three feeds, so it is the one "Ring up" left on the tab.
+    expect(screen.getAllByText("$78.00")).toHaveLength(1);
+    expect(screen.getAllByText("$50.40")).toHaveLength(1);
+    expect(screen.getAllByText("$36.90")).toHaveLength(1);
+    expect(screen.getAllByText(/Ring up:/)).toHaveLength(1);
+    expect(screen.getByText("$133.45")).toBeInTheDocument();
+  });
+
+  it("keeps the Ring up row on a multi-feed earlier card, where it is a real sum", () => {
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <StoreProvider>
+        <Probe>{children}</Probe>
+      </StoreProvider>
+    );
+    render(<FrontApp />, { wrapper });
+    act(() =>
+      captured!.addOrder({
+        id: "ord-40",
+        customerNumber: 40,
+        customerName: "J. Hale",
+        lines: [
+          { feedNumber: 7, feedName: "Cracked Corn", qtyLb: 100, pricePerLb: 0.32 },
+          { feedNumber: 8, feedName: "Barley", qtyLb: 100, pricePerLb: 0.28 },
+        ],
+        status: "incoming",
+        delivery: false,
+        scheduled: false,
+        ageMin: 2,
+        acknowledged: false,
+        netLb: 200,
+      })
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Weigh-ins" }));
+    // 100 × $0.32 + 100 × $0.28 = $60.00, a sum the lines alone do
+    // not state — so the row survives here, alongside Customer 16's
+    // three-feed $133.45. Two Ring up rows total, both real sums.
+    expect(screen.getByText("$60.00")).toBeInTheDocument();
+    expect(screen.getAllByText(/Ring up:/)).toHaveLength(2);
+  });
+});
+
+describe("Settings: saved message takes no space until it exists (Pass 15, §30)", () => {
+  it("renders no saved-message region at all until a save happens, then shows it", () => {
+    renderApp();
+    fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
+    // Pass 15: the message used to reserve a permanent 44px empty
+    // slot — a ghost band above "This device" on every Settings
+    // visit, the same class as the Pass 14 totals ghost line.
+    // Nothing renders until a save produces a message.
+    expect(screen.queryByRole("status")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /TV board/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Tap again to confirm/i }));
+    expect(screen.getByRole("status")).toBeInTheDocument();
+    expect(screen.getByText(/now the TV board/)).toBeInTheDocument();
   });
 });
 
