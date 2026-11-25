@@ -364,4 +364,124 @@ describe("TvBoard new-order flash", () => {
     expect(garcia!.style.backgroundColor).toBe("var(--color-wash)");
     expect(garcia!.querySelector(".tag")).not.toBeNull();
   });
+
+  it("Done column is budgeted to the grid rows — entries trade for a full ledger at rush, hidden done named (§31)", () => {
+    // Pass 16 (§31): with 12 open + 9 done the Done column showed all
+    // 6 entries plus the full ledger in a 778px box and the ledger
+    // printed OVER the footer. The column now budgets lines: 4 entries
+    // (16 lines) + the more-note (2) + the full 5-feed ledger (6) is
+    // 24 lines in a 22-line box, so it shows the 3 most recent entries
+    // and the COMPLETE ledger instead (12 + 2 + 6 = 20). Today so far
+    // still aggregates ALL 9 done ($460.45), because dollars are the
+    // only number that sums.
+    localStorage.setItem(LS_KEY, JSON.stringify({ orders: MANY_DONE_ORDERS, scheduled: [], settings: DEFAULT_SETTINGS, feeds: PLACEHOLDER_FEEDS, lastDone: null, lastDoneStatus: null, notifications: [] }));
+    render(
+      <StoreProvider>
+        <Probe>
+          <TvBoard />
+        </Probe>
+      </StoreProvider>
+    );
+    const doneCol = screen.getByLabelText("Done orders");
+    // Most recent 3 shown, 4th (Vance, 8 min ago) is not.
+    for (const name of ["L. Grant #37", "A. Ruiz #36", "M. Cole #35"]) {
+      expect(doneCol.textContent).toContain(name);
+    }
+    expect(doneCol.textContent).not.toContain("S. Vance #34");
+    // Hidden done is named, Pass 15 style, and points at the record.
+    expect(doneCol.textContent).toContain("+6 more done");
+    expect(doneCol.textContent).toContain("full record on the phone Past tab");
+    // Today so far aggregates all 9 done, not just the 3 shown.
+    expect(doneCol.textContent).toContain("9 done · $460.45 rung up");
+    // Ledger keeps all 5 feeds at rush (no rollup needed).
+    expect(doneCol.textContent).toContain("290 lbs · $92.80");
+    expect(doneCol.textContent).toContain("285 lbs · $102.60");
+    expect(doneCol.textContent).toContain("480 lbs · $134.40");
+    expect(doneCol.textContent).not.toContain("more feeds");
+  });
+
+  it("Done column at 2 rows shows 1 entry and folds the ledger into a dollars-only rollup (§31)", () => {
+    // 5 open (INITIAL_ORDERS) + the same 9 done: the box is 514px,
+    // 11 lines. 2 entries (8) + the more-note (2) + heading + 1 row +
+    // rollup (3) is 13 — too many — so it drops to 1 entry and shows
+    // 3 ledger rows. The other 2 feeds fold into one rollup line
+    // carrying dollars only — pounds across feeds can never be added
+    // (§26), so the rollup names no poundage: Alfalfa $63.00 +
+    // Barley $134.40 = $197.40.
+    const open5 = INITIAL_ORDERS.filter((o) => o.status !== "done");
+    const done9 = MANY_DONE_ORDERS.filter((o) => o.status === "done");
+    localStorage.setItem(LS_KEY, JSON.stringify({ orders: [...open5, ...done9], scheduled: [], settings: DEFAULT_SETTINGS, feeds: PLACEHOLDER_FEEDS, lastDone: null, lastDoneStatus: null, notifications: [] }));
+    render(
+      <StoreProvider>
+        <Probe>
+          <TvBoard />
+        </Probe>
+      </StoreProvider>
+    );
+    const doneCol = screen.getByLabelText("Done orders");
+    expect(doneCol.textContent).toContain("L. Grant #37");
+    expect(doneCol.textContent).not.toContain("A. Ruiz #36");
+    expect(doneCol.textContent).toContain("+8 more done");
+    expect(doneCol.textContent).toContain("Cracked Corn");
+    expect(doneCol.textContent).toContain("Sweet Feed");
+    expect(doneCol.textContent).toContain("Layer Pellets");
+    expect(doneCol.textContent).not.toContain("Alfalfa Pellets");
+    expect(doneCol.textContent).toContain("+2 more feeds");
+    expect(doneCol.textContent).toContain("$197.40");
+    expect(doneCol.textContent).toContain("9 done · $460.45 rung up");
+  });
+
+  it("Grid never drops below 2 rows — a 2-open board keeps a usable Done column (§31)", () => {
+    // 2 open + 2 done: the old 1-row grid gave the Done column a
+    // 250px box for ~320px of content, so it overflowed on any quiet
+    // board. The grid now has a 2-row minimum (density lock untouched:
+    // still 4 columns, still fixed 250px rows), the column holds both
+    // done entries plus the full ledger, and the short queue reads as
+    // room for more (6 OPEN outlines).
+    const open2 = INITIAL_ORDERS.filter((o) => o.id === "ord-19" || o.id === "ord-17");
+    const done2 = INITIAL_ORDERS.filter((o) => o.status === "done");
+    localStorage.setItem(LS_KEY, JSON.stringify({ orders: [...open2, ...done2], scheduled: [], settings: DEFAULT_SETTINGS, feeds: PLACEHOLDER_FEEDS, lastDone: null, lastDoneStatus: null, notifications: [] }));
+    render(
+      <StoreProvider>
+        <Probe>
+          <TvBoard />
+        </Probe>
+      </StoreProvider>
+    );
+    expect(document.querySelector('[style*="repeat(2, 250px)"]')).not.toBeNull();
+    expect(screen.getAllByText("Open").length).toBe(6);
+    const doneCol = screen.getByLabelText("Done orders");
+    expect(doneCol.textContent).toContain("D. Miller #14");
+    expect(doneCol.textContent).toContain("K. Brooks #15");
+    expect(doneCol.textContent).not.toContain("more done");
+    expect(doneCol.textContent).toContain("2 done · $87.30 rung up");
+    expect(doneCol.textContent).toContain("Today by feed");
+    expect(doneCol.textContent).toContain("180 lbs · $50.40");
+  });
 });
+
+// Pass 16 (§31) seed: 12 open + 9 done, done stored OLDEST-first in
+// state (doneMinAgo descending) so the tests prove the screens sort
+// rather than trusting insertion order. Done dollars: Grant $44.80,
+// Ruiz $59.40, Cole $30.75, Vance $63.00, Miller $50.40, Diaz $76.00,
+// Brooks $36.90, Hale $43.20, Quinn $56.00 — $460.45 total.
+const doneLine = (feedNumber: number, feedName: string, qtyLb: number, pricePerLb: number) => ({ feedNumber, feedName, qtyLb, pricePerLb });
+const MANY_DONE_ORDERS = [
+  ...INITIAL_ORDERS.filter((o) => o.status !== "done"),
+  { ...INITIAL_ORDERS[1], id: "ord-22", customerNumber: 22, customerName: "J. Alvarez", lines: [doneLine(7, "Cracked Corn", 180, 0.32)], status: "incoming" as const, delivery: false, ageMin: 40 },
+  { ...INITIAL_ORDERS[1], id: "ord-23", customerNumber: 23, customerName: "T. Nguyen", lines: [doneLine(9, "Layer Pellets", 95, 0.41)], status: "incoming" as const, delivery: false, ageMin: 28 },
+  { ...INITIAL_ORDERS[1], id: "ord-24", customerNumber: 24, customerName: "B. Walsh", lines: [doneLine(8, "Barley", 220, 0.28)], status: "incoming" as const, delivery: false, ageMin: 19 },
+  { ...INITIAL_ORDERS[1], id: "ord-25", customerNumber: 25, customerName: "H. Ortiz", lines: [doneLine(11, "Alfalfa Pellets", 140, 0.3)], status: "incoming" as const, delivery: false, ageMin: 11 },
+  { ...INITIAL_ORDERS[1], id: "ord-26", customerNumber: 26, customerName: "E. Foster", lines: [doneLine(10, "Sweet Feed", 175, 0.36)], status: "incoming" as const, delivery: false, ageMin: 9 },
+  { ...INITIAL_ORDERS[1], id: "ord-27", customerNumber: 27, customerName: "C. Reed", lines: [doneLine(7, "Cracked Corn", 160, 0.32)], status: "incoming" as const, delivery: false, ageMin: 5 },
+  { ...INITIAL_ORDERS[1], id: "ord-28", customerNumber: 28, customerName: "N. Brooks", lines: [doneLine(8, "Barley", 130, 0.28)], status: "incoming" as const, delivery: false, ageMin: 2 },
+  { ...INITIAL_ORDERS[1], id: "ord-31", customerNumber: 31, customerName: "P. Quinn", lines: [doneLine(8, "Barley", 200, 0.28)], status: "done" as const, delivery: false, ageMin: 90, doneMinAgo: 48 },
+  { ...INITIAL_ORDERS[1], id: "ord-32", customerNumber: 32, customerName: "G. Hale", lines: [doneLine(10, "Sweet Feed", 120, 0.36)], status: "done" as const, delivery: false, ageMin: 85, doneMinAgo: 38 },
+  { ...INITIAL_ORDERS[1], id: "ord-15", customerNumber: 15, customerName: "K. Brooks", lines: [doneLine(9, "Layer Pellets", 90, 0.41)], status: "done" as const, delivery: true, ageMin: 74, doneMinAgo: 25 },
+  { ...INITIAL_ORDERS[1], id: "ord-33", customerNumber: 33, customerName: "W. Diaz", lines: [doneLine(7, "Cracked Corn", 150, 0.32), doneLine(8, "Barley", 100, 0.28)], status: "done" as const, delivery: false, ageMin: 70, doneMinAgo: 18 },
+  { ...INITIAL_ORDERS[1], id: "ord-14", customerNumber: 14, customerName: "D. Miller", lines: [doneLine(8, "Barley", 180, 0.28)], status: "done" as const, delivery: false, ageMin: 58, doneMinAgo: 12 },
+  { ...INITIAL_ORDERS[1], id: "ord-34", customerNumber: 34, customerName: "S. Vance", lines: [doneLine(11, "Alfalfa Pellets", 210, 0.3)], status: "done" as const, delivery: false, ageMin: 55, doneMinAgo: 8 },
+  { ...INITIAL_ORDERS[1], id: "ord-35", customerNumber: 35, customerName: "M. Cole", lines: [doneLine(9, "Layer Pellets", 75, 0.41)], status: "done" as const, delivery: false, ageMin: 50, doneMinAgo: 5 },
+  { ...INITIAL_ORDERS[1], id: "ord-36", customerNumber: 36, customerName: "A. Ruiz", lines: [doneLine(10, "Sweet Feed", 165, 0.36)], status: "done" as const, delivery: false, ageMin: 45, doneMinAgo: 3 },
+  { ...INITIAL_ORDERS[1], id: "ord-37", customerNumber: 37, customerName: "L. Grant", lines: [doneLine(7, "Cracked Corn", 140, 0.32)], status: "done" as const, delivery: false, ageMin: 40, doneMinAgo: 1 },
+];
