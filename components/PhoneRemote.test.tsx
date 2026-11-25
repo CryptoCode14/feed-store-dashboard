@@ -43,7 +43,7 @@ describe("PhoneRemote bottom nav (Westin 23:20 MST)", () => {
     expect(screen.getByRole("button", { name: /Orders/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Past orders/ })).toBeInTheDocument();
     // Orders tab is the working screen by default.
-    expect(screen.getByText("To Pull")).toBeInTheDocument();
+    expect(screen.getByText("Orders", { selector: "h2" })).toBeInTheDocument();
     expect(screen.queryByText("Past orders", { selector: "h2" })).toBeNull();
   });
 
@@ -61,7 +61,7 @@ describe("PhoneRemote bottom nav (Westin 23:20 MST)", () => {
     expect(screen.getByText(/done 12 min ago/)).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Bring back" }).length).toBeGreaterThan(0);
     // Orders tab is hidden while Past is open.
-    expect(screen.queryByText("To Pull")).toBeNull();
+    expect(screen.queryByText("Orders", { selector: "h2" })).toBeNull();
   });
 
   it("Bring back returns a past order to the Orders tab", () => {
@@ -132,8 +132,8 @@ describe("Phone lists follow work order (DESIGN.md §31)", () => {
     }
   });
 
-  it("To Pull shows oldest first — the longest-waiting job is the next job", () => {
-    // Pass 16 (§31): To Pull mapped store order, so Customer 16
+  it("Orders shows oldest first — the longest-waiting job is the next job", () => {
+    // Pass 16 (§31): Orders mapped store order, so Customer 16
     // (6 min, on the scale) sat above Garcia (22 min) on the phone
     // while the TV had Garcia second and Patel first. Same work
     // order as the TV: oldest first.
@@ -142,8 +142,8 @@ describe("Phone lists follow work order (DESIGN.md §31)", () => {
         <PhoneRemote />
       </StoreProvider>
     );
-    const toPull = screen.getByText("To Pull").closest("section")!;
-    const text = toPull.textContent!;
+    const ordersSection = screen.getByText("Orders", { selector: "h2" }).closest("section")!;
+    const text = ordersSection.textContent!;
     const order = ["A. Garcia #17", "L. Chen #21", "Customer 16", "R. Thompson #18"];
     let prev = -1;
     for (const name of order) {
@@ -173,7 +173,7 @@ describe("Phone missed tag is status only (Pass 19, §34)", () => {
 });
 
 describe("Phone summary card (DESIGN.md §24)", () => {
-  it("has no vertical divider between TO PULL and DONE — spacing separates them", () => {
+  it("has no vertical divider between ORDERS and DONE — spacing separates them", () => {
     // Pass 11 (§24, defect 3): the 3px bg-line divider was a rule on a
     // card, the tell Westin killed twice, rotated 90 degrees. It is
     // deleted, not hidden; justify-between does the separation.
@@ -183,7 +183,7 @@ describe("Phone summary card (DESIGN.md §24)", () => {
       </StoreProvider>
     );
     expect(document.querySelector(".bg-line")).toBeNull();
-    expect(screen.getByText("to pull")).toBeInTheDocument();
+    expect(screen.getByText("orders")).toBeInTheDocument();
     expect(screen.getByText("done")).toBeInTheDocument();
   });
 });
@@ -205,7 +205,7 @@ describe("No assignment on the phone (DESIGN.md §25)", () => {
 });
 
 describe("Per-feed ring-up on the phone (DESIGN.md §26)", () => {
-  it("To Pull card shows every feed with its own pounds and dollars, never a summed poundage", () => {
+  it("Orders card shows every feed with its own pounds and dollars, never a summed poundage", () => {
     render(
       <StoreProvider>
         <PhoneRemote />
@@ -404,7 +404,7 @@ describe("Phone shows the capture once weighed (Pass 51, §66 — Westin's decis
 
 describe("Phone Ready cards at higher counts (Pass 21, §36)", () => {
   // Ready cards used to print per-feed dollars with no total, and no
-  // delivery signal at all — while To Pull and Past both show the
+  // delivery signal at all — while Orders and Past both show the
   // multi-feed total (§26.4) and the Delivery tag. Seed: 3 ready
   // orders, oldest first — Alvarez (multi-feed pickup), Garcia
   // (multi-feed delivery), Patel (single-feed pickup).
@@ -425,7 +425,7 @@ describe("Phone Ready cards at higher counts (Pass 21, §36)", () => {
     );
   };
 
-  it("multi-feed Ready card shows its total dollars once, like To Pull and Past", () => {
+  it("multi-feed Ready card shows its total dollars once, like Orders and Past", () => {
     // Alvarez: 180 lbs Cracked Corn $57.60 + 90 lbs Layer Pellets
     // $36.90 = $94.50. Garcia: $64.00 + $36.90 = $100.90. Before
     // the fix neither total appeared anywhere on the Ready card —
@@ -447,7 +447,7 @@ describe("Phone Ready cards at higher counts (Pass 21, §36)", () => {
   it("ready delivery order carries the Delivery tag and reads Ready for delivery", () => {
     // Garcia is a delivery order. Before the fix the Ready card said
     // "Ready to pick up" with no tag — the same order reads as a
-    // pickup, while its TV ticket and To Pull card both carry
+    // pickup, while its TV ticket and Orders card both carry
     // DELIVERY. The pickup cards keep "Ready to pick up" and no tag.
     renderReady3();
     expect(screen.getByText("Ready for delivery · waiting 22 min")).toBeInTheDocument();

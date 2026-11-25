@@ -103,7 +103,7 @@ test("phone tab switch opens Past at the newest order and restores the Orders po
   await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript((s) => localStorage.setItem("feedstore-v2-state-v1", s), seed);
   await page.goto("/?role=phone");
-  await expect(page.getByRole("heading", { name: "To Pull" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Orders" })).toBeVisible();
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   await page.waitForTimeout(200);
   const ordersY = await page.evaluate(() => window.scrollY);
@@ -479,7 +479,7 @@ test("front and phone show the Offline dot + word when offline (Pass 56, §71)",
   await expect(phonePage.getByText("Online", { exact: true })).toBeVisible();
   await phonePage.context().setOffline(true);
   await expect(phonePage.getByText("Offline", { exact: true })).toBeVisible();
-  await expect(phonePage.getByRole("heading", { name: "To Pull" })).toBeVisible();
+  await expect(phonePage.getByRole("heading", { name: "Orders" })).toBeVisible();
   await phonePage.context().setOffline(false);
   await expect(phonePage.getByText("Online", { exact: true })).toBeVisible();
 });

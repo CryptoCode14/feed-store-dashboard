@@ -122,7 +122,7 @@ test("phone at volume: 16 waiting + 12 ready oldest-first, captures exact, deliv
 
   const expPull = ["A. Alvarez #30", "B. Baker #31", "C. Chen #32", "D. Diaz #33", "E. Evans #34", "F. Ford #35", "G. Grant #36", "H. Hale #37", "I. Ingram #38", "J. Jones #39", "K. King #40", "L. Lopez #41", "M. Moss #42", "N. Nash #43", "O. Owens #44", "Customer 16"];
   const expReady = ["P. Pike #50", "Q. Quinn #51", "R. Reed #52", "S. Shaw #53", "T. Turner #54", "U. Underwood #55", "V. Vance #56", "W. Walsh #57", "X. Xu #58", "Y. Young #59", "Z. Zimmer #60", "A. Abel #61"];
-  expect(await cardNames(page, "To Pull")).toEqual(expPull);
+  expect(await cardNames(page, "Orders")).toEqual(expPull);
   expect(await cardNames(page, "Ready")).toEqual(expReady);
 
   const reed = page.locator("article", { hasText: "R. Reed #52" });

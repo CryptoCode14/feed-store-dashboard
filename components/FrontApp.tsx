@@ -473,7 +473,7 @@ export default function FrontApp() {
                   <div data-testid="weigh-per-feed" style={{ minWidth: 240, display: "flex", flexDirection: "column", alignItems: "center" }}>
                     <div style={{ fontSize: 13, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: "var(--color-brass-text)", marginBottom: 6 }}>Net weight — per feed</div>
                     {n.lines.map((line) => (
-                      <div key={`${n.id}-${line.feedNumber}`} style={{ display: "flex", alignItems: "baseline", gap: 12, marginBottom: 2 }}>
+                      <div key={`${n.id}-${line.feedNumber}`} className="weigh-banner-line" style={{ display: "flex", alignItems: "baseline", gap: 12, marginBottom: 2 }}>
                         <span style={{ fontSize: 20, color: "var(--color-bone)", minWidth: 150 }}>{feedName(line.feedNumber)}</span>
                         <span className="tnum font-display" style={{ fontSize: 40, fontWeight: 800, lineHeight: 1.05, letterSpacing: "-0.02em", whiteSpace: "nowrap" }}>{line.netLb} lbs</span>
                         {/* Pass 17 (§32): per-feed dollars are the

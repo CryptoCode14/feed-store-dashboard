@@ -65,7 +65,7 @@ export default function PhoneRemote() {
   }, [tab]);
 
   // Phone lists follow the same work order as the TV (Pass 16, §31):
-  // To Pull and Ready oldest first (what has waited longest is the
+  // Orders and Ready oldest first (what has waited longest is the
   // next job), Past most recent first (the order just done is the one
   // to verify or bring back). Store order is insertion order, not work
   // order — the phone used to show Customer 16 (6 min, on the scale)
@@ -128,7 +128,7 @@ export default function PhoneRemote() {
             <div className="flex items-center justify-between">
               <div className="flex flex-col">
                 <span className="tnum text-2xl font-bold" style={{ color: "var(--color-maroon)" }}>{waiting.length + ready.length}</span>
-                <span className="text-[13px] font-label text-ink-soft uppercase">to pull</span>
+                <span className="text-[13px] font-label text-ink-soft uppercase">orders</span>
               </div>
               {/* Pass 11 (§24): the 3px vertical divider between TO PULL
                   and DONE was a rule on a card — the tell Westin killed
@@ -159,13 +159,13 @@ export default function PhoneRemote() {
           </div>
         </section>
 
-        {/* To Pull orders — Orders tab only; Past tab is the done record. */}
+        {/* Orders — Orders tab only; Past tab is the done record. */}
         {tab === "orders" && (<>
         <section className="mt-5">
-          <h2 className="text-lg font-bold text-ink mb-2">To Pull</h2>
+          <h2 className="text-lg font-bold text-ink mb-2">Orders</h2>
           {waiting.length === 0 ? (
             <div className="empty-state" style={{ padding: 24, background: 'var(--color-cream-dark)' }}>
-              No orders to pull.
+              No orders.
             </div>
           ) : (
             waiting.map(order => (
@@ -285,11 +285,11 @@ export default function PhoneRemote() {
                   {order.delivery ? "Ready for delivery" : "Ready to pick up"} · waiting {order.ageMin} min
                 </p>
                 {/* Pass 21 (§36): a multi-feed Ready card printed its
-                    per-feed dollars but no total — the To Pull and Past
+                    per-feed dollars but no total — the Orders and Past
                     cards both show the total when there is more than one
                     feed to add up (§26.4), so the worker handing over a
                     ready order had to add the per-feed dollars by eye.
-                    Same predicate, same line as To Pull; single-feed
+                    Same predicate, same line as Orders; single-feed
                     cards still show the amount once, on the per-feed
                     line. */}
                 {displayLines(order).length > 1 && (
@@ -299,7 +299,7 @@ export default function PhoneRemote() {
                 )}
                 {/* Pass 21 (§36): a ready delivery order read as a
                     pickup — no Delivery tag, and "Ready to pick up" on
-                    a truck order. The TV ticket and the To Pull card
+                    a truck order. The TV ticket and the Orders card
                     both carry the tag; the Ready card is the same order
                     in a later state, so it carries the same tag, and
                     the status line above follows the order type. */}
@@ -384,7 +384,7 @@ export default function PhoneRemote() {
                     </span>
                   ))}
                 </p>
-                {/* §26 re-review: same as To Pull — a single-feed past
+                {/* §26 re-review: same as Orders — a single-feed past
                     order already shows its amount on the per-feed line. */}
                 {displayLines(order).length > 1 && (
                   <p className="tnum text-[16px] font-semibold text-ink mb-1">
@@ -421,7 +421,7 @@ export default function PhoneRemote() {
         <footer className="mt-8 text-center pt-4">
           <p className="text-[12px] text-ink">(970) 874-7689 &middot; 551 W 5th St, Delta, CO</p>
           <p className="text-[12px] text-ink-soft mt-2"><a href="/privacy" className="link-quiet">Privacy</a></p>
-          <p className="text-[12px] text-ink-soft mt-2">&copy; 2026 West Slope Farm &amp; Ranch Delta &middot; Developed by Kropf Technologies</p>
+          <p className="text-[12px] text-ink-soft mt-2">&copy; 2026 West Slope Farm &amp; Ranch Delta <span className="phone-copy-sep">&middot;</span> Developed by Kropf Technologies</p>
         </footer>
       </div>
 
