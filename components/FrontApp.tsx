@@ -374,14 +374,14 @@ export default function FrontApp() {
       onPointerDown={unlockChime}
       onKeyDown={unlockChime}
     >
-      <header style={{ padding: "8px 24px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "16px", background: "var(--color-paper)" }}>
+      <header className="front-header" style={{ padding: "8px 24px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "16px", flexWrap: "wrap", background: "var(--color-paper)" }}>
         <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
           <img src="/brand-logo.png" alt="West Slope Farm & Ranch" style={{ height: 44, width: "auto", display: "block" }} />
-          <span className="tag" style={{ background: "var(--color-maroon)", color: "var(--color-white)", fontSize: "13px", padding: "4px 12px" }}>FRONT COUNTER</span>
+          <span className="tag" style={{ background: "var(--color-maroon)", color: "var(--color-white)", fontSize: "13px", padding: "4px 12px", whiteSpace: "nowrap" }}>FRONT COUNTER</span>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: "16px" }}>
           <OnlineStatus now={now} dotSize={14} fontSize={16} />
-          <div className="font-label tnum text-[16px]">
+          <div className="font-label tnum text-[16px]" style={{ whiteSpace: "nowrap" }}>
             {now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
           </div>
         </div>
@@ -536,7 +536,7 @@ export default function FrontApp() {
             so nothing is overlaid. Opaque paper background so list text
             never shows through while it is stuck; at rest it sits on the
             same paper, so it looks unchanged. */}
-        <nav className="seg" aria-label="Front counter sections" style={{ display: "flex", gap: 4, flexWrap: "wrap", background: "var(--color-paper)", border: "none", padding: 0, marginBottom: 8, position: "sticky", top: 0, zIndex: 10 }}>
+        <nav className="seg front-nav" aria-label="Front counter sections" style={{ display: "flex", gap: 4, flexWrap: "wrap", background: "var(--color-paper)", border: "none", padding: 0, marginBottom: 8, position: "sticky", top: 0, zIndex: 10 }}>
           {["orders", "scheduled", "weighins", "settings"].map((key) => {
             const active = activeSection === key;
             const labels: Record<string, string> = { orders: "New order", scheduled: "Scheduled", weighins: "Weigh-ins", settings: "Settings" };
@@ -544,7 +544,7 @@ export default function FrontApp() {
               <button
                 key={key}
                 className={`seg-btn ${active ? "active" : ""}`}
-                style={{ flex: 1, minWidth: 0, height: 48 }}
+                style={{ minWidth: 0, height: 48 }}
                 onClick={() => setSection(key as "orders" | "scheduled" | "weighins" | "settings")}
               >
                 {labels[key]}

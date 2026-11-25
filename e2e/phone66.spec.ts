@@ -224,20 +224,23 @@ test("phone board renders offline after a SINGLE online visit, back online with 
   await expect(page.getByText("Oldest waiting 62 min")).toBeVisible();
   await expect(page.getByText("Offline", { exact: true })).toBeVisible();
   await expect(page.getByText("You are offline")).toHaveCount(0);
-  // Header still fits in the Offline state (Pass 56 fit fix, §71.2):
-  // no horizontal overflow, tag and clock each on one line.
+  // Header still fits in the Offline state (Pass 56 fit fix, §71.2,
+  // re-anchored Pass 71, §86: the PHONE REMOTE tag is gone, the header
+  // is the "West Slope Scale Bot" wordmark now — the fit check follows
+  // the name instead): no horizontal overflow, name and clock each on
+  // one line.
   const fit = await page.evaluate(() => {
-    const tag = [...document.querySelectorAll("header span")].find((s) => s.textContent === "PHONE REMOTE");
+    const name = [...document.querySelectorAll("header span")].find((s) => s.textContent === "West Slope Scale Bot");
     const clock = [...document.querySelectorAll("header span")].find((s) => /\d{1,2}:\d{2}/.test(s.textContent ?? ""));
     return {
       scrollW: document.documentElement.scrollWidth,
       clientW: document.documentElement.clientWidth,
-      tagH: tag?.getBoundingClientRect().height ?? 0,
+      nameH: name?.getBoundingClientRect().height ?? 0,
       clockH: clock?.getBoundingClientRect().height ?? 0,
     };
   });
   expect(fit.scrollW).toBe(fit.clientW);
-  expect(fit.tagH).toBeLessThan(30);
+  expect(fit.nameH).toBeLessThan(30);
   expect(fit.clockH).toBeLessThan(30);
   await page.context().setOffline(false);
   await expect(page.getByText("Online", { exact: true })).toBeVisible();

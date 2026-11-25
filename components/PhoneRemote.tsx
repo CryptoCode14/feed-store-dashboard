@@ -90,25 +90,41 @@ export default function PhoneRemote() {
   return (
     <div className="min-h-screen bg-paper text-ink font-sans antialiased">
       <div className="max-w-[430px] mx-auto px-4 pb-32">
-        {/* Header */}
-        <header className="flex items-center justify-between py-3">
-          <div className="flex items-center gap-2 shrink-0">
-            {/* Pass 56 (§71): logo 120 -> 96 and the tag 15 -> 14px so the
-                new Offline/Online dot + word fits on one line with the
-                clock at 390px — at 120 the tag wrapped to PHONE / REMOTE
-                and the clock split across two lines. */}
-            <img src="/brand-logo.png" alt="West Slope Farm & Ranch" width={96} className="h-auto" />
-            <span className="tag tag-waiting whitespace-nowrap" style={{ fontSize: 14 }}>PHONE REMOTE</span>
+        {/* Header — Pass 71 (§86, Westin 11:55 MST): "PHONE REMOTE"
+            is gone. The phone gets a proper header in the display
+            face (Roboto Slab, the same face as the TV's ORDERS TODAY),
+            logo + the app's name: "West Slope Scale Bot" — Westin's
+            "West Slope Scale Bot App" without the redundant "App"
+            (the logo already says West Slope, and it IS an app).
+            Row 1 is brand + clock; row 2 is the connection status on
+            its own line, dot + word as one unit (gap 6, measured 13
+            before). Widths measured live at 390px: logo 76 + name
+            19px (199px) + clock 53px = 348 of 356 — it fits, and the
+            name never wraps (whitespace-nowrap). */}
+        <header className="pt-3 pb-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 shrink-0 min-w-0">
+              <img src="/brand-logo.png" alt="West Slope Farm & Ranch" width={76} className="h-auto shrink-0" />
+              <span className="font-display font-black whitespace-nowrap shrink-0" style={{ fontSize: 19, color: "var(--color-ink)" }}>West Slope Scale Bot</span>
+            </div>
+            <span className="text-xs font-medium text-ink whitespace-nowrap shrink-0">{now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <OnlineStatus now={now} dotSize={11} fontSize={12} />
-            <span className="text-xs font-medium text-ink whitespace-nowrap">{now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+          <div className="mt-2 flex items-center">
+            <OnlineStatus now={now} dotSize={11} fontSize={12} gap={6} />
           </div>
         </header>
 
-        {/* Status summary */}
+        {/* Status summary — Pass 71 (§86, Westin 11:55 MST): this is
+            the element Westin flagged under the header. It was a white
+            thin-bordered .card with a green DONE numeral — a different
+            card language from the TV and front desk. It now wears the
+            TV ticket tokens: cream #E7E8E6, radius 10, no border, no
+            shadow, both numerals maroon, ink text. (Identification:
+            the coordinator read it off the Pass 70 phone shot — 5 TO
+            PULL / 2 DONE / Oldest waiting 31 min. If Westin meant a
+            different element he will say so at the next gallery.) */}
         <section className="mt-5">
-          <div className="card" style={{ padding: 16 }}>
+          <div className="phone-ticket">
             <div className="flex items-center justify-between">
               <div className="flex flex-col">
                 <span className="tnum text-2xl font-bold" style={{ color: "var(--color-maroon)" }}>{waiting.length + ready.length}</span>
@@ -119,7 +135,7 @@ export default function PhoneRemote() {
                   twice, rotated 90 degrees. Deleted, not hidden;
                   spacing (justify-between) does the separation. */}
               <div className="flex flex-col">
-                <span className="tnum text-2xl font-bold" style={{ color: "var(--color-success)" }}>{done.length}</span>
+                <span className="tnum text-2xl font-bold" style={{ color: "var(--color-maroon)" }}>{done.length}</span>
                 <span className="text-[13px] font-label text-ink-soft uppercase">done</span>
               </div>
             </div>
@@ -153,7 +169,7 @@ export default function PhoneRemote() {
             </div>
           ) : (
             waiting.map(order => (
-              <article key={order.id} className="card mb-2" style={{ padding: 16 }}>
+              <article key={order.id} className="phone-ticket mb-2">
                 <div className="flex justify-between items-start mb-2">
                   <div>
                     <span className="text-[18px] font-bold text-ink">{orderDisplayName(order)}</span>
@@ -248,7 +264,7 @@ export default function PhoneRemote() {
             </div>
           ) : (
             ready.map(order => (
-              <article key={order.id} className="card mb-2" style={{ padding: 16 }}>
+              <article key={order.id} className="phone-ticket mb-2">
                 <div className="flex justify-between items-start mb-2">
                   <span className="text-[18px] font-bold text-ink">{orderDisplayName(order)}</span>
                   <PackageCheck className="w-4 h-4 text-success" />
@@ -331,7 +347,7 @@ export default function PhoneRemote() {
               pounds per feed only (aggregateByFeed, lib/data.ts, one
               source with the TV). The header card already shows the
               counts; this card answers the money question. */}
-          <div className="card mb-2" data-testid="past-summary" style={{ padding: 16 }}>
+          <div className="phone-ticket mb-2" data-testid="past-summary">
             <div className="font-label font-black tracking-wide uppercase" style={{ fontSize: 13, color: "var(--color-ink-soft)" }}>
               Today so far
             </div>
@@ -353,7 +369,7 @@ export default function PhoneRemote() {
             </div>
           </div>
           {done.map(order => (
-              <article key={order.id} className="card mb-2" style={{ padding: 16 }}>
+              <article key={order.id} className="phone-ticket mb-2">
                 <div className="flex items-center gap-2 mb-1">
                   <CheckCircle2 className="w-4 h-4 text-success" />
                   <span className="text-[18px] font-bold text-ink">{orderDisplayName(order)}</span>

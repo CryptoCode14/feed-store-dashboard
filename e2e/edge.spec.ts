@@ -236,7 +236,7 @@ test("role switch shows the saved notice on the new screen, then clears it", asy
   // the toast text ("…now the Phone remote.") also contains
   // "Phone remote", so a substring getByText would match twice
   // (strict-mode violation — the Pass 25 e2e scaffolding class).
-  await expect(page.getByText("PHONE REMOTE", { exact: true })).toBeVisible();
+  await expect(page.getByText("West Slope Scale Bot", { exact: true })).toBeVisible();
   const notice = page.getByText("Saved — this device is now the Phone remote.");
   await expect(notice).toBeVisible();
   // The role persisted, not just the screen: the role key holds it, and
@@ -253,10 +253,10 @@ test("role switch shows the saved notice on the new screen, then clears it", asy
   // The toast clears itself after 2s; the screen stays phone.
   await page.waitForTimeout(2500);
   await expect(notice).toHaveCount(0);
-  await expect(page.getByText("PHONE REMOTE", { exact: true })).toBeVisible();
+  await expect(page.getByText("West Slope Scale Bot", { exact: true })).toBeVisible();
   // A fresh load with no ?role= falls back to the saved role: still phone.
   await page.goto("/");
-  await expect(page.getByText("PHONE REMOTE", { exact: true })).toBeVisible();
+  await expect(page.getByText("West Slope Scale Bot", { exact: true })).toBeVisible();
 });
 
 test("privacy page renders offline after a SINGLE board visit", async ({ page }) => {

@@ -293,7 +293,15 @@ export default function TvBoard() {
           short the clear band below the grid says so in words — the
           Pass 6 band, restored — so the space below the grid says
           "caught up" instead of sitting dead. */}
-      <section className="flex-1 min-h-0 flex flex-col">
+      {/* Pass 71 (§86, Westin 11:55 MST): the tickets sat flush under
+          the header — measured 0px header-bottom to grid-top, the top
+          row almost touching the logo. 28px of breathing room here.
+          The section is flex-1, so the gap comes out of the board's
+          slack below the grid, not out of the footer: at rush the
+          footer still lands at y=996 with the grid 778px tall, and
+          the density lock is untouched (4 cols, 250px rows, 514px
+          grid on a quiet board). */}
+      <section className="flex-1 min-h-0 flex flex-col" style={{ marginTop: 28 }}>
       <div
         className="grid"
         style={{ gridTemplateColumns: `repeat(${cols}, 1fr) 300px`, gridTemplateRows: `repeat(${gridRows}, 250px)`, gap: 14 }}

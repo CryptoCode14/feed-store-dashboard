@@ -455,3 +455,40 @@ describe("Phone Ready cards at higher counts (Pass 21, §36)", () => {
     expect(screen.getAllByText("Delivery")).toHaveLength(1);
   });
 });
+
+describe("PhoneRemote header + summary (Pass 71, §86)", () => {
+  it("names the app West Slope Scale Bot — PHONE REMOTE is gone", () => {
+    render(
+      <StoreProvider>
+        <PhoneRemote />
+      </StoreProvider>
+    );
+    expect(screen.getByText("West Slope Scale Bot", { exact: true })).toBeInTheDocument();
+    expect(screen.queryByText("PHONE REMOTE", { exact: true })).toBeNull();
+  });
+
+  it("summary and order cards wear the TV ticket class, not the white .card", () => {
+    render(
+      <StoreProvider>
+        <PhoneRemote />
+      </StoreProvider>
+    );
+    // Summary card + every order card carry phone-ticket; no order or
+    // summary surface keeps .card (the transient "Marked done — Undo?"
+    // inset is the one deliberate exception, and it is not rendered
+    // until an order is marked done).
+    expect(document.querySelectorAll("section .phone-ticket").length).toBeGreaterThan(0);
+    expect(document.querySelector("section article.phone-ticket")).not.toBeNull();
+    expect(document.querySelector("section article.card")).toBeNull();
+    // Both summary numerals are maroon now — the DONE count was green,
+    // a third numeral color on a two-numeral card. Scoped to the first
+    // phone-ticket (the summary): the order cards' per-feed totals are
+    // .tnum too, and they are ink by design.
+    const summary = document.querySelector("section .phone-ticket")!;
+    const nums = [...summary.querySelectorAll(".tnum")];
+    expect(nums.map((n) => (n as HTMLElement).style.color)).toEqual([
+      "var(--color-maroon)",
+      "var(--color-maroon)",
+    ]);
+  });
+});
