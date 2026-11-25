@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
 import { renderHook, act, type RenderHookResult } from "@testing-library/react";
-import { StoreProvider, useStore, type Store } from "./store";
+import { StoreProvider, useStore, LS_KEY, ROLE_KEY, type Store } from "./store";
 import { INITIAL_ORDERS } from "./data";
 
 const wrapper = ({ children }: { children: React.ReactNode }) => <StoreProvider>{children}</StoreProvider>;
@@ -270,5 +270,114 @@ describe("weigh notifications prune at 20 (Pass 26, §41)", () => {
     expect(notes.map((n) => n.customerNumber)).not.toContain(24);
     expect(notes[0].customerNumber).toBe(25);
     expect(notes[notes.length - 1].customerNumber).toBe(44);
+  });
+});
+
+describe("cross-tab storage sync (Pass 39, §54): another tab's write lands without a reload", () => {
+  const dispatchStorage = (key: string, newValue: string | null) => {
+    let ev: Event;
+    try {
+      ev = new window.StorageEvent("storage", { key, newValue });
+    } catch {
+      ev = new window.Event("storage");
+      (ev as Event & { key?: string | null; newValue?: string | null }).key = key;
+      (ev as Event & { key?: string | null; newValue?: string | null }).newValue = newValue;
+    }
+    act(() => {
+      window.dispatchEvent(ev);
+    });
+  };
+  const currentPayload = () => JSON.parse(localStorage.getItem(LS_KEY)!);
+
+  it("applies a new order and a status flip from another tab", () => {
+    const payload = currentPayload();
+    const incoming = {
+      id: "ord-44",
+      customerNumber: 44,
+      customerName: "Customer 44",
+      lines: [{ feedNumber: 9, feedName: "Layer Pellets", qtyLb: 150, pricePerLb: 0.41 }],
+      status: "incoming",
+      ageMin: 0,
+      acknowledged: true,
+    };
+    const doneId = INITIAL_ORDERS[0].id;
+    payload.orders = [
+      incoming,
+      ...payload.orders.map((o: { id: string }) =>
+        o.id === doneId ? { ...o, status: "done", doneMinAgo: 0 } : o
+      ),
+    ];
+    payload.lastDone = { ...payload.orders[1], status: "done" };
+    payload.lastDoneStatus = "incoming";
+    dispatchStorage(LS_KEY, JSON.stringify(payload));
+    expect(getStore().orders.find((o) => o.id === "ord-44")?.customerNumber).toBe(44);
+    expect(getStore().orders.find((o) => o.id === doneId)?.status).toBe("done");
+    expect(getStore().lastDone?.id).toBe(doneId);
+  });
+
+  it("ignores other keys, corrupt JSON, and a removed key — never blanks the board", () => {
+    const before = getStore().orders.map((o) => o.id);
+    dispatchStorage("some-other-key", JSON.stringify({ orders: [] }));
+    dispatchStorage(LS_KEY, "{not json");
+    dispatchStorage(LS_KEY, null);
+    expect(getStore().orders.map((o) => o.id)).toEqual(before);
+  });
+
+  it("ignores an echo of its own last write (no re-render loop, no duplicate)", () => {
+    const payload = currentPayload();
+    payload.orders = [
+      {
+        id: "ord-44",
+        customerNumber: 44,
+        customerName: "Customer 44",
+        lines: [{ feedNumber: 9, feedName: "Layer Pellets", qtyLb: 150, pricePerLb: 0.41 }],
+        status: "incoming",
+        ageMin: 0,
+        acknowledged: true,
+      },
+      ...payload.orders,
+    ];
+    const json = JSON.stringify(payload);
+    dispatchStorage(LS_KEY, json);
+    expect(getStore().orders.filter((o) => o.id === "ord-44")).toHaveLength(1);
+    // The echo: this tab's persistence effect wrote the same JSON back,
+    // and the other tab's storage event carries it again. Must be a no-op.
+    dispatchStorage(LS_KEY, json);
+    expect(getStore().orders.filter((o) => o.id === "ord-44")).toHaveLength(1);
+    expect(getStore().orders).toHaveLength(payload.orders.length);
+  });
+
+  it("does not clobber ephemeral state the payload never carries", () => {
+    act(() => getStore().setRoleNotice("Saved — this device is now the TV."));
+    const payload = currentPayload();
+    payload.orders = payload.orders.slice(1);
+    dispatchStorage(LS_KEY, JSON.stringify(payload));
+    expect(getStore().orders).toHaveLength(payload.orders.length);
+    expect(getStore().roleNotice).toBe("Saved — this device is now the TV.");
+  });
+
+  it("keeps this tab's own role when another tab's payload carries a different one", () => {
+    // Role is per-tab identity and lives in its own key (ROLE_KEY):
+    // every tab stamps its own ?role= into the shared payload on load,
+    // and RoleRouter follows settings.role. A naive settings sync
+    // would turn this tab into whatever tab loaded last. Other
+    // settings still apply — including a role carried by an older
+    // payload shape, which the functional updater must ignore.
+    act(() => getStore().updateSettings({ role: "tv" }));
+    const payload = currentPayload();
+    payload.settings = { ...payload.settings, role: "phone", soundOn: false };
+    dispatchStorage(LS_KEY, JSON.stringify(payload));
+    expect(getStore().settings.role).toBe("tv");
+    expect(getStore().settings.soundOn).toBe(false);
+  });
+
+  it("persists the role in its own key, not in the shared payload", () => {
+    // Role-free payloads are byte-identical across tabs when the board
+    // state matches, so the same-payload skip terminates the echo
+    // after one round-trip instead of ping-ponging roles forever.
+    act(() => getStore().updateSettings({ role: "tv" }));
+    const payload = currentPayload();
+    expect(payload.settings).not.toHaveProperty("role");
+    expect(localStorage.getItem(ROLE_KEY)).toBe("tv");
   });
 });

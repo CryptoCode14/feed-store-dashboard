@@ -239,11 +239,22 @@ test("role switch shows the saved notice on the new screen, then clears it", asy
   await expect(page.getByText("PHONE REMOTE", { exact: true })).toBeVisible();
   const notice = page.getByText("Saved — this device is now the Phone remote.");
   await expect(notice).toBeVisible();
-  // The role persisted, not just the screen: a reload stays phone.
-  const role = await page.evaluate(() => JSON.parse(localStorage.getItem("feedstore-v2-state-v1")!).settings.role);
+  // The role persisted, not just the screen: the role key holds it, and
+  // a fresh load with no ?role= stays phone (Pass 39, §54: the role
+  // moved out of the shared payload into its own key, so the shared
+  // payload no longer carries it — asserting the old shape here is
+  // what caught the move).
+  const role = await page.evaluate(() => localStorage.getItem("feedstore-v2-role-v1"));
   expect(role).toBe("phone");
+  const sharedRole = await page.evaluate(
+    () => JSON.parse(localStorage.getItem("feedstore-v2-state-v1")!).settings.role
+  );
+  expect(sharedRole).toBeUndefined();
   // The toast clears itself after 2s; the screen stays phone.
   await page.waitForTimeout(2500);
   await expect(notice).toHaveCount(0);
+  await expect(page.getByText("PHONE REMOTE", { exact: true })).toBeVisible();
+  // A fresh load with no ?role= falls back to the saved role: still phone.
+  await page.goto("/");
   await expect(page.getByText("PHONE REMOTE", { exact: true })).toBeVisible();
 });
