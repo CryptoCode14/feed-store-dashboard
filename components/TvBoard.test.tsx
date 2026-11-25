@@ -488,3 +488,38 @@ const MANY_DONE_ORDERS = [
   { ...INITIAL_ORDERS[1], id: "ord-36", customerNumber: 36, customerName: "A. Ruiz", lines: [doneLine(10, "Sweet Feed", 165, 0.36)], status: "done" as const, delivery: false, ageMin: 45, doneMinAgo: 3 },
   { ...INITIAL_ORDERS[1], id: "ord-37", customerNumber: 37, customerName: "L. Grant", lines: [doneLine(7, "Cracked Corn", 140, 0.32)], status: "done" as const, delivery: false, ageMin: 40, doneMinAgo: 1 },
 ];
+describe("Pass 20 (§35): Done column at 0 done says zero once", () => {
+  it("drops the 'No orders done yet' sentence — DONE 0 plus the summary line already say it", () => {
+    // The column used to say zero three times at 0 done: the DONE 0
+    // header count, the "No orders done yet" sentence, and the
+    // "0 done · $0.00 rung up" summary line — the same words the
+    // column uses at every other count, and the same line the phone
+    // Past tab uses. The sentence is the echo; the summary stays.
+    localStorage.setItem(
+      LS_KEY,
+      JSON.stringify({
+        orders: INITIAL_ORDERS.filter((o) => o.status !== "done"),
+        scheduled: [],
+        settings: DEFAULT_SETTINGS,
+        feeds: PLACEHOLDER_FEEDS,
+        lastDone: null,
+        lastDoneStatus: null,
+        notifications: [],
+      })
+    );
+    render(
+      <StoreProvider>
+        <Probe>
+          <TvBoard />
+        </Probe>
+      </StoreProvider>
+    );
+    const doneCol = screen.getByLabelText("Done orders");
+    expect(doneCol.textContent).not.toContain("No orders done yet");
+    expect(doneCol.textContent).toContain("0 done · $0.00 rung up");
+    expect(doneCol.textContent).toContain("Next delivery Tuesday 8:00 AM");
+    expect(doneCol.textContent).not.toContain("Today by feed");
+    // "0 done" said once inside the column (the summary line only).
+    expect(doneCol.textContent!.match(/0 done/g)).toHaveLength(1);
+  });
+});

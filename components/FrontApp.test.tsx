@@ -542,3 +542,31 @@ describe("Pass 18 (§33): weigh banners scroll away, they never pin over the for
     expect(stack.style.position).toBe("");
   });
 });
+
+describe("Pass 20 (§35): Scheduled cards say the day, time, and delivery once", () => {
+  it("drops the per-card 'Tuesday at 8:00 AM' line and the DELIVERY tag", () => {
+    // The intro already says "Deliveries go out on Tuesday. They show
+    // on the board at 8:00 AM", from the same global setting the card
+    // used to repeat — every card printed the identical string, 8
+    // times at 8 scheduled, so the per-card line could never add
+    // "individual scheduling visibility" (the card never read the
+    // per-order showTime). And every scheduled order is a delivery
+    // by type (ScheduledOrder carries delivery: true), so the
+    // DELIVERY tag distinguished nothing on a tab that is only
+    // deliveries. Both gone; the card keeps customer + feed lines.
+    renderApp();
+    fireEvent.click(screen.getByRole("button", { name: /Scheduled/ }));
+    expect(screen.getByText(/Deliveries go out on Tuesday/)).toBeInTheDocument();
+    expect(screen.queryByText(/Tuesday at 8:00 AM/)).toBeNull();
+    expect(screen.queryByText("DELIVERY")).toBeNull();
+    expect(screen.getByText(/Customer 20/)).toBeInTheDocument();
+    expect(screen.getByText(/300 lbs Cracked Corn/)).toBeInTheDocument();
+    // Re-review: deleting the third line left the card 170px tall
+    // with the two text lines pinned to the top and ~120px of dead
+    // card below them on the left, while the button stack fills the
+    // right. The text block is vertically centered against the
+    // buttons now, so the card reads as one row.
+    const card = screen.getByText(/Customer 20/).closest(".card") as HTMLElement;
+    expect(card.style.alignItems).toBe("center");
+  });
+});

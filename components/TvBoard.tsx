@@ -431,9 +431,13 @@ export default function TvBoard() {
             </span>
             <span className="tnum font-black" style={{ fontSize: 24 }}>{doneOrders.length}</span>
           </div>
-          {doneOrders.length === 0 ? (
-            <p style={{ fontSize: 18, color: "var(--color-ink-soft)", marginTop: 12 }}>No orders done yet</p>
-          ) : (
+          {/* Pass 20 (§35): at 0 done there is no "No orders done
+              yet" sentence — the fact is already carried twice (DONE 0
+              in the header, and "0 done · $0.00 rung up" in the
+              Today-so-far summary, the same words the column uses at
+              every other count and the phone Past tab uses too). The
+              entries area is just empty until the first done lands. */}
+          {doneOrders.length > 0 && (
             <div className="flex flex-col gap-4" style={{ marginTop: 14 }}>
               {/* Pass 16 (§31): the column shows only the budgeted
                   number of recent done entries (4 / 2 / 1 by rows
