@@ -209,6 +209,19 @@ export default function FrontApp() {
   // arriving from localStorage must be seeded, never chimed.
   const prevNotificationIdsRef = useRef<string[]>(store.notifications.map((n) => n.id));
   const hydratedSeenRef = useRef(false);
+  // Pass 35 (§50): which notifications arrived LIVE, so only they get
+  // the gold arrival pulse. The pulse used to live on .weigh-arrive
+  // itself, so it ran on every mount — including banners restored from
+  // localStorage on load, where it falsely said "just landed", and on
+  // every tab switch that remounted an old banner. The chime already
+  // refused to fire on load; the pulse told the opposite story about
+  // the same event. Same shape as the TV's flashIds (per-id timers,
+  // 3s = the animation length): after 3s the id leaves the set, so a
+  // later remount never re-pulses. A weigh-in that lands while the
+  // Weigh-ins tab is open pulses nowhere — the card at the top of the
+  // list the clerk is already reading is the signal there (Pass 31).
+  const [liveWeighIds, setLiveWeighIds] = useState<ReadonlySet<string>>(new Set());
+  const weighPulseTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   useEffect(() => {
     const prev = prevNotificationIdsRef.current;
     const current = store.notifications.map((n) => n.id);
@@ -221,14 +234,38 @@ export default function FrontApp() {
       prevNotificationIdsRef.current = current;
       return;
     }
-    if (current.some((id) => !prev.includes(id))) {
+    const arrived = current.filter((id) => !prev.includes(id));
+    if (arrived.length > 0) {
       playChime(store.settings.soundOn);
+      setLiveWeighIds((old) => new Set([...old, ...arrived]));
+      arrived.forEach((id) => {
+        const old = weighPulseTimersRef.current.get(id);
+        if (old) clearTimeout(old);
+        weighPulseTimersRef.current.set(
+          id,
+          setTimeout(() => {
+            weighPulseTimersRef.current.delete(id);
+            setLiveWeighIds((prevSet) => {
+              const next = new Set(prevSet);
+              next.delete(id);
+              return next;
+            });
+          }, 3000)
+        );
+      });
     }
     prevNotificationIdsRef.current = current;
   }, [store.notifications, store.settings.soundOn, store.hydrated]);
 
   // Stop any ringing chime if the front unmounts (role switch).
-  useEffect(() => () => stopChime(), []);
+  useEffect(
+    () => () => {
+      stopChime();
+      weighPulseTimersRef.current.forEach((t) => clearTimeout(t));
+      weighPulseTimersRef.current.clear();
+    },
+    []
+  );
 
   // Banner shows only notifications not dismissed yet. Dismissed records
   // stay in store.notifications (unread badge + Weigh-ins tab) — the
@@ -323,7 +360,7 @@ export default function FrontApp() {
             const ringUp = n.lines.reduce((sum, line) => sum + line.netLb * priceForFeed(line.feedNumber), 0);
             const receivedTime = new Date(n.receivedAt ?? 0).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
             return (
-              <div key={n.id} className="weigh-arrive" role="status" style={{ padding: "20px 24px", background: "var(--color-maroon)", boxShadow: "0 10px 25px rgba(0,0,0,0.20)", margin: "12px 16px 0 16px", borderRadius: 10, color: "var(--color-white)" }}>
+              <div key={n.id} className={`weigh-arrive${liveWeighIds.has(n.id) ? " weigh-pulse-live" : ""}`} role="status" style={{ padding: "20px 24px", background: "var(--color-maroon)", boxShadow: "0 10px 25px rgba(0,0,0,0.20)", margin: "12px 16px 0 16px", borderRadius: 10, color: "var(--color-white)" }}>
                 <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 16 }}>
                   <div style={{ minWidth: 0 }}>
                     <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
