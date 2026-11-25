@@ -292,3 +292,26 @@ test("switching one tab's role leaves the other tabs' screens alone; toast shows
   const overflow = await phoneToast.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
   expect(overflow).toBe(true);
 });
+
+test("Voice service heading + status pill never break mid-phrase at 390px (Pass 86, §100)", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openSettings(page);
+  const heading = page.getByRole("heading", { name: "Voice service" });
+  await heading.scrollIntoViewIfNeeded();
+  const pill = page.getByText("NOT CONNECTED", { exact: true });
+  await expect(pill).toBeVisible();
+  const boxes = await page.evaluate(() => {
+    const h3 = [...document.querySelectorAll("h3")].find((e) => e.textContent === "Voice service")!;
+    const span = h3.parentElement!.querySelector("span")!;
+    const r = (el: Element) => { const b = el.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; };
+    return { h3: r(h3), pill: r(span), overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth };
+  });
+  // One line each: 18px heading is ~27px tall, the tag ~23px. Before the
+  // fix the heading measured 54px ("Voice" / "service") and the pill 38px
+  // ("NOT" / "CONNECTED"). The pill drops to its own line below the
+  // heading instead of squeezing beside it.
+  expect(boxes.h3.h).toBeLessThanOrEqual(30);
+  expect(boxes.pill.h).toBeLessThanOrEqual(26);
+  expect(boxes.pill.y).toBeGreaterThanOrEqual(boxes.h3.y + boxes.h3.h);
+  expect(boxes.overflow).toBe(false);
+});

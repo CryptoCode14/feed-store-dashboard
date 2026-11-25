@@ -330,7 +330,7 @@ export default function SettingsPanel() {
 
       {/* 5. Voice service */}
       <div style={{ background: "var(--color-paper)", border: "2px solid var(--color-line)", borderRadius: 8, padding: 16, marginBottom: 12 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16 }}>
+        <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
           <Mic className="w-5 h-5 text-ink-soft" />
           <h3 style={{ fontSize: 18, fontWeight: 700, margin: 0, color: "var(--color-ink)" }}>Voice service</h3>
           <span className={connected ? "tag tag-success" : "tag tag-waiting"} style={{ marginLeft: 4 }}>
