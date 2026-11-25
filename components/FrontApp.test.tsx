@@ -1520,7 +1520,7 @@ describe("Pass 53 (§68): combined-seed strip — re-weigh plus other customers 
     // 140 lbs Sweet Feed ($50.40), Chen 100 lbs Barley ($28.00).
     // Latest-per-customer: 57.60 + 133.45 + 50.40 + 28.00 = $269.45.
     // All-events sum ($330.25) must never appear; "Weighed today" and
-    // "Feed lines weighed" still count EVENTS (5 and 7).
+    // "Lines weighed" still count EVENTS (5 and 7).
     const wrapper = ({ children }: { children: React.ReactNode }) => (
       <StoreProvider>
         <Probe>{children}</Probe>
@@ -1550,7 +1550,7 @@ describe("Pass 53 (§68): combined-seed strip — re-weigh plus other customers 
     expect(screen.getByText("$269.45")).toBeInTheDocument();
     expect(screen.queryByText("$330.25")).toBeNull();
     expect(screen.getByText("Weighed today").parentElement).toHaveTextContent("5");
-    expect(screen.getByText("Feed lines weighed").parentElement).toHaveTextContent("7");
+    expect(screen.getByText("Lines weighed").parentElement).toHaveTextContent("7");
     // Every event card kept: 2 Garcia + 1 each for 16, 18, 21.
     expect(screen.getAllByTestId("weighed-card-17")).toHaveLength(2);
     expect(screen.getAllByTestId("weighed-card-16")).toHaveLength(1);
@@ -1765,7 +1765,7 @@ describe("Pass 64 (§79): pruned weighs and the strip at the 20 cap", () => {
     expect(screen.getByText("$633.60")).toBeInTheDocument();
     expect(screen.queryByText("$694.40")).toBeNull();
     expect(screen.getByText("Weighed today").parentElement).toHaveTextContent("20");
-    expect(screen.getByText("Feed lines weighed").parentElement).toHaveTextContent("20");
+    expect(screen.getByText("Lines weighed").parentElement).toHaveTextContent("20");
     expect(document.querySelectorAll('[data-testid^="weighed-card-"]')).toHaveLength(20);
     expect(screen.queryAllByTestId("weighed-card-24")).toHaveLength(0);
     expect(screen.getAllByTestId("weighed-card-43")).toHaveLength(2);

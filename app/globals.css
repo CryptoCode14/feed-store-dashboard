@@ -828,3 +828,25 @@ body {
     visibility: hidden;
   }
 }
+
+/* Pass 87 (§101): the Weigh-ins strip's 32px ring-up total is wider
+   than its third of the strip at 390px ("$133.45" needs ~126px in an
+   ~87px column), so the grid's min-content stole width from the
+   first two columns: "Weighed today" and "Lines weighed" wrapped to
+   two lines and their numerals sat a full line below the total —
+   measured on the probe87b event shot, not guessed. (The rename to
+   "Lines weighed" fixed only the empty strip, where the total is a
+   narrow "—".) Below 520px the strip goes 2+1: the two counts share
+   the first row, the ring-up takes its own full-width row below, so
+   every label stays one line and every numeral sits on its own
+   baseline. Above 520px nothing changes: three across, as before.
+   The grid columns are inline, so the override needs !important;
+   the last-child span is not set inline, so it needs none. */
+@media (max-width: 520px) {
+  .weigh-strip {
+    grid-template-columns: 1fr 1fr !important;
+  }
+  .weigh-strip > :last-child {
+    grid-column: 1 / -1;
+  }
+}

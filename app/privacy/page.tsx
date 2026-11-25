@@ -2,8 +2,18 @@ import Link from 'next/link'
 
 export default function PrivacyPage() {
   return (
-    <main className="min-h-screen bg-white text-ink font-sans p-6 md:p-12">
-      <section className="max-w-2xl mx-auto">
+    <main className="min-h-screen bg-white text-ink font-sans flex flex-col">
+      {/* Pass 87 (§101): the page was a bare column of text on white —
+          the only screen in the app with no site identity. It now
+          opens with the store logo and closes with the same footer
+          line the TV, front, and phone screens carry, so a customer
+          arriving from the footer Privacy link still knows where
+          they are. No new borders or rules — logo and type only. */}
+      <header className="px-6 md:px-12 pt-6 md:pt-10">
+        <img src="/brand-logo.png" alt="West Slope Farm & Ranch" style={{ height: 44, width: "auto", display: "block" }} />
+      </header>
+
+      <section className="max-w-2xl mx-auto px-6 md:px-12 py-10 flex-1 w-full">
         <h1 className="text-3xl font-display text-[#7a1f2b] mb-6">Privacy — West Slope Farm & Ranch Delta</h1>
 
         <p className="mb-4 leading-relaxed">
@@ -33,6 +43,10 @@ export default function PrivacyPage() {
           <Link href="/" className="text-[#7a1f2b] underline">Back to dashboard</Link>
         </p>
       </section>
+
+      <footer style={{ padding: "12px 24px", fontSize: 12, color: "var(--color-ink-soft)", background: "var(--color-paper)" }}>
+        (970) 874-7689 · 551 W 5th St, Delta, CO · © 2026 West Slope Farm &amp; Ranch Delta · Developed by Kropf Technologies
+      </footer>
     </main>
   )
 }
