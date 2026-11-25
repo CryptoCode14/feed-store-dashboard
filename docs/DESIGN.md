@@ -3122,3 +3122,73 @@ Read every fresh shot by eye (pixel size verified first). Drift found and fixed:
 - §83.5 open questions: phone "To Pull" vs TV "Orders" (still Westin's call — this pass restyled, did not rename); white below the TV clear band (~231px now on a quiet board, was ~259px — the 28px gap moved it, it did not remove it); talk-to-front button on the phone (HOLD, §86.6).
 - Remaining nits (recorded, not blocking): front rail under a MISSED status still says "waiting 22 min" (§66.7); 5-line form boundary (§46 ruling); Done-column empty bottom at 0 done on a rush board (§29 ruling); phone Past footer copyright wraps to two lines at 390px (§81.6); after a 5+ exchange voice transcript the form Send order sits ~142px below the 820 fold (§85.4); settings role labels wrap to two lines at 390px (§86.3 — the buttons hold them, pre-existing shape).
 - The :4173 server (PID 2293, plain `python3 -m http.server 4173 -d out`) was still alive at pass end, serving the rebuilt `out/`.
+
+- PUSHED TO MAIN: save point at this pass. dashboard-v2 `2bbc229` ("Pass 71: Westin gallery feedback — TV 28px gap, phone restyled to TV tokens, settings pill track, front 390px nav + header fixes; 5 new e2e tests"), merged to main as `e2280ab` ("Merge dashboard-v2 into main (save point, Pass 71)"), pushed 2026-11-25 ~19:20 UTC via gh HTTPS as CryptoCode14. Verified on origin: main `e2280ab`, dashboard-v2 `2bbc229`. Work continues on dashboard-v2; push again at the next green checkpoint. The :4173 server is the plain `python3 -m http.server 4173 -d out` (PID 2293), still alive at pass end, serving the rebuilt `out/`.
+
+## 87. Pass 72 — re-verify Pass 71's redesign at volume + fresh-eyes sweep (2026-11-25, overnight)
+
+Pass 71 (§86) built Westin's gallery feedback; this pass proves it holds under real load and on every tab, and sweeps all 7 screens with fresh eyes. One real defect found and fixed (§87.4); everything else held.
+
+### 87.0 Probe method (probe72, 31/31 checks, stamp 202611251924)
+
+Fresh browser context per case group, Playwright Chromium against :4173, seed pattern from Pass 67/68 (poll until LS_KEY exists before overwriting, §83.2 race). Volume seed: the tv69 rush shape (12 open + 4 done) plus 2 extra ready + 2 extra done = 14 open, 6 done. Every screenshot's pixel size verified with a PNG-header read before reading it by eye (§66.6 rule). The first probe run had 3 check failures and 1 crash, all four the probe's fault, all diagnosed and fixed before the re-run (see §87.5 notes): a tag-style key mismatch (`bg` vs `backgroundColor`), a Mark-done string that named the old wording, a Past count that forgot the probe itself had just marked an order done, and an exact-name click on "Scheduled" whose accessible name carries its badge ("Scheduled(1)"). The app did not change between the two runs; the re-run is 31/31.
+
+### 87.1 Job 1 — TV gap at rush: HOLDS
+
+- Gap **28px** (header-bottom to grid-top), 12 tickets, 4 columns x 3 rows, every row exactly **250px** — density lock intact. Footer bottom **1063/1080**, grid bottom 928, footer top 996 — the 28px came out of the section's slack, as in §86.
+- Footer at rush: "14 orders · oldest waiting 45 min · 6 done · +2 more — newest not shown, already counted in the 14 orders" — the overflow line carries the 2 hidden tickets (the seed has 14 open; the grid shows 12). Done column: 3 entries + "+3 more done" + "6 done · $237.10 rung up" + the full 5-feed ledger. Ledger sums checked by hand: Barley 280 lbs · $78.40, Layer Pellets 150 · $61.50, Cracked Corn 120 · $38.40, Sweet Feed 80 · $28.80, Alfalfa Pellets 100 · $30.00 — $78.40 + $61.50 + $38.40 + $28.80 + $30.00 = $237.10. No summed poundage anywhere.
+- Delivery wash + tags at volume: Alvarez NEXT UP maroon with bone DELIVERY + bone NEXT UP pills; Okafor/Meyer wash #F1E6C8 with brass pill + white word; Chen/Thompson plain cream, no tag. Strip still gone (no count text anywhere). Shot `tv-rush72-202611251924.png`, read by eye.
+- Quiet board, confirm-only: white below the clear band measures **266px** by this probe's method (footer top 996 − clear-band bottom 731; §86.9 recorded ~231px by a different measure — grid bottom 664). Same open item either way, Westin's call, not fixed (§87.9).
+
+### 87.2 Job 2 — phone restyle at volume: HOLDS
+
+- Volume seed on the phone: 14 To Pull, 6 done, page scroll height **3755px** at 390 — the list genuinely scrolls. All 14 order cards wear `.phone-ticket` (cream #E7E8E6, radius 10, border 0 — 0 bad cards of 14). Summary card same tokens, both numerals maroon (14 / 6), "Oldest waiting 45 min".
+- Header at volume: "West Slope Scale Bot" one line (29px tall, 199px wide), logo + clock on row 1, Online dot + word one unit on row 2, dot-to-word gap **6px**. No horizontal overflow (scrollW == clientW == 390). "PHONE REMOTE" count 0 everywhere.
+- Ready section reached by scroll ("Ready" heading at y=100 in view): Patel "Ready to pick up · waiting 31 min", Grant, Soto "Ready for delivery" + Delivery tag. Per-feed dollars exact (Okafor 150 lbs Barley · $42.00 = 150 × 0.28; Alvarez 200 × 0.32 = $64.00).
+- Mark done flow: tapping Mark done on Alvarez flips the summary 14 → 13 to pull, 6 → 7 done, oldest 45 → 38 min, and shows the white Undo inset inside the summary card ("Undo: D. Alvarez #50 marked done by mistake?"). Shot `phone-markdone72`.
+- Offline indicator: dispatching the offline event flips the header to a red dot + "Offline" ("Offline, connection status last changed 0 seconds ago"). Shot `phone-offline72`.
+- Past tab + ledger at volume: 7 done cards (6 seeded + Alvarez, just marked done), ledger "Today so far — 7 done · $301.10 rung up" with the full 5-feed ledger (Cracked Corn 320 lbs · $102.40, Barley 280 · $78.40, Layer Pellets 150 · $61.50, Sweet Feed 80 · $28.80, Alfalfa Pellets 100 · $30.00 — $102.40 + $78.40 + $61.50 + $28.80 + $30.00 = $301.10). Shot `phone-past72`. "To Pull" still says "To Pull" — expected, NOT renamed (Westin's call, §83.5).
+
+### 87.3 Job 3 — settings pill track + front 390 on ALL FOUR tabs: HOLDS
+
+- Settings at 1180: track radius 999, tab radius 999, track bone rgb(226, 228, 226), 4px padding. At 390 the armed "Tap again" label box sits entirely inside its button (span x 174–222, y 515.5–566.5; button x 151–239, y 513–569), and the second tap confirms + saved notice ("Saved — this device is now the Front tablet."). Shots `front-settings72`, `front-settings390-arm72`.
+- Front 390, every tab measured separately (New order, Scheduled, Weigh-ins, Settings — each with the Weigh-ins badge on, demoWeigh=16): nav 2 rows (button tops 108 / 160), every label 1 line, scrollWidth == clientWidth per button, no page overflow, header tag 21px / clock 24px tall (one line each). Shots `front390-neworder72`, `front390-scheduled72`, `front390-weigh-ins72`, `front390-settings72`.
+
+### 87.4 Fresh-eyes sweep (§23) — one real defect, fixed
+
+Read every fresh shot by eye (pixel size verified first). The Pass 71 surfaces all hold. The sweep caught the same squeeze one level down, on the two tabs the Pass 71 390px fix had not photographed:
+
+- **The tell:** at 390px the Scheduled card's `1fr auto` grid left ~90px for the text, so "Customer 20 — M. / Johnson" and "300 lbs Cracked / Corn" broke mid-name across three lines; the Weigh-ins event rows' nowrap figures ("Full 340 lbs · Net 130 lbs · $41.60", ~250px) left ~30px for the feed name, so "Cracked / Corn" and "Layer / Pellets" split. Same class as the Pass 71 nav defect (a fixed-width neighbor starving the text), just deeper in the page. It reads cheap because a feed store clerk reads feed names all day — a name split across lines is a name misread at a glance.
+- **The fix (FrontApp.tsx, 3 class hooks; globals.css, 1 media query, CSS-only):** below 520px the Scheduled card stacks to one column (text full width, "Move to board now" full-width maroon button + Cancel below it — the column flex stretches them), and each weigh line stacks (feed name on its own line, figures below, left-aligned). The "Weighed earlier" rows wear the same `.weigh-line` class: their figures are shorter, but a "short" annotation can grow them past the same squeeze. Above 520px nothing changes — the media query is the only thing that moves, and the 1180 control shot is byte-identical in layout to the pre-fix shot. No lock touched, no state, no copy changed.
+- **Post-fix photos (stamp 202611251932):** `front390-scheduled72b` ("Customer 20 — M. Johnson" one line, "300 lbs Cracked Corn" one line, full-width button); `front390-weighins72b` ("Cracked Corn / Full 340 lbs · Net 130 lbs · $41.60", "Barley / Full 485 · Net 145 · $40.60", "Layer Pellets / Full 610 · Net 125 · $51.25", Ring up $133.45 intact); `front-weighins72b` at 1180 (one-row lines, right-aligned figures, unchanged).
+- **Standing nits, confirmed unchanged:** front rail under a MISSED status still says "waiting 22 min" (§66.7); 5-line form boundary (§46 ruling); Done-column empty bottom at 0 done on a rush board (§29 ruling); phone Past footer copyright wraps to two lines at 390px (§81.6); white below the TV clear band (§87.1); settings role labels wrap to two lines at 390px (§86.3 — buttons hold them, pre-existing shape).
+
+### 87.5 Tests — what changed and WHY
+
+- **e2e 45/45 (was 42, +3 new in `e2e/pass72.spec.ts`).** (1) Front 390 Scheduled card: 1 grid column, name + feed line each 1 line, "Move to board now" full width and below the text. (2) Front 390 Weigh-ins rows: all 4 `.weigh-line` rows (3 event + 1 earlier) have whole feed names, figures below the name, column direction. (3) Front 1180 control: Scheduled card still 2 columns, weigh lines still one row — the fix cannot leak above the breakpoint.
+- **Two test failures on the way, both the test's fault.** (a) The Weigh-ins test first expected exactly 3 rows and failed on the 4th: the earlier row wears `.weigh-line` by design (§87.4), so the expectation now names all 4. (b) The first full-suite run's only failure was that same expectation; the other 44 passed on the first run.
+- **vitest 181/181, unchanged count.** No new unit tests: the fix is two CSS rules below a breakpoint; geometry is a browser property, locked by the e2e tests, same as Pass 71's nav fix.
+
+### 87.6 Gates (all green, this tree)
+
+- vitest 181/181 (10 files), tsc exit 0, voice-parser 18/18 (`node --test tests/voice-parser.test.ts`), Python 88/88 (`.venv/bin/python -m unittest discover -s tests`), build pass (routes /, /_not-found, /privacy), Playwright 45/45 (42 + 3 new). Scratch probes (`probe72.mjs`, `probe72b.mjs`, `probe72-results.json`) deleted before committing; shots kept.
+
+### 87.7 Models
+
+- GLM 5.3 (free/glm-5.3, one short prompt + the fix described): 2 flags, both REJECTED with in-session evidence. (1) "The nowrap figures span can still overflow viewports under ~250px (e.g. 320px)" — the app's narrowest tested width is 390px everywhere (all e2e, all screenshots); the figures fit on their own line at 390 in the post-fix photo and the e2e geometry assertions pass. There is no 320px target to protect. (2) "Confirm the boundary is inclusive (max-width: 519px vs 520px)" — backwards: `max-width: 520px` IS inclusive, 520px gets the fix, and it matches the existing Pass 71 breakpoint convention for the nav and header on the same surface. The implementation, photos, and tests are this pass's own; the model wrote no code.
+
+### 87.8 Visual checks — fresh gallery set, stamps 202611251924/25/32, all 7 + volume + 390 extras read by eye (pixel size verified first)
+
+- TV 1920x1080: quiet board, 28px of air under the header, Patel NEXT UP maroon, Garcia delivery wash + DELIVERY, Done 2 · $87.30, ledger Barley 180 · $50.40 / Layer Pellets 90 · $36.90, footer "5 orders · oldest waiting 31 min · 2 done". Rush: §87.1.
+- Front 1180x820: form fits at 820 with Send order visible, footer address + copyright one line. Front-weigh: banner $133.45, per-feed $41.60 / $40.60 / $51.25. Front-weighins: strip 1 / 3 / $133.45, C16 Full/Net, tare 210, Patel "Weighed earlier" 260 lbs · $78.00, "Still waiting (3)". Front-settings: summary strip, bone pill track, Front tablet active, Tuesday 8:00 AM, price table.
+- Phone 390x844: "West Slope Scale Bot" in the slab face, "● Online" one unit on its own line, cream summary (5 maroon / 2 maroon, Oldest waiting 31 min), cream order cards, Mark done maroon. "To Pull" still says "To Pull" — expected, NOT renamed (Westin's call, §83.5). Phone-past: "2 done · $87.30 rung up", ledger as on TV, Bring back.
+- Volume extras (stamp 202611251924): `phone-vol72` (14 To Pull, summary 14/6, Alvarez + Okafor cards), `phone-ready72` (Ready section by scroll, "Ready to pick up" / "Ready for delivery"), `phone-past72` (7 done · $301.10, 5-feed ledger), `phone-offline72` (red dot + Offline), `phone-markdone72` (13/7 + Undo inset).
+- 390 fix extras (stamp 202611251932): `front390-scheduled72b`, `front390-weighins72b`, `front-weighins72b` — §87.4.
+- **§23 verdict:** nothing reads cheap on any screen now. The one catch this sweep found was the 390px card squeeze on the Scheduled and Weigh-ins tabs — the same defect class as Pass 71's nav fix, one level deeper — fixed, photographed, and locked in-suite.
+
+### 87.9 Open items carried forward, unchanged
+
+- Real feed list, Pi sync, BotFather token, frozen-tab catch-up semantics unmeasured (§55.3). The `/done` board update still waits on the Supabase sync. Westin's §67.4 question stands. §67.3-family strip undercount rule is moot with the strip gone. Banner priority for re-weighs (§68.6) unchanged.
+- §83.5 open questions: phone "To Pull" vs TV "Orders" (still Westin's call — this pass restyled, did not rename); white below the TV clear band (266px by this probe's measure, Westin's call); talk-to-front button on the phone (HOLD, §86.6).
+- Remaining nits (recorded, not blocking): front rail under a MISSED status still says "waiting 22 min" (§66.7); 5-line form boundary (§46 ruling); Done-column empty bottom at 0 done on a rush board (§29 ruling); phone Past footer copyright wraps to two lines at 390px (§81.6); after a 5+ exchange voice transcript the form Send order sits ~142px below the 820 fold (§85.4); settings role labels wrap to two lines at 390px (§86.3 — the buttons hold them, pre-existing shape).
+- The :4173 server (PID 2293, plain `python3 -m http.server 4173 -d out`) was still alive at pass end, serving the rebuilt `out/`.

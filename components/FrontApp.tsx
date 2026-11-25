@@ -813,7 +813,7 @@ export default function FrontApp() {
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 {store.scheduled.map((order) => (
-                  <div key={order.id} className="card" style={{ padding: 14, display: "grid", gridTemplateColumns: "1fr auto", gap: 16, alignItems: "center" }}>
+                  <div key={order.id} className="card sched-card" style={{ padding: 14, display: "grid", gridTemplateColumns: "1fr auto", gap: 16, alignItems: "center" }}>
                     <div>
                       {/* Pass 20 (§35): no DELIVERY tag here and no
                           "Tuesday at 8:00 AM" line. Every scheduled
@@ -1016,7 +1016,7 @@ export default function FrontApp() {
                                 )?.qtyLb;
                                 const short = ordered !== undefined && line.netLb < ordered;
                                 return (
-                                  <div key={`${n.id}-${line.feedNumber}`} style={{ display: "flex", justifyContent: "space-between", gap: 12, marginBottom: 6 }}>
+                                  <div key={`${n.id}-${line.feedNumber}`} className="weigh-line" style={{ display: "flex", justifyContent: "space-between", gap: 12, marginBottom: 6 }}>
                                     <span>{feedName(line.feedNumber)}</span>
                                     <span className="tnum" style={{ whiteSpace: "nowrap" }}>
                                       Full <strong>{line.fullWeightLb} lbs</strong> · Net <strong>{line.netLb} lbs</strong> · <strong>{money(line.netLb * priceForCapturedLine(n.customerNumber, line.feedNumber))}</strong>
@@ -1115,7 +1115,7 @@ export default function FrontApp() {
                                     : undefined;
                                   const short = ordered !== undefined && l.qtyLb < ordered;
                                   return (
-                                    <div key={`${order.id}-${l.feedNumber}`} style={{ display: "flex", justifyContent: "space-between", gap: 12, marginBottom: 4 }}>
+                                    <div key={`${order.id}-${l.feedNumber}`} className="weigh-line" style={{ display: "flex", justifyContent: "space-between", gap: 12, marginBottom: 4 }}>
                                       <span>{feedName(l.feedNumber)}</span>
                                       <span className="tnum" style={{ whiteSpace: "nowrap" }}>
                                         {l.qtyLb} lbs · <strong>{money(l.qtyLb * l.pricePerLb)}</strong>
