@@ -72,6 +72,14 @@ export interface Store {
 const Ctx = createContext<Store | null>(null);
 
 export const LS_KEY = "feedstore-v2-state-v1";
+/** Role lives here, NOT in the shared payload (Pass 39, §54): the role is
+ * per-tab identity (which screen this tab is), not shared board state.
+ * Every tab stamps its own role into this key on load (?role=) and on a
+ * Settings role switch, and reads it once at hydration as the fallback
+ * when there is no ?role=. No tab ever re-reads it afterwards, so one
+ * tab stamping its role can never flip another tab's screen — which is
+ * exactly what the shared payload did before this key existed. */
+export const ROLE_KEY = "feedstore-v2-role-v1";
 
 /**
  * Prune weigh notifications: keep only today's (local calendar day),
@@ -107,6 +115,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const setRoleNotice = useCallback((msg: string | null) => setRoleNoticeState(msg), []);
   const lastDoneRef = useRef<Order | null>(null);
   const lastDoneStatusRef = useRef<Order["status"] | null>(null);
+  // Cross-tab sync (Pass 39, §54): the last JSON this tab wrote to LS,
+  // or applied from another tab. A sync-apply triggers this tab's own
+  // persistence effect, which writes the same JSON back and fires a
+  // storage event in the OTHER tab; without this skip the two tabs would
+  // re-render each other on every echo (and TvBoard's arrival effect
+  // would re-run on each one). Identical payload = nothing happened.
+  const lastPersistedJsonRef = useRef<string | null>(null);
+  // The storage listener must ignore events that arrive before this
+  // tab's own hydration read: that read already takes the latest LS
+  // value, so an early event would only race it.
+  const hydratedRef = useRef(false);
   // Latest orders, for handlers captured before a re-render: looking the
   // target up in the memo closure's `orders` can read a stale status and
   // record the wrong prior status for undo.
@@ -116,11 +135,24 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     try {
       const raw = localStorage.getItem(LS_KEY);
+      lastPersistedJsonRef.current = raw;
       if (raw) {
         const s = JSON.parse(raw);
         if (s.orders) setOrders(s.orders);
         if (s.scheduled) setScheduled(s.scheduled);
-        if (s.settings) setSettings({ ...DEFAULT_SETTINGS, ...s.settings });
+        if (s.settings) {
+          // Role resolution (Pass 39, §54): the role key wins; an older
+          // shared payload that still carries a role is the fallback;
+          // otherwise the default. A tab reads this once, at hydration.
+          const savedRole = localStorage.getItem(ROLE_KEY);
+          const role =
+            savedRole === "tv" || savedRole === "front" || savedRole === "phone"
+              ? savedRole
+              : s.settings.role === "tv" || s.settings.role === "front" || s.settings.role === "phone"
+                ? s.settings.role
+                : DEFAULT_SETTINGS.role;
+          setSettings({ ...DEFAULT_SETTINGS, ...s.settings, role });
+        }
         if (s.feeds) setFeeds(s.feeds);
         if (s.lastDone !== undefined) {
           setLastDone(s.lastDone ?? null);
@@ -132,17 +164,127 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     } catch {
       /* corrupted saved state: fall back to mock data, never blank */
     }
+    hydratedRef.current = true;
     setHydrated(true);
   }, []);
 
   useEffect(() => {
     if (!hydrated) return;
     try {
-      localStorage.setItem(LS_KEY, JSON.stringify({ orders, scheduled, settings, feeds, lastDone, lastDoneStatus, notifications, lastWeighInsReadAt }));
+      // Role is per-tab identity: it travels in its own key, not the
+      // shared payload (Pass 39, §54). With the role in the payload,
+      // every tab stamped its own role on load, the listener applied
+      // it, and RoleRouter followed it — the front tab became the TV
+      // the moment the TV loaded, then the phone. Worse, each tab's
+      // sync-apply echoed its own role back, so the persisted role
+      // ping-ponged between tabs and the phone tab flickered
+      // PHONE → FRONT → PHONE in its first second (probe39-debug-role).
+      // Role-free payloads are byte-identical across tabs when the
+      // board state matches, so the same-payload skip terminates the
+      // echo after one round-trip instead of looping forever.
+      const { role, ...settingsWithoutRole } = settings;
+      const json = JSON.stringify({ orders, scheduled, settings: settingsWithoutRole, feeds, lastDone, lastDoneStatus, notifications, lastWeighInsReadAt });
+      lastPersistedJsonRef.current = json;
+      localStorage.setItem(LS_KEY, json);
+      localStorage.setItem(ROLE_KEY, role);
     } catch {
       /* storage full/blocked: in-memory state still works */
     }
   }, [orders, scheduled, settings, feeds, lastDone, lastDoneStatus, notifications, lastWeighInsReadAt, hydrated]);
+
+  // Cross-tab sync (Pass 39, §54): the three screens share one LS key.
+  // Before this, a tab only learned about another tab's writes by
+  // reloading — the front's "Send order" never reached the TV, and the
+  // phone's Mark done never reached the TV or the front, until each
+  // reloaded — while the phone footer already promised "Changes here
+  // update the TV board right away." A `storage` event fires in every
+  // OTHER tab when one tab writes the key, so the provider re-reads
+  // the shared state on that event. This is localStorage sync within
+  // the existing architecture, NOT Supabase/Pi sync: each device still
+  // has its own LS; this only syncs tabs in one browser (the counter
+  // TV + front + phone on one machine, which is the spec's "press a
+  // button that sends the order to the TV").
+  //
+  // Guards, each load-bearing:
+  // - Same-payload skip (lastPersistedJsonRef): a sync-apply makes this
+  //   tab persist the same JSON back, which fires a storage event in
+  //   the other tab — identical payload means nothing happened, so the
+  //   echo is dropped instead of re-rendering (and re-running the
+  //   arrival detectors) forever.
+  // - Hydration gate (hydratedRef): events before this tab's own
+  //   hydration are ignored; the hydration read already takes the
+  //   latest LS value.
+  // - Corrupt payloads and a removed key (newValue null) are ignored,
+  //   never blanking the board — same rule as the hydration read.
+  //   Fields apply with the same guards as hydration (settings merged
+  //   over defaults, notifications pruned).
+  // - No form clobber: the order form, the voice draft, and the role
+  //   notice are component-local / ephemeral and are not in the
+  //   persisted payload, so a sync can never wipe a half-typed order.
+  //   The same idea, one level up: settings.role is per-tab identity,
+  //   so it lives in its own key (ROLE_KEY) and the handler keeps this
+  //   tab's own role via a functional updater — otherwise the front
+  //   tab becomes the TV, then the phone, and the echoed roles
+  //   ping-pong between tabs forever (see the persistence note).
+  // - No chime/flash storms: the sync only replaces state. TvBoard and
+  //   FrontApp detect arrivals by NEW ids against their own previous
+  //   render, so a status-only sync (mark done) flashes and chimes
+  //   nothing, and a genuinely new order flashes + chimes exactly once
+  //   — the same as if it had arrived by reload.
+  // - Last writer wins stays the rule: a tab that writes from a stale
+  //   snapshot still overwrites newer state, exactly as reload-sync
+  //   did. This listener replaces; it does not merge.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== LS_KEY) return;
+      if (!hydratedRef.current) return;
+      const raw = e.newValue;
+      if (typeof raw !== "string") return;
+      if (raw === lastPersistedJsonRef.current) return;
+      let s: {
+        orders?: Order[];
+        scheduled?: ScheduledOrder[];
+        settings?: Settings;
+        feeds?: Store["feeds"];
+        lastDone?: Order | null;
+        lastDoneStatus?: Order["status"] | null;
+        notifications?: WeighNotification[];
+        lastWeighInsReadAt?: number;
+      };
+      try {
+        s = JSON.parse(raw);
+      } catch {
+        return;
+      }
+      if (!s || typeof s !== "object") return;
+      lastPersistedJsonRef.current = raw;
+      if (s.orders) setOrders(s.orders);
+      if (s.scheduled) setScheduled(s.scheduled);
+      // Role guard: the role is per-tab identity and lives in its own
+      // key (ROLE_KEY), never in the synced payload — but an older
+      // payload may still carry one, and the guard must never trust a
+      // ref for this: a storage event can land between this tab's own
+      // ?role= stamp and the commit that refreshes settingsRef, and a
+      // stale ref would let the other tab's role overwrite the stamp
+      // (the phone tab flickered PHONE → FRONT in probe39-debug-role
+      // for exactly this reason). The functional updater always sees
+      // the latest committed role, so the payload's role — from any
+      // tab, any build — can never become this tab's role. Other
+      // settings still apply. soundOn stays shared: it is a deliberate
+      // Settings choice, and per-device sound is a product decision
+      // for Westin, not something to split overnight.
+      if (s.settings) setSettings((prev) => ({ ...DEFAULT_SETTINGS, ...s.settings, role: prev.role }));
+      if (s.feeds) setFeeds(s.feeds);
+      if (s.lastDone !== undefined) {
+        setLastDone(s.lastDone ?? null);
+        setLastDoneStatus(s.lastDoneStatus ?? null);
+      }
+      if (s.notifications) setNotifications(pruneNotifications(s.notifications));
+      if (typeof s.lastWeighInsReadAt === "number") setLastWeighInsReadAt(s.lastWeighInsReadAt);
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
 
   const value: Store = useMemo(
     () => ({
