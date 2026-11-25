@@ -36,8 +36,14 @@ say "Installing Python packages into venv"
 /opt/feedstore/venv/bin/pip install --quiet 'python-telegram-bot==22.8' faster-whisper pyserial
 
 if [ -d "${REPO_DIR}/telegram" ]; then
-  say "Copying telegram/ folder"
-  cp -r "${REPO_DIR}/telegram" /opt/feedstore/telegram
+  say "Copying telegram/ files"
+  # Copy the FILES, not the folder: `cp -r telegram /opt/feedstore/telegram`
+  # nests a second copy at /opt/feedstore/telegram/telegram on every
+  # re-run, and the stale inner copy shadows nothing but confuses the
+  # next reader. Explicit files also leave __pycache__ behind.
+  mkdir -p /opt/feedstore/telegram
+  cp "${REPO_DIR}/telegram/"*.py "${REPO_DIR}/telegram/"*.txt "${REPO_DIR}/telegram/"*.md /opt/feedstore/telegram/
+  rm -rf /opt/feedstore/telegram/__pycache__
 else
   say "WARNING: ${REPO_DIR}/telegram not found, skipping copy"
 fi

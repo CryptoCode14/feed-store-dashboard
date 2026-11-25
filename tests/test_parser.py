@@ -97,6 +97,51 @@ class TestParseCommand(unittest.TestCase):
         p = parse_command("customer 16 feed ninety capture")
         self.assertEqual(p["feed_number"], 90)
 
+    def test_customer_seven_word_parses(self):
+        # The customer regex was capped at sixteen..ninety, so
+        # "customer seven" asked "Which customer?" for a customer the
+        # user had already named. Same for every word below sixteen.
+        p = parse_command("customer seven feed 7 capture")
+        self.assertEqual(p["customer_number"], 7)
+        self.assertEqual(p["feed_number"], 7)
+        self.assertEqual(p["action"], "full")
+        self.assertIsNone(p["question"])
+        self.assertEqual(parse_command("customer one feed 7 tare")["customer_number"], 1)
+
+    def test_customer_sixty_seven_compound_is_67_not_60(self):
+        p = parse_command("customer sixty seven feed 7 capture")
+        self.assertEqual(p["customer_number"], 67)
+        self.assertIsNone(p["ambiguous"])
+        # Transcript noise — double space, hyphen — must not break the
+        # compound back into a bare tens word (60).
+        self.assertEqual(
+            parse_command("customer sixty  seven feed 7 capture")["customer_number"], 67
+        )
+        self.assertEqual(
+            parse_command("customer sixty-seven feed 7 capture")["customer_number"], 67
+        )
+
+    def test_bare_leading_word_number_parses_and_flags(self):
+        # A voice transcript gives "sixteen 7 capture", not digits.
+        p = parse_command("sixteen 7 capture")
+        self.assertEqual(p["customer_number"], 16)
+        self.assertEqual(p["feed_number"], 7)
+        self.assertEqual(p["ambiguous"], "Did you say sixteen or sixty?")
+        self.assertEqual(p["ambiguous_field"], "customer")
+        p = parse_command("sixty 7 capture")
+        self.assertEqual(p["customer_number"], 60)
+        self.assertEqual(p["ambiguous"], "Did you say sixteen or sixty?")
+
+    def test_two_word_lead_falls_through_instead_of_guessing(self):
+        # "sixty seven 7 capture" is customer 67 — splitting it into
+        # customer 60 / feed 7 would capture the wrong customer. Ask.
+        p = parse_command("sixty seven 7 capture")
+        self.assertIsNone(p["customer_number"])
+        self.assertEqual(p["question"], "Which customer?")
+        p = parse_command("one hundred 7 capture")
+        self.assertIsNone(p["customer_number"])
+        self.assertEqual(p["question"], "Which customer?")
+
 
 class TestNetWeight(unittest.TestCase):
     def test_customer_16_example(self):
@@ -213,6 +258,34 @@ class TestAmbiguousFlow(unittest.IsolatedAsyncioTestCase):
         replies = await self._send(ctx, "16 7 capture")
         self.assertTrue(any("not above the last weight" in r for r in replies))
 
+class TestAllowedChatIds(unittest.TestCase):
+    """get_allowed_chat_ids fails closed: unset or empty answers nobody."""
+
+    def setUp(self):
+        self._saved = os.environ.pop("ALLOWED_CHAT_IDS", None)
+        import bot as bot_module
+
+        self.bot = bot_module
+
+    def tearDown(self):
+        if self._saved is None:
+            os.environ.pop("ALLOWED_CHAT_IDS", None)
+        else:
+            os.environ["ALLOWED_CHAT_IDS"] = self._saved
+
+    def test_unset_is_fail_closed(self):
+        os.environ.pop("ALLOWED_CHAT_IDS", None)
+        self.assertEqual(self.bot.get_allowed_chat_ids(), set())
+
+    def test_empty_is_fail_closed(self):
+        os.environ["ALLOWED_CHAT_IDS"] = ""
+        self.assertEqual(self.bot.get_allowed_chat_ids(), set())
+
+    def test_numbers_parsed_non_numbers_ignored(self):
+        os.environ["ALLOWED_CHAT_IDS"] = "1, 2, nope"
+        self.assertEqual(self.bot.get_allowed_chat_ids(), {1, 2})
+
+
 class TestLocalApiCapture(unittest.TestCase):
     """POST /api/capture: a tare with no feed must not print 'None'."""
 
@@ -244,6 +317,33 @@ class TestLocalApiCapture(unittest.TestCase):
             self.assertIn("reply", data)
             self.assertNotIn("None", data["reply"])
             self.assertIn("Tare saved for Customer 16", data["reply"])
+        finally:
+            server.shutdown()
+
+    def test_non_dict_json_returns_400_not_dropped_connection(self):
+        # A JSON list/string/number parses fine but has no .get — it used
+        # to raise AttributeError out of the handler and drop the
+        # tablet's connection with no answer at all.
+        server, port, local_api = self._start_server()
+        try:
+            conn = HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.request(
+                "POST", "/api/capture", body="[1, 2]",
+                headers={"Content-Type": "application/json"},
+            )
+            resp = conn.getresponse()
+            self.assertEqual(resp.status, 400)
+            self.assertIn("JSON object", json.loads(resp.read())["error"])
+            conn.close()
+            conn = HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.request(
+                "DELETE", "/api/capture", body='"hello"',
+                headers={"Content-Type": "application/json"},
+            )
+            resp = conn.getresponse()
+            self.assertEqual(resp.status, 400)
+            self.assertIn("JSON object", json.loads(resp.read())["error"])
+            conn.close()
         finally:
             server.shutdown()
 
@@ -364,6 +464,31 @@ class TestLocalApiDeleteRechain(unittest.TestCase):
             r5 = self._capture(port, local_api, "customer 16 feed 11 capture", 610)
             self.assertIn("error", r5)
             self.assertIn("not above the last weight", r5["error"])
+        finally:
+            server.shutdown()
+
+    def test_delete_only_capture_drops_stale_last_weight(self):
+        # Delete the only capture: last_weight must go with the chain, or
+        # the next full for the same barrel fails the #11 gate on a dead
+        # number (340) and nothing tells the worker to re-tare.
+        server, port, local_api = self._start_server()
+        try:
+            self._capture(port, local_api, "customer 16 tare", 210)
+            r1 = self._capture(port, local_api, "customer 16 feed 7 capture", 340)
+            self.assertEqual(r1["net_lb"], 130)
+            status, data = self._delete(port, local_api, 16, 7)
+            self.assertEqual(status, 200)
+            self.assertEqual(data["remaining"], 0)
+            import sqlite3
+            conn = sqlite3.connect(local_api.DB_PATH)
+            lw = conn.execute(
+                "SELECT last_weight FROM last_weight WHERE customer_number = 16"
+            ).fetchone()
+            conn.close()
+            self.assertIsNone(lw)
+            r2 = self._capture(port, local_api, "customer 16 feed 7 capture", 340)
+            self.assertIn("error", r2)
+            self.assertIn("tare first", r2["error"])
         finally:
             server.shutdown()
 

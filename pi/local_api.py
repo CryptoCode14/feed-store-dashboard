@@ -171,6 +171,14 @@ def _rechain(conn, customer_number: int):
         (customer_number,),
     ).fetchall()
     if not rows:
+        # No captures left: drop the stale base weight. Otherwise the
+        # next full for this customer fails the #11 gate on a dead number
+        # (last full of a deleted chain) and nothing tells the worker to
+        # re-tare — the honest answer is "Save the tare first".
+        conn.execute(
+            "DELETE FROM last_weight WHERE customer_number = ?",
+            (customer_number,),
+        )
         return
     # The tare is the "previous weight" recorded on the earliest remaining
     # capture (the true tare when the first capture is intact; the previous
@@ -226,7 +234,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json(404, {"error": "not found"})
 
     def do_POST(self):
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
         if self.path == "/api/voice":
             if not _check_write_auth(self):
                 return
@@ -237,6 +248,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             # Minimal multipart extraction: take the bytes after the blank
             # line following the part headers. Good enough for one audio part.
+            tmp = None
             try:
                 _, body = raw.split(b"\r\n\r\n", 1)
                 audio = body.rsplit(b"\r\n--", 1)[0]
@@ -256,11 +268,15 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(503, {"error": "Voice service did not answer. Type the order instead."})
                 return
             finally:
-                for p in (tmp, tmp + ".wav"):
-                    try:
-                        os.unlink(p)
-                    except Exception:
-                        pass
+                # tmp is None when the temp file itself could not be made;
+                # without the guard the finally raised NameError and the
+                # tablet got a dropped connection instead of a 503.
+                if tmp:
+                    for p in (tmp, tmp + ".wav"):
+                        try:
+                            os.unlink(p)
+                        except Exception:
+                            pass
             self._json(200, {"transcript": transcript})
             return
         if self.path == "/api/capture":
@@ -271,7 +287,17 @@ class Handler(BaseHTTPRequestHandler):
             except json.JSONDecodeError:
                 self._json(400, {"error": "bad JSON"})
                 return
-            parsed = parse_command(payload.get("text", ""))
+            # A JSON list/string/number parses fine but has no .get — it
+            # used to raise AttributeError out of the handler and drop the
+            # tablet's connection with no answer at all.
+            if not isinstance(payload, dict):
+                self._json(400, {"error": "send a JSON object"})
+                return
+            raw_text = payload.get("text", "")
+            if not isinstance(raw_text, str):
+                self._json(400, {"error": "send text as a string"})
+                return
+            parsed = parse_command(raw_text)
             if parsed["question"]:
                 self._json(200, {"question": parsed["question"]})
                 return
@@ -344,11 +370,17 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not _check_write_auth(self):
             return
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = 0
         try:
             payload = json.loads(self.rfile.read(length) or b"{}")
         except json.JSONDecodeError:
             self._json(400, {"error": "bad JSON"})
+            return
+        if not isinstance(payload, dict):
+            self._json(400, {"error": "send a JSON object"})
             return
         cust = payload.get("customer_number")
         feed = payload.get("feed_number")

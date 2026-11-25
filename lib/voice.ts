@@ -67,7 +67,10 @@ function wordsToNumber(text: string): number | undefined {
 }
 
 export function parseVoiceText(raw: string): ParsedOrder {
-  const text = raw.toLowerCase().trim();
+  // Normalise before matching: hyphens become spaces ("sixty-seven") and
+  // runs of whitespace collapse, so a transcript's double space or
+  // hyphen never breaks the compound branch below.
+  const text = raw.toLowerCase().trim().replace(/-/g, " ").replace(/\s+/g, " ");
   const out: ParsedOrder = { raw };
 
   // delivery
@@ -80,16 +83,29 @@ export function parseVoiceText(raw: string): ParsedOrder {
   else if (/\b(full weight|final weight|gross|total weight|capture|weigh it|get weight|full|weigh)\b/.test(text))
     out.action = "full";
 
-  // customer number: "customer 16" / "cust 16" / "ticket 16"
-  const cust = text.match(/(?:customer|cust|ticket)(?:\s+number)?\s+(\d+|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\b/);
+  // customer number: "customer 16" / "cust 16" / "ticket 16" — all number
+  // words, longest-first, same as the feed regex: "seventy" must not match
+  // as "seven", and a tens+ones compound ("sixty seven" = 67) must match
+  // whole instead of stopping at the tens word. The customer regex was
+  // capped at sixteen..ninety, so "customer seven" asked "Which customer?"
+  // for a customer the user had already named.
+  const cust = text.match(/(?:customer|cust|ticket)(?:\s+number)?\s+(\d+|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\s+(?:one|two|three|four|five|six|seven|eight|nine)|seventy|eighty|ninety|seventeen|eighteen|nineteen|sixteen|fifteen|fourteen|thirteen|twelve|eleven|twenty|thirty|forty|fifty|sixty|ten|nine|eight|seven|six|five|four|three|two|one|hundred)\b/);
   const custWord = cust?.[1];
+  let leadCustWord: string | undefined;
   if (cust) out.customerNumber = wordsToNumber(cust[1]);
   else {
-    // bare leading number: "16 7 capture"
-    const lead = text.match(/^(\d+)\s+(\d+)/);
+    // bare leading number: "16 7 capture" — or the word form a voice
+    // transcript gives, "sixteen 7 capture". Second slot is digits only
+    // on purpose: "sixty seven 7 capture" must NOT split into customer 60
+    // / feed 7 (the true customer is 67), so a two-word lead falls
+    // through to "Which customer?" instead of guessing. "hundred" is left
+    // out for the same reason ("one hundred 7" would split into
+    // customer 1 / feed 100).
+    const lead = text.match(/^(\d+|seventy|eighty|ninety|seventeen|eighteen|nineteen|sixteen|fifteen|fourteen|thirteen|twelve|eleven|twenty|thirty|forty|fifty|sixty|ten|nine|eight|seven|six|five|four|three|two|one)\s+(\d+)/);
     if (lead) {
-      out.customerNumber = parseInt(lead[1], 10);
+      out.customerNumber = wordsToNumber(lead[1]);
       out.feedNumber = parseInt(lead[2], 10);
+      if (!/^\d+$/.test(lead[1])) leadCustWord = lead[1];
     }
   }
 
@@ -117,7 +133,7 @@ export function parseVoiceText(raw: string): ParsedOrder {
     }
     return undefined;
   };
-  const custPair = pairFor(custWord);
+  const custPair = pairFor(custWord) ?? pairFor(leadCustWord);
   const feedPair = pairFor(feedWord);
   if (custPair) {
     out.ambiguous = `${custPair[0]} or ${custPair[1]}`;

@@ -25,6 +25,20 @@ if [ "${URL}" != "http://localhost:8000/?role=tv" ]; then
   fi
 fi
 
+# If we are on the local board, wait for it to answer before Chromium
+# opens: the board service starts in parallel with the kiosk, and a dead
+# first load shows Chromium's error page and never retries on its own.
+# After 30s we open anyway — the kiosk service restarts Chromium if it
+# exits, and a human can see the error instead of a hung boot.
+if [ "$URL" = "http://localhost:8000/?role=tv" ]; then
+  for _ in $(seq 1 30); do
+    if curl -fsS -m 2 -o /dev/null "http://localhost:8000/" 2>/dev/null; then
+      break
+    fi
+    sleep 1
+  done
+fi
+
 exec chromium-browser --kiosk --noerrdialogs --disable-infobars \
   --disable-session-crashed-bubble --disable-features=Translate \
   --autoplay-policy=no-user-gesture-required "$URL" 2>/dev/null \
