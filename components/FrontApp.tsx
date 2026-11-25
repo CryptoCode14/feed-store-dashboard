@@ -98,6 +98,24 @@ export default function FrontApp() {
     return stored ? stored.pricePerLb : feedPrice(feedNumber);
   };
 
+  // Price at order time for a captured line (Pass 37, §52): a feed price
+  // edited in Settings prices NEW orders only — the panel says so, and
+  // the Pass 27 test locks it — so a weigh-in ring-up must use the
+  // matching order line's own pricePerLb. The banner, rail panel, and
+  // Weigh-ins tab all priced captures at the LIVE price, so editing
+  // Cracked Corn 0.32 → 0.50 re-priced Customer 16's already-weighed
+  // $133.45 to $170.75 (and to $240.75 once the "1." keystroke bug had
+  // stored Layer Pellets at $1.00) while the phone Past ledger — which
+  // uses the order lines — still said $133.45. Two dollars for one
+  // order, and the counter would have rung up the wrong one. Falls back
+  // to the live price when no matching order exists on the board.
+  const priceForCapturedLine = (customerNumber: number, feedNumber: number): number => {
+    const order =
+      store.orders.find((o) => o.customerNumber === customerNumber && o.status !== "done") ??
+      store.orders.find((o) => o.customerNumber === customerNumber);
+    return order?.lines.find((l) => l.feedNumber === feedNumber)?.pricePerLb ?? priceForFeed(feedNumber);
+  };
+
   const addLine = () => setForm((prev) => ({ ...prev, lines: [...prev.lines, { feed: "", qty: "" }] }));
   const removeLine = (index: number) => setForm((prev) => ({ ...prev, lines: prev.lines.filter((_, i) => i !== index) }));
 
@@ -357,7 +375,7 @@ export default function FrontApp() {
       {visibleNotifications.length > 0 && activeSection !== "weighins" && (
         <div aria-live="polite" role="status" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           {latestNotifications.map((n) => {
-            const ringUp = n.lines.reduce((sum, line) => sum + line.netLb * priceForFeed(line.feedNumber), 0);
+            const ringUp = n.lines.reduce((sum, line) => sum + line.netLb * priceForCapturedLine(n.customerNumber, line.feedNumber), 0);
             const receivedTime = new Date(n.receivedAt ?? 0).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
             return (
               <div key={n.id} className={`weigh-arrive${liveWeighIds.has(n.id) ? " weigh-pulse-live" : ""}`} role="status" style={{ padding: "20px 24px", background: "var(--color-maroon)", boxShadow: "0 10px 25px rgba(0,0,0,0.20)", margin: "12px 16px 0 16px", borderRadius: 10, color: "var(--color-white)" }}>
@@ -411,7 +429,7 @@ export default function FrontApp() {
                             §26.4 killed on the phone. The ring-up
                             hero always renders: it is the charge. */}
                         {n.lines.length > 1 && (
-                          <span className="tnum" style={{ fontSize: 24, fontWeight: 700, color: "var(--color-brass-text)", whiteSpace: "nowrap" }}>{money(line.netLb * priceForFeed(line.feedNumber))}</span>
+                          <span className="tnum" style={{ fontSize: 24, fontWeight: 700, color: "var(--color-brass-text)", whiteSpace: "nowrap" }}>{money(line.netLb * priceForCapturedLine(n.customerNumber, line.feedNumber))}</span>
                         )}
                       </div>
                     ))}
@@ -686,7 +704,7 @@ export default function FrontApp() {
                     <span className="tag tag-success">WEIGHED</span>
                   </div>
                   {latestNotifications.map((n) => {
-                    const ringUp = n.lines.reduce((sum, line) => sum + line.netLb * priceForFeed(line.feedNumber), 0);
+                    const ringUp = n.lines.reduce((sum, line) => sum + line.netLb * priceForCapturedLine(n.customerNumber, line.feedNumber), 0);
                     return (
                       <div key={n.id} style={{ marginTop: 6 }}>
                         <strong>{notificationName(n.customerNumber)}</strong>
@@ -705,7 +723,7 @@ export default function FrontApp() {
                             {/* Pass 15 (§30): quantity first, like the TV
                                 tickets — "130 lbs Cracked Corn", not
                                 "Cracked Corn 130 lbs". */}
-                            <span className="tnum">{line.netLb} lbs</span> {feedName(line.feedNumber)}{n.lines.length > 1 && (<> · <span className="tnum">{money(line.netLb * priceForFeed(line.feedNumber))}</span></>)}
+                            <span className="tnum">{line.netLb} lbs</span> {feedName(line.feedNumber)}{n.lines.length > 1 && (<> · <span className="tnum">{money(line.netLb * priceForCapturedLine(n.customerNumber, line.feedNumber))}</span></>)}
                           </div>
                         ))}
                         <div style={{ marginTop: 2 }}>
@@ -790,7 +808,7 @@ export default function FrontApp() {
               // records what was captured, and the ordered qty can differ.
               const weighed = [...store.notifications].sort((a, b) => (b.receivedAt ?? 0) - (a.receivedAt ?? 0));
               const totalRingUp = weighed.reduce(
-                (s, n) => s + n.lines.reduce((x, l) => x + l.netLb * priceForFeed(l.feedNumber), 0),
+                (s, n) => s + n.lines.reduce((x, l) => x + l.netLb * priceForCapturedLine(n.customerNumber, l.feedNumber), 0),
                 0
               );
               // §26: no summed poundage anywhere on this tab. Pounds
@@ -868,7 +886,7 @@ export default function FrontApp() {
                   ) : (
                     <div style={{ display: "flex", flexDirection: "column", gap: 12, marginBottom: 16 }}>
                       {weighed.map((n) => {
-                        const ringUp = n.lines.reduce((s, l) => s + l.netLb * priceForFeed(l.feedNumber), 0);
+                        const ringUp = n.lines.reduce((s, l) => s + l.netLb * priceForCapturedLine(n.customerNumber, l.feedNumber), 0);
                         const receivedTime = new Date(n.receivedAt ?? 0).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
                         const tare = n.lines.length > 0 ? n.lines[0].fullWeightLb - n.lines[0].netLb : null;
                         // Ordered qty comes from the matching order, if one
@@ -894,7 +912,7 @@ export default function FrontApp() {
                                   <div key={`${n.id}-${line.feedNumber}`} style={{ display: "flex", justifyContent: "space-between", gap: 12, marginBottom: 6 }}>
                                     <span>{feedName(line.feedNumber)}</span>
                                     <span className="tnum" style={{ whiteSpace: "nowrap" }}>
-                                      Full <strong>{line.fullWeightLb} lbs</strong> · Net <strong>{line.netLb} lbs</strong> · <strong>{money(line.netLb * priceForFeed(line.feedNumber))}</strong>
+                                      Full <strong>{line.fullWeightLb} lbs</strong> · Net <strong>{line.netLb} lbs</strong> · <strong>{money(line.netLb * priceForCapturedLine(n.customerNumber, line.feedNumber))}</strong>
                                       {ordered !== undefined && ordered !== line.netLb && (
                                         <span style={{ color: "var(--color-ink-soft)", fontWeight: 400 }}>
                                           {" "}· ordered {ordered} lbs
@@ -954,7 +972,7 @@ export default function FrontApp() {
                           const displayName = order.customerName === `Customer ${order.customerNumber}` ? `Customer ${order.customerNumber}` : `${order.customerName} #${order.customerNumber}`;
                           const orderedTotal = order.lines.reduce((s, l) => s + l.qtyLb, 0);
                           const matches = orderedTotal === order.netLb;
-                          const ringUp = order.lines.reduce((s, l) => s + l.qtyLb * priceForFeed(l.feedNumber), 0);
+                          const ringUp = order.lines.reduce((s, l) => s + l.qtyLb * l.pricePerLb, 0);
                           return (
                             <div key={order.id} className="card" data-testid={`earlier-card-${order.customerNumber}`} style={{ padding: 16 }}>
                               {/* Pass 22 (§37): the card showed no age at
@@ -979,7 +997,7 @@ export default function FrontApp() {
                                   <div key={`${order.id}-${l.feedNumber}`} style={{ display: "flex", justifyContent: "space-between", gap: 12, marginBottom: 4 }}>
                                     <span>{feedName(l.feedNumber)}</span>
                                     <span className="tnum" style={{ whiteSpace: "nowrap" }}>
-                                      {l.qtyLb} lbs · <strong>{money(l.qtyLb * priceForFeed(l.feedNumber))}</strong>
+                                      {l.qtyLb} lbs · <strong>{money(l.qtyLb * l.pricePerLb)}</strong>
                                     </span>
                                   </div>
                                 ))}

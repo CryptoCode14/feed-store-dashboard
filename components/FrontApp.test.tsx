@@ -298,9 +298,11 @@ describe("Settings price edits price new orders", () => {
     // Open Settings
     fireEvent.click(getByRole("button", { name: /Settings/i }));
 
-    // Change Feed 7 price to 0.50
-    const priceInput = screen.getAllByRole("spinbutton")[0];
+    // Change Feed 7 price to 0.50 — the commit lands on blur (Pass 37,
+    // §52), so blur before leaving Settings.
+    const priceInput = screen.getByLabelText("Price per lb for Feed 7 Cracked Corn");
     fireEvent.change(priceInput, { target: { value: "0.50" } });
+    fireEvent.blur(priceInput);
     fireEvent.click(getByRole("button", { name: /New order/i }));
 
     // Add a Feed 7 line
@@ -395,6 +397,9 @@ describe("Settings: a half-typed price never zeroes the stored price (Pass 34, �
     const priceInput = screen.getByLabelText("Price per lb for Feed 9 Layer Pellets");
     fireEvent.change(priceInput, { target: { value: "0." } });
     fireEvent.change(priceInput, { target: { value: "0.45" } });
+    // The commit lands on blur (Pass 37, §52): without it the finished
+    // draft is not a stored price yet.
+    fireEvent.blur(priceInput);
     fireEvent.click(screen.getByRole("button", { name: /New order/i }));
     const feedSelect = screen.getAllByRole("combobox")[0];
     fireEvent.change(feedSelect, { target: { value: "9" } });
@@ -414,7 +419,8 @@ describe("Settings: a half-typed price never zeroes the stored price (Pass 34, �
     // gone with the draft — before the fix it stayed under the valid
     // field. The stored price never moved.
     expect(screen.queryByText(/cannot be below \$0\.00/)).not.toBeInTheDocument();
-    expect(priceInput).toHaveValue(0.28);
+    // Text input (Pass 37, §52), so the value is the string "0.28".
+    expect(priceInput).toHaveValue("0.28");
     fireEvent.click(screen.getByRole("button", { name: /New order/i }));
     const feedSelect = screen.getAllByRole("combobox")[0];
     fireEvent.change(feedSelect, { target: { value: "8" } });
@@ -1075,5 +1081,148 @@ describe("Voice transcript: follows itself, asks each question once (DESIGN.md �
     Object.defineProperty(box, "scrollHeight", { value: 500, configurable: true });
     typeOrder("customer 17 feed 3");
     expect(box.scrollTop).toBe(500);
+  });
+});
+
+describe("Pass 37 (§52): a price commits on blur, never mid-keystroke; a price edit never re-prices an open weigh-in", () => {
+  it("typing '1.' keystroke by keystroke never commits $1.00 — the integer prefix is not a price until blur", () => {
+    renderApp();
+    fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
+    const priceInput = screen.getByLabelText("Price per lb for Feed 9 Layer Pellets");
+    // Real typing delivers one change per keystroke: "1" lands before
+    // the ".". Commit-on-change stored $1.00 at that first keystroke,
+    // so an abandoned "1." edit silently re-priced the feed — the Pass
+    // 34 guard only ever saw the finished string in tests. With the
+    // commit on blur, the draft is just a draft until the clerk leaves
+    // the field, and "1." is half-typed, so the stored 0.41 survives.
+    fireEvent.change(priceInput, { target: { value: "1" } });
+    fireEvent.change(priceInput, { target: { value: "1." } });
+    fireEvent.blur(priceInput);
+    fireEvent.click(screen.getByRole("button", { name: /New order/i }));
+    const feedSelect = screen.getAllByRole("combobox")[0];
+    fireEvent.change(feedSelect, { target: { value: "9" } });
+    const qtyInput = screen.getAllByRole("spinbutton")[1];
+    fireEvent.change(qtyInput, { target: { value: "100" } });
+    expect(screen.getAllByText(/\$41\.00/)).toHaveLength(2);
+  });
+
+  it("finishing a $1 price still commits on blur — 1.25 lands", () => {
+    renderApp();
+    fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
+    const priceInput = screen.getByLabelText("Price per lb for Feed 9 Layer Pellets");
+    fireEvent.change(priceInput, { target: { value: "1" } });
+    fireEvent.change(priceInput, { target: { value: "1." } });
+    fireEvent.change(priceInput, { target: { value: "1.25" } });
+    fireEvent.blur(priceInput);
+    fireEvent.click(screen.getByRole("button", { name: /New order/i }));
+    const feedSelect = screen.getAllByRole("combobox")[0];
+    fireEvent.change(feedSelect, { target: { value: "9" } });
+    const qtyInput = screen.getAllByRole("spinbutton")[1];
+    fireEvent.change(qtyInput, { target: { value: "100" } });
+    expect(screen.getAllByText(/\$125\.00/)).toHaveLength(2);
+  });
+
+  it("Enter commits the finished price — the clerk need not click away", () => {
+    renderApp();
+    fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
+    const priceInput = screen.getByLabelText("Price per lb for Feed 9 Layer Pellets");
+    fireEvent.change(priceInput, { target: { value: "0.45" } });
+    // The input must be focused for Enter to blur it — in a real
+    // browser it is (the clerk is typing in it); jsdom needs the
+    // focus set explicitly before the keydown.
+    priceInput.focus();
+    fireEvent.keyDown(priceInput, { key: "Enter" });
+    fireEvent.click(screen.getByRole("button", { name: /New order/i }));
+    const feedSelect = screen.getAllByRole("combobox")[0];
+    fireEvent.change(feedSelect, { target: { value: "9" } });
+    const qtyInput = screen.getAllByRole("spinbutton")[1];
+    fireEvent.change(qtyInput, { target: { value: "100" } });
+    expect(screen.getAllByText(/\$45\.00/)).toHaveLength(2);
+  });
+
+  it("a price edit never re-prices an open weigh-in — banner, rail, and Weigh-ins tab keep the order-time price", () => {
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <StoreProvider>
+        <Probe>{children}</Probe>
+      </StoreProvider>
+    );
+    render(<FrontApp />, { wrapper });
+    // Customer 16 capture: 130 / 145 / 125 at the order-time prices.
+    act(() =>
+      captured!.receiveWeighResult(16, [
+        { feedNumber: 7, fullWeightLb: 340, netLb: 130 },
+        { feedNumber: 8, fullWeightLb: 485, netLb: 145 },
+        { feedNumber: 9, fullWeightLb: 610, netLb: 125 },
+      ])
+    );
+    // Re-price Cracked Corn 0.32 → 0.50. A new order must see $50.00
+    // for 100 lbs — but the already-weighed $133.45 must not move:
+    // before this fix the banner, rail, and tab all read the live
+    // price and the ring-up jumped to $170.75.
+    fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
+    const priceInput = screen.getByLabelText("Price per lb for Feed 7 Cracked Corn");
+    fireEvent.change(priceInput, { target: { value: "0.50" } });
+    fireEvent.blur(priceInput);
+    fireEvent.click(screen.getByRole("button", { name: /New order/i }));
+    const banner = document.querySelector(".weigh-arrive") as HTMLElement;
+    expect(within(banner).getByText("$41.60")).toBeInTheDocument();
+    expect(within(banner).getByText("$40.60")).toBeInTheDocument();
+    expect(within(banner).getByText("$51.25")).toBeInTheDocument();
+    expect(within(banner).getByText("$133.45")).toBeInTheDocument();
+    // The same $133.45 twice on the New order screen: banner + rail
+    // "Weigh-in ready" panel. The rail priced the same capture.
+    expect(screen.getAllByText("$133.45")).toHaveLength(2);
+    // The Weigh-ins tab hides the banner stack (Pass 31), so its two
+    // $133.45s are the summary "To ring up" and the weighed card.
+    // The tab carries the unread badge while the weigh-in is unseen,
+    // so its accessible name is "Weigh-ins 1", not bare "Weigh-ins".
+    fireEvent.click(screen.getByRole("button", { name: /Weigh-ins/ }));
+    expect(screen.getAllByText("$133.45")).toHaveLength(2);
+    expect(screen.getByText("$41.60")).toBeInTheDocument();
+    // And the new price still prices a NEW order: 100 lbs is $50.00.
+    fireEvent.click(screen.getByRole("button", { name: /New order/i }));
+    const feedSelect = screen.getAllByRole("combobox")[0];
+    fireEvent.change(feedSelect, { target: { value: "7" } });
+    const qtyInput = screen.getAllByRole("spinbutton")[1];
+    fireEvent.change(qtyInput, { target: { value: "100" } });
+    expect(screen.getAllByText(/\$50\.00/)).toHaveLength(2);
+  });
+
+  it("a price edit never re-prices a weighed-earlier card either", () => {
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <StoreProvider>
+        <Probe>{children}</Probe>
+      </StoreProvider>
+    );
+    render(<FrontApp />, { wrapper });
+    act(() =>
+      captured!.addOrder({
+        id: "ord-40",
+        customerNumber: 40,
+        customerName: "J. Hale",
+        lines: [
+          { feedNumber: 7, feedName: "Cracked Corn", qtyLb: 100, pricePerLb: 0.32 },
+          { feedNumber: 8, feedName: "Barley", qtyLb: 100, pricePerLb: 0.28 },
+        ],
+        status: "incoming",
+        delivery: false,
+        scheduled: false,
+        ageMin: 2,
+        acknowledged: false,
+        netLb: 200,
+      })
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
+    const priceInput = screen.getByLabelText("Price per lb for Feed 7 Cracked Corn");
+    fireEvent.change(priceInput, { target: { value: "0.50" } });
+    fireEvent.blur(priceInput);
+    fireEvent.click(screen.getByRole("button", { name: "Weigh-ins" }));
+    const card = screen.getByTestId("earlier-card-40");
+    // 100 × $0.32 + 100 × $0.28 = $60.00 at the order-time prices.
+    // At the live price it would read $50.00 + $28.00 = $78.00.
+    expect(within(card).getByText("$32.00")).toBeInTheDocument();
+    expect(within(card).getByText("$28.00")).toBeInTheDocument();
+    expect(within(card).getByText("$60.00")).toBeInTheDocument();
+    expect(within(card).queryByText("$78.00")).toBeNull();
   });
 });
