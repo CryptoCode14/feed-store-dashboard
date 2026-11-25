@@ -23,6 +23,8 @@ Capture math (locked, from the terminology sheet): Net = Full Weight - Last Weig
 
 ## 1. Uniform motion
 
+> Pass 43 audit (2026-11-25): this table is stale — flash is 400ms, easing is cubic-bezier(0.22,1,0.36,1), tokens are --duration-*/--ease-brand. See §58.5.
+
 One scale, three durations only, one easing. No parallel animations on the same element. No loop except the 2-pulse new-order flash.
 
 | Token | Value | Use |
@@ -35,6 +37,8 @@ One scale, three durations only, one easing. No parallel animations on the same 
 Tailwind v4: define these as `@theme` vars in `app/globals.css`, not in a `tailwind.config.js` (v4 has no config file). `prefers-reduced-motion: reduce` collapses all durations to 0ms, the flash becomes a static ring, the chime is unchanged. Never animate the weight readout (numbers change, the box does not move) or anything during a capture.
 
 ## 2. Weigh notification — the pattern (normative)
+
+> Pass 43 audit (2026-11-25): three bullets below are stale — no "total net" on the banner, no total-lbs hero in the totals panel, the chime is synthesized WebAudio with no audio asset. See §58.5.
 
 Decision, after review: **do not build a third channel.** The front already has a sticky weigh banner plus a persisted Weigh-ins tab (`store.tsx`: `notifications`, `receiveWeighResult`, `dismissNotification`, persisted in localStorage). Enhance that surface; do not add a separate toast that can desync from it.
 
@@ -77,12 +81,16 @@ Decision, after review: **do not build a third channel.** The front already has 
 
 ## 6. What is NOT done yet (do not claim otherwise)
 
+> Pass 43 audit (2026-11-25): two items below are stale — the tree is 63 files, and POST /api/voice exists in pi/local_api.py (untested on hardware). See §58.5.
+
 - Vercel deploy, Supabase project (schema ready in `supabase/migrations/001_init.sql`, project does not exist), real feed list / real prices (placeholders, editable in Settings), Telegram bot token (Westin creates it in BotFather), Pi deployment + live scale (scripts syntax-checked, untested on hardware), HTTPS on the LAN for PWA install + mic.
 - 7 PNG assets complete, verified 2026-11-24 21:35 MST: `public/brand-logo.png` (640x352) + 6 icons (152/167/180/192/512/512-maskable), fetched via the connector's base64 blob field. Tree is 51 files.
 - Voice Whisper endpoint on the Pi does not exist yet.
 - Auto-done after a time: a later research question, not this round.
 
 ## 7. Verification hooks
+
+> Pass 43 audit (2026-11-25): the counts below are stale — voice-parser 17/17, Playwright 10/10, Python 42/42. The commands are still right. See §58.5.
 
 Every rule names its test. Gates: `npm run build` must pass, `npx tsc --noEmit` must pass (see §8 for the current failure), voice-parser tests 13/13 (`node --test tests/voice-parser.test.ts`), Python tests (`python3 -m unittest discover` — pytest is not installed), Playwright weigh spec 2/2 (`npm run test:e2e`).
 
@@ -734,7 +742,7 @@ GLM 5.3 (short prompt): real kitchen displays do not claim either. The ticket is
 
 - lib/data.ts: `claimedAt` field deleted; isClaimed / isClaimStale / CLAIM_STALE_MIN deleted.
 - lib/store.tsx: claimOrder / releaseClaim removed from the Store interface and the provider; setStatus no longer touches claims.
-- TvBoard: PULLING tag and PULLING status word deleted; status words are READY TO GO / MISSED / WAITING only.
+- TvBoard: PULLING tag and PULLING status word deleted; status words are READY TO GO / MISSED / WAITING only. (Pass 43 audit: stale as a current enumeration — §29 added ON THE SCALE; see §58.5.)
 - FrontApp rail: PULLING status word deleted.
 - PhoneRemote: Start pulling button and Release link deleted; Mark done is the only action on a ticket.
 - Tests: claim describes deleted in lib/data.test.ts, lib/store.test.tsx, PhoneRemote.test.tsx. Replaced with no-assignment tests: done removes the ticket from the open list at once, no claim surface survives on the order or the store, second consecutive done does not re-capture lastDone, phone has no Start pulling / Release / Pulling.
@@ -1506,3 +1514,56 @@ Read, not run on hardware: `pi/kiosk.sh`, `pi/setup.sh`, `pi/local_api.py`, the 
 - Locked rules untouched: per-feed ring-up (§26, `perFeedAmounts()` single source), no claim model (§25), TV density lock (§28), no left/top borders, cream dead, palette A2, price edits price new orders only (§37 rule, `priceForCapturedLine()`). Visibilitychange re-read NOT implemented (Westin's call, §47). Order-vs-capture question NOT redesigned (Westin's open design question, §47). No Supabase/Vercel/deploy. No scratch seeders left in the repo; shots stay on disk (shots/ is gitignored).
 - Open items carried forward, unchanged: real feed list, Pi sync, BotFather token, frozen-tab catch-up semantics unmeasured (§55.3). The `/done` board update still waits on the Supabase sync (the bot says so honestly).
 - Save point: Pass 42 commit `d0a176c` merged to main as `3db5b04`, both pushed. Includes the coordinator's §56.2 RESOLVED paragraph (clean-room verification of main f239e2f) from the working tree.
+
+## 58. Pass 43 — documentation audit: the record vs the shipped code (2026-11-25, overnight)
+
+Job 1 — audit docs/DESIGN.md + docs/brand-design-system.md against the code. Method: grep + read, every claim checked against the file it names (palette tokens in app/globals.css, TvBoard.tsx, lib/data.ts, lib/store.tsx, lib/chime.ts, pi/local_api.py, public/). Two real code defects, one test gap, and a list of stale doc claims. Nothing in the locked rules was broken by the code — the drift was the record going stale and dead tokens piling up.
+
+### 58.1 What held (verified, no fix)
+
+- Density lock §28: TvBoard.tsx has cols = 4 (const), gridTemplateRows repeat(gridRows, 250px), nameSize 32 / nextUpNameSize 34 / feedSize 22 / waitSize 44 / tagSize 18, ticket padding 18px 20px, GRID_SLOTS = 12. The 1306 TV shot still fills 5 + 3 OPEN at the locked sizes.
+- Per-feed ring-up §26: perFeedAmounts() (lib/data.ts:224) is the single source; orderCost() sums qty x pricePerLb; orderTotalLb() has zero callers anywhere (definition only) — the §26.1 claim "nothing in display code calls it" holds. No "Total 400 lbs" / "lbs pulled" in display code; TV Done summary "2 done · $87.30 rung up", ledger exact.
+- No-claim §25: no claimedAt / claimOrder / releaseClaim / isClaimed in code; only test assertions of absence and explanatory comments. Mark done is the only action on every screen.
+- Price rule §52: priceForCapturedLine() uses the matching order line's own pricePerLb (open order first, any order second), live price only when no matching order exists; all banner/rail/Weigh-ins/summary call sites use it; the new-order form and totals panel correctly use the live priceForFeed(). Phone Past + TV Done price from order lines.
+- Chime/flash §2/§50/§51: lib/chime.ts REPEAT_MS [12000, 18000] → rings at 12s and 30s absolute, then silent; stopChime() on gesture, dismiss, and sound-off; visibility pause; flashPulse 400ms ease-out 2; weighPulse 3s on .weigh-pulse-live only. Matches the probe record.
+- Fonts: app/layout.tsx loads next/font/google (Roboto 400/500/700, Roboto Slab 700, Montserrat 500/600/700) — brand doc §4 holds.
+- Store prune: notifications today-only, last 20 — holds (lib/store.tsx pruneNotifications).
+- No left/top borders on cards: zero borderLeft in code; the one borderTop is a Settings price-table row separator, not a card.
+
+### 58.2 Fixed — the PWA manifest still served cream (a real defect, not a nit)
+
+- public/manifest.webmanifest had background_color #FAF7F2 — the exact cream hex §20.5 claimed "grep verified" gone. The grep only covered app/components/lib; public/ was never scanned, and public/offline.html's own comment records that gap ("it escaped that pass because the grep only covered app/components/lib, not public/"). The manifest is the PWA splash background: the one warm beige surface left in the shipped app. Fixed: background_color #FFFFFF, theme_color #862835 → #7A1F2B to match app/layout.tsx themeColor. Locked by tests/test_design_audit.py (manifest colors + no banned warm hex in any public/ text file).
+
+### 58.3 Fixed — 19 dead color tokens + 2 dead classes deleted
+
+- globals.css @theme carried 19 --color-* tokens with zero references repo-wide (var() or Tailwind utility, grep-verified): the whole dark-TV layer (night, night-card, night-line, tv-bg, tv-card, tv-ink, tv-dim, ready, danger-tv), the old #8A6410 brass family (tan, delivery, delivery-dark, maroon-hero, maroon-tv), oxblood (duplicate of maroon-dark), nextup-fg, and the never-wired semantic aliases (accent, accent-text) plus danger-text. The dark-TV tokens died with the Pass 7 light redirect (§17/§18) but the tokens stayed; §22.3's "old #8A6410 survives only as a large fill with white text" was false — it survived as nothing. Deleted, with a Pass 43 note left at the site of the deletion.
+- .card-tv (the only consumer of night-card/night-line) and .tag-tv had zero users; deleted, .card-tv removed from the reduced-motion list. Also fixed two comments that described code that no longer exists: .tag-delivery said "dark ink text stays" (code is white text on the re-cut brass) and the missed-row comment said "night-card background" (missed tickets use the oxblood wash).
+- Motion tokens (--duration-fast/base/slow, --ease-brand) are defined but unreferenced; left in place — a scale for future use, not dead palette. Recorded here so the next audit does not re-flag them as a surprise.
+- Locked by tests/test_design_audit.py::test_no_dead_color_tokens (every defined token must be referenced) + test_shipped_palette_hexes (§20/§22 values in globals.css).
+
+### 58.4 Fixed — the density lock test did not lock the base type
+
+- §28's lock text names names 32/34px, feed 22px, wait 44px, tags 18px, padding 18px 20px, but the DENSITY LOCK test only asserted the grid, the 250px rows, and the 44px wait — names, feed, tags, and padding could have drifted silently. Five assertions added to the existing test (NEXT UP name 34px, second ticket name 32px, feed lines 22px, NEXT UP tag 18px, ticket padding 18px 20px; inline styles, jsdom reads them exactly). No new test count: vitest stays 136/136.
+
+### 58.5 Stale in the docs (recorded here, history not rewritten; pointer lines added at each section)
+
+- §1 Uniform motion: the table says flash 300ms, easing cubic-bezier(.2,.7,.3,1), tokens --motion-tap/enter/flash. Code: flashPulse 400ms ease-out 2, easing cubic-bezier(0.22,1,0.36,1) hardcoded in globals.css, tokens named --duration-*/--ease-brand. Brand doc §11.4's "flash 400ms each" is right; its toast "250ms in, 200ms out" vs the code's 300ms is a second minor mismatch.
+- §2 Weigh notification (normative, Pass 3): "the total net" on the banner — killed by §26 (banner is per-feed lines + ring-up dollars only, no summed pounds); "the order form shows a hero panel with total lbs (live as you type)" — the totals panel is per-feed lines + "Amount to ring up" dollars, no total-lbs hero; "the chime needs a real audio asset (none exists yet)" — the chime is synthesized WebAudio in lib/chime.ts, no asset. The rest of §2 holds (max two stacked + "+N more", 3s pulse, badge, prune).
+- §6 What is NOT done yet: "Tree is 51 files" → 63 files (app/lib/components/public/e2e/telegram/pi/supabase/tests/scripts); "Voice Whisper endpoint on the Pi does not exist yet" → POST /api/voice exists in pi/local_api.py (faster-whisper tiny, lazy import, 503 without ffmpeg/whisper) — the endpoint exists, the on-hardware test does not.
+- §7 Verification hooks: gate counts stale — voice-parser 13/13 → 17/17, Playwright weigh spec 2/2 → 10/10, Python 29/29 → 42/42. The commands are still right.
+- §25.3: "status words are READY TO GO / MISSED / WAITING only" — §29 added ON THE SCALE; current words are READY TO GO / MISSED / ON THE SCALE / WAITING (boardStatus precedence READY, MISSED, ON THE SCALE, WAITING).
+- §20.5: the "grep verified" claim's scope was app/components/lib only; public/ held the cream manifest (§58.2). The claim stays as Pass 9 history.
+- Brand doc: §3/§3.2 is the 2026-11-21 SITE-derived system, not the shipped dashboard spec — but the header calls it the "Single source of truth" and says "the build agent themes components from the tokens in §3". Shipped tokens are DESIGN.md §20/§22 + app/globals.css @theme. Fixed with a dated audit note at the top of the brand doc + a §3.0 divergence table + a §3.3 correction; the site-source table itself is left intact (it is still true for the site). Divergences: paper #FAF7F2 → #FFFFFF, ink #2B2622 → #1A1714, ink-soft #5A534C → #4A443E, maroon #862835 → #7A1F2B, maroon-dark #6A1D22 → #5F1D26, taupe #B3ABA9 → #7A7570, line #E3DCD6 → #D9DAD6, bone #EDE7E0 → #E2E4E2, bone-dim #D8CFC2 → #D9DAD6, brass #C9912F → #6B4A0B, brass-text #E8BC63 → #F0D08A, success #2E7D32 → #1F6B33, warning tint #FBF3DC → #FFFFFF, delivery #D9A441 → brass #6B4A0B with white text, input border #D5CFC7 → #C9CAC6. §3.3 "TV: dark … Never put the light theme on the TV" contradicts the shipped light TV (Pass 7 redirect, §17/§18). §6.2 "Status is a 6px left border + a tag" contradicts the no-left-border rule; §6.1 hover/disabled hexes, §6.3 tag hexes, §6.4 input values, §6.5 dark headers, §7 TV "48px outer padding, 3 columns, 32px gutters" are all pre-rebuild values the code no longer follows.
+
+### 58.6 Job 2 — fresh-eyes re-review at the standard seed (stamp 202611251306, all 7 shots read by eye)
+
+- TV, front, weigh banner, Weigh-ins, Settings, phone, phone Past — all clean. Per-feed ring-up intact everywhere ($133.45 = $41.60 + $40.60 + $51.25; Past ledger exact $50.40 + $36.90 = $87.30; TV Done 2 · $87.30). Seeded weigh banner is solid maroon with no gold rim — correct, the Pass 35 pulse fires on live arrival only, and the demoWeigh seed is a restored weigh-in. No defect found; ruled-acceptable nits stand (§28 white paper, §46 form boundary, §29 Done-column bottom).
+
+### 58.7 Tests + gates
+
+- New tests/test_design_audit.py (stdlib unittest, 4 tests): manifest colors, no warm hex in public/, shipped palette hexes, no dead color tokens.
+- Gates: Python 42/42 (was 38, +4), vitest 136/136, tsc 0, voice-parser 17/17, build pass, Playwright 10/10. Shots stamp 202611251306, verified by eye under §23. No Supabase/Vercel/deploy/merge.
+
+### 58.8 Models
+
+- GLM 5.3 critique (free/glm-5.3, one short prompt, review of the §58 claims): CLEAN, with three minor flags, all addressed. (1) "Shipped palette hexes locked: not yet proven against shipped UI docs" — rejected, it misstates the test: test_shipped_palette_hexes reads app/globals.css itself, the shipped source of truth, and asserts the §20/§22 values are in it. (2) "Pi voice endpoint contrast looks wrong — clarify which side is authoritative" — already the record: §58.5 says the endpoint exists in code and the on-hardware test does not; code is authoritative for existence, the doc predates the endpoint. (3) "Keep Python test assertions strictly behavioral (no real manifest read at runtime)" — rejected: reading repo files is the established tests/ pattern (test_local_api.py reads the module the same way); the test asserts the shipped file, not a live server.
