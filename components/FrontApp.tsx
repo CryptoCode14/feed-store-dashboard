@@ -613,17 +613,22 @@ export default function FrontApp() {
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                 {store.scheduled.map((order) => (
-                  <div key={order.id} className="card" style={{ padding: 14, display: "grid", gridTemplateColumns: "1fr auto", gap: 16, alignItems: "start" }}>
+                  <div key={order.id} className="card" style={{ padding: 14, display: "grid", gridTemplateColumns: "1fr auto", gap: 16, alignItems: "center" }}>
                     <div>
-                      <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
-                        <div style={{ fontWeight: 700, fontSize: 15, color: "var(--color-ink)" }}>Customer {order.customerNumber} — {order.customerName}</div>
-                        <span className="tag tag-delivery">DELIVERY</span>
-                      </div>
+                      {/* Pass 20 (§35): no DELIVERY tag here and no
+                          "Tuesday at 8:00 AM" line. Every scheduled
+                          order is a delivery by type (ScheduledOrder
+                          carries delivery: true), so the tag
+                          distinguishes nothing on a tab that is only
+                          deliveries; and the day and time are already
+                          said once in the intro above, from the same
+                          global setting the card used to repeat
+                          (store.settings.tuesdayShowTime). */}
+                      <div style={{ fontWeight: 700, fontSize: 15, color: "var(--color-ink)" }}>Customer {order.customerNumber} — {order.customerName}</div>
                       {/* Pass 15 (§30): quantity first, like the TV
                           tickets — "300 lbs Cracked Corn", not
                           "Cracked Corn 300 lbs". */}
                       <div style={{ fontSize: 13, color: "var(--color-ink-soft)", marginTop: 4 }}>{order.lines.map((l) => l.qtyLb + " lbs " + feedName(l.feedNumber)).join(", ")}</div>
-                      <div style={{ fontSize: 13, color: "var(--color-ink-soft)", marginTop: 4 }}>Tuesday at {store.settings.tuesdayShowTime}</div>
                     </div>
                     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                       <button
