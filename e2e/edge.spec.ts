@@ -259,6 +259,44 @@ test("role switch shows the saved notice on the new screen, then clears it", asy
   await expect(page.getByText("PHONE REMOTE", { exact: true })).toBeVisible();
 });
 
+test("privacy page renders offline after a SINGLE board visit", async ({ page }) => {
+  // Pass 46 (§61): closes the Pass 45 gap — a single visit to the board
+  // never fetched /privacy/, so an offline trip there fell back to
+  // offline.html. The first-visit warm-up now fetches /privacy and
+  // /privacy/ too (both spellings: /privacy is what the footer links
+  // request, /privacy/ is the canonical URL the static server redirects
+  // to). This test fails without the extension: the offline goto lands
+  // on "You are offline" instead of the Privacy heading.
+  await page.goto("/?role=tv");
+  await expect(page.getByText("ORDERS TODAY")).toBeVisible();
+  // Wait for the warm-up to land: both privacy spellings in some cache.
+  for (const suffix of ["/privacy", "/privacy/"]) {
+    await expect
+      .poll(async () => {
+        return page.evaluate(async (s) => {
+          const keys = await caches.keys();
+          for (const k of keys) {
+            const c = await caches.open(k);
+            if (await c.match(new URL(s, window.location.href).href)) return true;
+          }
+          return false;
+        }, suffix);
+      })
+      .toBe(true);
+  }
+  await page.context().setOffline(true);
+  // The link path: /privacy, which the cached 301 carries to /privacy/.
+  await page.goto("/privacy");
+  await expect(page.getByRole("heading", { name: /Privacy/ })).toBeVisible();
+  await expect(page.getByText("You are offline")).toHaveCount(0);
+  await expect(page.getByText("551 W Fifth St, Delta, CO").first()).toBeVisible();
+  // The canonical spelling too: a reload while already on the page
+  // requests /privacy/, and the cached 301 above is only the redirect.
+  await page.goto("/privacy/");
+  await expect(page.getByRole("heading", { name: /Privacy/ })).toBeVisible();
+  await expect(page.getByText("You are offline")).toHaveCount(0);
+});
+
 test("board renders offline after a SINGLE online visit (TV)", async ({ page }) => {
   // Pass 45 (§60): the first navigation happens before the service worker
   // controls the page, so it is never runtime-cached; an offline reload
