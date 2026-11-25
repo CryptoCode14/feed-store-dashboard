@@ -7,7 +7,7 @@ export default function PrivacyPage() {
         <h1 className="text-3xl font-display text-[#7a1f2b] mb-6">Privacy — West Slope Farm & Ranch Delta</h1>
 
         <p className="mb-4 leading-relaxed">
-          West Slope Farm & Ranch Delta, 551 W Fifth St, Delta, CO. Phone: (970) 874-7689.
+          West Slope Farm & Ranch Delta, 551 W 5th St, Delta, CO. Phone: (970) 874-7689.
         </p>
 
         <h2 className="text-xl font-display text-[#7a1f2b] mt-8 mb-3">What we keep</h2>
@@ -26,7 +26,7 @@ export default function PrivacyPage() {
         </p>
 
         <p className="mt-10 text-sm text-ink-soft">
-          Questions? Call (970) 874-7689 or stop by 551 W Fifth St, Delta, CO.
+          Questions? Call (970) 874-7689 or stop by 551 W 5th St, Delta, CO.
         </p>
 
         <p className="mt-6">

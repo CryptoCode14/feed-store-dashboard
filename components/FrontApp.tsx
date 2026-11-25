@@ -1080,7 +1080,7 @@ export default function FrontApp() {
       </main>
 
       <footer style={{ padding: "12px 24px", fontSize: 12, color: "var(--color-ink-soft)", marginTop: 4, background: "var(--color-paper)" }}>
-        (970) 874-7689 · 551 W Fifth St, Delta, CO · Prices and feed names are placeholders · <a href="/privacy" style={{ color: "inherit", textDecoration: "underline" }}>Privacy</a>
+        (970) 874-7689 · 551 W 5th St, Delta, CO · Prices and feed names are placeholders · <a href="/privacy" style={{ color: "inherit", textDecoration: "underline" }}>Privacy</a> · © 2026 West Slope Farm &amp; Ranch Delta · Developed by Kropf Technologies
       </footer>
     </div>
   );

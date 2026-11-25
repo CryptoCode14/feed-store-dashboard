@@ -9,7 +9,7 @@ test("privacy page loads at its clean URL on the plain static server", async ({ 
   // which the dumb server serves (redirecting /privacy to /privacy/).
   await page.goto("/privacy");
   await expect(page.getByRole("heading", { name: /Privacy/ })).toBeVisible();
-  await expect(page.getByText("551 W Fifth St, Delta, CO").first()).toBeVisible();
+  await expect(page.getByText("551 W 5th St, Delta, CO").first()).toBeVisible();
 });
 
 test("TV new-order flash actually pulses (the class alone is not enough)", async ({ page }) => {
@@ -289,7 +289,7 @@ test("privacy page renders offline after a SINGLE board visit", async ({ page })
   await page.goto("/privacy");
   await expect(page.getByRole("heading", { name: /Privacy/ })).toBeVisible();
   await expect(page.getByText("You are offline")).toHaveCount(0);
-  await expect(page.getByText("551 W Fifth St, Delta, CO").first()).toBeVisible();
+  await expect(page.getByText("551 W 5th St, Delta, CO").first()).toBeVisible();
   // The canonical spelling too: a reload while already on the page
   // requests /privacy/, and the cached 301 above is only the redirect.
   await page.goto("/privacy/");
@@ -348,4 +348,19 @@ test("board renders offline after a SINGLE online visit (front)", async ({ page 
   await page.reload({ waitUntil: "load" });
   await expect(page.getByText("FRONT COUNTER")).toBeVisible();
   await expect(page.getByText("You are offline")).toHaveCount(0);
+});
+
+test("footers carry the site address and the copyright line (Pass 50, §65.7)", async ({ page }) => {
+  // Westin 2026-11-25 morning: the address is "551 W 5th St", never
+  // "Fifth St" (match the site), and every footer carries "© 2026 West
+  // Slope Farm & Ranch Delta · Developed by Kropf Technologies".
+  await page.goto("/?role=tv");
+  await expect(page.getByText("551 W 5th St, Delta, CO")).toBeVisible();
+  await expect(page.getByText(/Developed by Kropf Technologies/)).toBeVisible();
+  await page.goto("/?role=front");
+  await expect(page.getByText("551 W 5th St, Delta, CO").first()).toBeVisible();
+  await expect(page.getByText(/Developed by Kropf Technologies/)).toBeVisible();
+  await page.goto("/?role=phone");
+  await expect(page.getByText("551 W 5th St, Delta, CO")).toBeVisible();
+  await expect(page.getByText(/Developed by Kropf Technologies/)).toBeVisible();
 });

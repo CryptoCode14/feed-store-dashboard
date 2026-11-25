@@ -548,10 +548,11 @@ export default function TvBoard() {
       )}
       </section>
 
-      <footer className="text-[20px] font-sans tnum flex justify-between gap-8" style={{ color: "var(--color-ink-soft)", paddingTop: 12 }}>
-        <span>(970) 874-7689 · 551 W Fifth St, Delta, CO</span>
-        <span>
-          {openOrders.length} to pull · oldest waiting {oldestWaitMin} min · {doneOrders.length} done
+      <footer className="font-sans tnum" style={{ color: "var(--color-ink-soft)", paddingTop: 12 }}>
+        <div className="text-[20px] flex justify-between gap-8">
+          <span>(970) 874-7689 · 551 W 5th St, Delta, CO</span>
+          <span>
+            {openOrders.length} to pull · oldest waiting {oldestWaitMin} min · {doneOrders.length} done
           {/* Pass 15 (§30): overflow used to whisper "+N more" in quiet
               20px ink-soft at the end of this line — the board hid work
               and the only reconciliation was the smallest text on the
@@ -568,7 +569,13 @@ export default function TvBoard() {
               </strong>
             </>
           )}
-        </span>
+          </span>
+        </div>
+        {/* Pass 50 (§65.7): the site address ("551 W 5th St", not "Fifth
+            St") plus the copyright / developed-by line, as a quiet second
+            line — same footer, no new border, no layout change to the
+            ticket grid above it. */}
+        <div style={{ fontSize: 14, marginTop: 4 }}>© 2026 West Slope Farm &amp; Ranch Delta · Developed by Kropf Technologies</div>
       </footer>
     </main>
   );

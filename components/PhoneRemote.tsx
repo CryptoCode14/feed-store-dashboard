@@ -394,8 +394,9 @@ export default function PhoneRemote() {
 
         {/* Bottom note */}
         <footer className="mt-8 text-center pt-4">
-          <p className="text-[12px] text-ink">(970) 874-7689 &middot; 551 W Fifth St, Delta, CO</p>
+          <p className="text-[12px] text-ink">(970) 874-7689 &middot; 551 W 5th St, Delta, CO</p>
           <p className="text-[12px] text-ink-soft mt-2"><a href="/privacy" className="link-quiet">Privacy</a></p>
+          <p className="text-[12px] text-ink-soft mt-2">&copy; 2026 West Slope Farm &amp; Ranch Delta &middot; Developed by Kropf Technologies</p>
         </footer>
       </div>
 
