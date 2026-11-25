@@ -44,9 +44,16 @@ export default function PhoneRemote() {
 
   const [tab, setTab] = useState<"orders" | "past">("orders")
 
-  const waiting = store.orders.filter(o => o.status === 'incoming' || o.status === 'weighing')
-  const ready = store.orders.filter(o => o.status === 'ready')
-  const done = store.orders.filter(o => o.status === 'done')
+  // Phone lists follow the same work order as the TV (Pass 16, §31):
+  // To Pull and Ready oldest first (what has waited longest is the
+  // next job), Past most recent first (the order just done is the one
+  // to verify or bring back). Store order is insertion order, not work
+  // order — the phone used to show Customer 16 (6 min, on the scale)
+  // above Garcia (22 min) and Past oldest first, so the most urgent
+  // job and the most recent done order were both at the bottom.
+  const waiting = store.orders.filter(o => o.status === 'incoming' || o.status === 'weighing').sort((a, b) => b.ageMin - a.ageMin)
+  const ready = store.orders.filter(o => o.status === 'ready').sort((a, b) => b.ageMin - a.ageMin)
+  const done = store.orders.filter(o => o.status === 'done').sort((a, b) => (a.doneMinAgo ?? 0) - (b.doneMinAgo ?? 0))
 
   const handleMarkDone = (id: string) => {
     store.setStatus(id, 'done')

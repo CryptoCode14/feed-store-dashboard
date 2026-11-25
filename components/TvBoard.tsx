@@ -20,7 +20,10 @@ import { Order, orderCost, money, isMissed, newlyMissed, boardStatus, perFeedAmo
 import { Truck } from "lucide-react";
 
 const GRID_SLOTS = 12; // 4 columns x 3 rows of open tickets
-const DONE_COL_MAX = 6; // most recent done tickets on the TV
+// DONE_COL_MAX is gone (Pass 16, §31): the Done column no longer shows
+// a fixed 6 entries — its content is budgeted to the rows the grid
+// uses (4 / 2 / 1 entries, ledger 5 / 3 / 0 rows). A fixed 6 overflowed
+// the column and printed over the footer at rush.
 
 export default function TvBoard() {
   const store = useStore();
@@ -168,7 +171,62 @@ export default function TvBoard() {
   // message — the board reads as room for more, not wasted space.
   const cols = 4;
   const rowsUsed = shownOpen.length === 0 ? 1 : Math.min(3, Math.ceil(shownOpen.length / cols));
-  const emptySlots = rowsUsed * cols - shownOpen.length;
+  // Pass 16 (§31): the grid never drops below 2 rows. The Done column
+  // needs a minimum height to hold a header + one entry + Today so
+  // far; at 1 row its box is 250px and the content is ~320px, so it
+  // overflowed on any quiet board. A 2-row minimum keeps the column
+  // usable and the short queue reads as room for more, the same
+  // language as the OPEN outlines. Density lock untouched: still 4
+  // columns, still fixed 250px rows.
+  const gridRows = Math.max(rowsUsed, 2);
+  const emptySlots = gridRows * cols - shownOpen.length;
+  // Pass 16 (§31): DONE-COLUMN BUDGET, in lines. Measured in a real
+  // browser across 8 open/done states, not guessed: the column box is 514px
+  // with 2 grid rows, 778px with 3 rows, while its content was header
+  // 36 + ~91px per done entry + Today-so-far 87 + ledger 86 (2 feeds)
+  // to 180 (5 feeds). It overflowed by 206px with just 2 open + 2
+  // done, and by 435px with 5 open + 6 done — at rush the ledger
+  // printed OVER the footer ("Cracked Corn 290 lbs · $92.80"
+  // colliding with "12 to pull · oldest waiting 40 min · 9 done").
+  // A fixed entry count cannot be right: a 3-feed done entry is two
+  // lines taller than a 1-feed one. So the budget counts lines —
+  // one line is ~24px, the fixed overhead (header, padding, margins,
+  // Today so far) is ~240px, leaving 11 lines at 2 rows and 22 at 3.
+  // An entry costs 3 lines + 1 per feed; the "+N more done" note
+  // costs 2 lines; the ledger costs 1 heading line + 1 per row, and
+  // a rollup line when feeds are hidden. Preference, in order: the
+  // most recent entries that still leave room for the FULL ledger;
+  // if no entry count leaves room, the most entries that leave room
+  // for at least one ledger row plus the rollup. Anything hidden is
+  // NAMED, never silently clipped (Pass 15 rule, applied to done
+  // work too). GLM 5.3 picked this adaptive budget over moving the
+  // ledger to the clear band (location would go unstable) and over
+  // compacting the entries (legibility is the job).
+  const BOX_LINES = gridRows === 3 ? 22 : 11;
+  const budgetDone = () => {
+    const maxEntries = gridRows === 3 ? 4 : 2;
+    const entryLines = (o: Order) => 3 + o.lines.length;
+    const ledgerCost = (rows: number, rollup: boolean) => 1 + rows + (rollup ? 1 : 0);
+    for (let n = Math.min(doneOrders.length, maxEntries); n >= 1; n--) {
+      const entries = doneOrders.slice(0, n);
+      const cost = entries.reduce((s, o) => s + entryLines(o), 0) + (doneOrders.length > n ? 2 : 0);
+      if (cost + ledgerCost(todayByFeed.length, false) <= BOX_LINES) {
+        return { entries, hiddenDone: doneOrders.length - n, ledgerRows: todayByFeed, hiddenLedger: [] as PerFeedAmount[] };
+      }
+    }
+    for (let n = Math.min(doneOrders.length, maxEntries); n >= 1; n--) {
+      const entries = doneOrders.slice(0, n);
+      const cost = entries.reduce((s, o) => s + entryLines(o), 0) + (doneOrders.length > n ? 2 : 0);
+      const room = BOX_LINES - cost - 1; // ledger heading
+      const rows = Math.max(0, Math.min(todayByFeed.length, room - 1)); // leave 1 line for the rollup
+      if (rows >= 1 || todayByFeed.length === 0) {
+        return { entries, hiddenDone: doneOrders.length - n, ledgerRows: todayByFeed.slice(0, rows), hiddenLedger: todayByFeed.slice(rows) };
+      }
+    }
+    return { entries: doneOrders.slice(0, 1), hiddenDone: Math.max(0, doneOrders.length - 1), ledgerRows: [] as PerFeedAmount[], hiddenLedger: todayByFeed };
+  };
+  const { entries: shownDone, hiddenDone: hiddenDoneCount, ledgerRows: shownLedger, hiddenLedger } = budgetDone();
+  const hiddenLedgerAmount = hiddenLedger.reduce((s, l) => s + l.amount, 0);
   // Locked base type (the 0633 sizes): names 32/34px, feed 22px,
   // wait 44px, tags 18px. No typeScale — a quiet board does not get
   // bigger glyphs, it gets OPEN slots and a clear band.
@@ -266,7 +324,7 @@ export default function TvBoard() {
       <section className="flex-1 min-h-0 flex flex-col">
       <div
         className="grid"
-        style={{ gridTemplateColumns: `repeat(${cols}, 1fr) 300px`, gridTemplateRows: `repeat(${rowsUsed}, 250px)`, gap: 14 }}
+        style={{ gridTemplateColumns: `repeat(${cols}, 1fr) 300px`, gridTemplateRows: `repeat(${gridRows}, 250px)`, gap: 14 }}
       >
         {shownOpen.map((o, qi) => {
           const missed = isMissed(o);
@@ -372,7 +430,7 @@ export default function TvBoard() {
             spacing only, no rule/border. */}
         <aside
           className="flex flex-col min-h-0"
-          style={{ gridColumn: cols + 1, gridRow: `1 / ${rowsUsed + 1}`, alignSelf: "stretch", backgroundColor: "var(--color-bone)", borderRadius: 10, padding: "18px 20px" }}
+          style={{ gridColumn: cols + 1, gridRow: `1 / ${gridRows + 1}`, alignSelf: "stretch", backgroundColor: "var(--color-bone)", borderRadius: 10, padding: "18px 20px" }}
           aria-label="Done orders"
         >
           <div className="flex items-baseline justify-between">
@@ -385,7 +443,12 @@ export default function TvBoard() {
             <p style={{ fontSize: 18, color: "var(--color-ink-soft)", marginTop: 12 }}>No orders done yet</p>
           ) : (
             <div className="flex flex-col gap-4" style={{ marginTop: 14 }}>
-              {doneOrders.slice(0, DONE_COL_MAX).map((o) => (
+              {/* Pass 16 (§31): the column shows only the budgeted
+                  number of recent done entries (4 / 2 / 1 by rows
+                  used) — the full list overflowed the fixed-height
+                  column and printed over the footer. Hidden done
+                  orders are named below, never silently dropped. */}
+              {shownDone.map((o) => (
                 <div key={o.id}>
                   <div className="font-bold leading-tight" style={{ fontSize: 22 }}>{customerLabel(o)}</div>
                   {/* Pass 14 (§29): one feed per line here too — the
@@ -405,6 +468,16 @@ export default function TvBoard() {
                   </div>
                 </div>
               ))}
+              {/* Pass 16 (§31): hidden done orders are named, Pass 15
+                  style — the strip's DONE count already includes
+                  them, so the line says where the rest of the record
+                  lives instead of looking additive. */}
+              {hiddenDoneCount > 0 && (
+                <div style={{ fontSize: 16, color: "var(--color-ink-soft)" }}>
+                  <strong style={{ color: "var(--color-success)" }}>+{hiddenDoneCount} more done</strong>
+                  {" — full record on the phone Past tab"}
+                </div>
+              )}
             </div>
           )}
           {/* Today so far follows the list directly (Pass 12, §27):
@@ -432,7 +505,7 @@ export default function TvBoard() {
                 Today by feed
               </div>
               <div style={{ marginTop: 6, display: "flex", flexDirection: "column", gap: 6 }}>
-                {todayByFeed.map((l) => (
+                {shownLedger.map((l) => (
                   <div key={l.feedName} style={{ display: "flex", justifyContent: "space-between", gap: 12, fontSize: 17 }}>
                     <span style={{ color: "var(--color-ink)" }}>{l.feedName}</span>
                     <span className="tnum" style={{ whiteSpace: "nowrap", color: "var(--color-ink-soft)" }}>
@@ -440,6 +513,20 @@ export default function TvBoard() {
                     </span>
                   </div>
                 ))}
+                {/* Pass 16 (§31): the ledger is budgeted too — feeds
+                    beyond the shown rows fold into one rollup line
+                    that carries dollars only. Pounds across feeds can
+                    never be added (§26), so the rollup names no
+                    poundage at all; the dollars are the exact sum of
+                    the hidden feeds. */}
+                {hiddenLedger.length > 0 && (
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: 12, fontSize: 17 }}>
+                    <span style={{ color: "var(--color-ink)" }}>+{hiddenLedger.length} more feeds</span>
+                    <span className="tnum" style={{ whiteSpace: "nowrap", color: "var(--color-ink-soft)" }}>
+                      {money(hiddenLedgerAmount)}
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
           )}

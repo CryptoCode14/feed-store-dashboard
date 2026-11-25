@@ -1,7 +1,25 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import PhoneRemote from "./PhoneRemote";
-import { StoreProvider } from "../lib/store";
+import { StoreProvider, LS_KEY } from "../lib/store";
+import { INITIAL_ORDERS, DEFAULT_SETTINGS, PLACEHOLDER_FEEDS } from "../lib/data";
+
+// Pass 16 (§31) seed, same 9 done orders as the TvBoard budget tests:
+// stored OLDEST-first (doneMinAgo descending) so the test proves Past
+// sorts most-recent-first rather than trusting insertion order.
+const doneLine = (feedNumber: number, feedName: string, qtyLb: number, pricePerLb: number) => ({ feedNumber, feedName, qtyLb, pricePerLb });
+const DONE_9_ORDERS = [
+  ...INITIAL_ORDERS.filter((o) => o.status !== "done"),
+  { ...INITIAL_ORDERS[1], id: "ord-31", customerNumber: 31, customerName: "P. Quinn", lines: [doneLine(8, "Barley", 200, 0.28)], status: "done" as const, delivery: false, ageMin: 90, doneMinAgo: 48 },
+  { ...INITIAL_ORDERS[1], id: "ord-32", customerNumber: 32, customerName: "G. Hale", lines: [doneLine(10, "Sweet Feed", 120, 0.36)], status: "done" as const, delivery: false, ageMin: 85, doneMinAgo: 38 },
+  { ...INITIAL_ORDERS[1], id: "ord-15", customerNumber: 15, customerName: "K. Brooks", lines: [doneLine(9, "Layer Pellets", 90, 0.41)], status: "done" as const, delivery: true, ageMin: 74, doneMinAgo: 25 },
+  { ...INITIAL_ORDERS[1], id: "ord-33", customerNumber: 33, customerName: "W. Diaz", lines: [doneLine(7, "Cracked Corn", 150, 0.32), doneLine(8, "Barley", 100, 0.28)], status: "done" as const, delivery: false, ageMin: 70, doneMinAgo: 18 },
+  { ...INITIAL_ORDERS[1], id: "ord-14", customerNumber: 14, customerName: "D. Miller", lines: [doneLine(8, "Barley", 180, 0.28)], status: "done" as const, delivery: false, ageMin: 58, doneMinAgo: 12 },
+  { ...INITIAL_ORDERS[1], id: "ord-34", customerNumber: 34, customerName: "S. Vance", lines: [doneLine(11, "Alfalfa Pellets", 210, 0.3)], status: "done" as const, delivery: false, ageMin: 55, doneMinAgo: 8 },
+  { ...INITIAL_ORDERS[1], id: "ord-35", customerNumber: 35, customerName: "M. Cole", lines: [doneLine(9, "Layer Pellets", 75, 0.41)], status: "done" as const, delivery: false, ageMin: 50, doneMinAgo: 5 },
+  { ...INITIAL_ORDERS[1], id: "ord-36", customerNumber: 36, customerName: "A. Ruiz", lines: [doneLine(10, "Sweet Feed", 165, 0.36)], status: "done" as const, delivery: false, ageMin: 45, doneMinAgo: 3 },
+  { ...INITIAL_ORDERS[1], id: "ord-37", customerNumber: 37, customerName: "L. Grant", lines: [doneLine(7, "Cracked Corn", 140, 0.32)], status: "done" as const, delivery: false, ageMin: 40, doneMinAgo: 1 },
+];
 
 beforeEach(() => {
   localStorage.clear();
@@ -57,6 +75,57 @@ describe("PhoneRemote bottom nav (Westin 23:20 MST)", () => {
     fireEvent.click(screen.getByRole("button", { name: /Orders/ }));
     // D. Miller is back on the working board.
     expect(screen.getByText(/D\. Miller/)).toBeInTheDocument();
+  });
+});
+
+describe("Phone lists follow work order (DESIGN.md §31)", () => {
+  it("Past shows most recent first, even when the store holds done orders oldest first", () => {
+    // Pass 16 (§31): Past mapped store order, and the store holds
+    // done orders oldest first (setStatus prepends? No — it keeps
+    // array order, and a restored session can hold any order). The
+    // seeded shot showed P. Quinn (done 48 min ago) on top and
+    // L. Grant (done 1 min ago) at the bottom, below the fold — the
+    // record read backwards. Most recent first, like the TV column.
+    localStorage.setItem(
+      LS_KEY,
+      JSON.stringify({ orders: DONE_9_ORDERS, scheduled: [], settings: DEFAULT_SETTINGS, feeds: PLACEHOLDER_FEEDS, lastDone: null, lastDoneStatus: null, notifications: [] })
+    );
+    render(
+      <StoreProvider>
+        <PhoneRemote />
+      </StoreProvider>
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Past orders/ }));
+    const past = screen.getByText("Past orders", { selector: "h2" }).closest("section")!;
+    const text = past.textContent!;
+    const order = ["L. Grant #37", "A. Ruiz #36", "M. Cole #35", "S. Vance #34", "D. Miller #14", "W. Diaz #33", "K. Brooks #15", "G. Hale #32", "P. Quinn #31"];
+    let prev = -1;
+    for (const name of order) {
+      const at = text.indexOf(name);
+      expect(at).toBeGreaterThan(prev);
+      prev = at;
+    }
+  });
+
+  it("To Pull shows oldest first — the longest-waiting job is the next job", () => {
+    // Pass 16 (§31): To Pull mapped store order, so Customer 16
+    // (6 min, on the scale) sat above Garcia (22 min) on the phone
+    // while the TV had Garcia second and Patel first. Same work
+    // order as the TV: oldest first.
+    render(
+      <StoreProvider>
+        <PhoneRemote />
+      </StoreProvider>
+    );
+    const toPull = screen.getByText("To Pull").closest("section")!;
+    const text = toPull.textContent!;
+    const order = ["A. Garcia #17", "L. Chen #21", "Customer 16", "R. Thompson #18"];
+    let prev = -1;
+    for (const name of order) {
+      const at = text.indexOf(name);
+      expect(at).toBeGreaterThan(prev);
+      prev = at;
+    }
   });
 });
 
