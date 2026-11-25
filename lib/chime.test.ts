@@ -129,6 +129,91 @@ describe("chime", () => {
     expect(createOscillator).toHaveBeenCalledTimes(2);
   });
 
+  it("a second playChime resets the chain: no ring at the old 30s, rings at 12s/30s from the new arrival", () => {
+    // Pass 36: the 30s arm is the same pending queue as the 12s arm, so a
+    // new arrival must cancel the old second repeat, not let it fire
+    // alongside the new chain. Timeline: chime at 0, 12s repeat at 12s,
+    // second chime at 20s, repeats at 32s and 50s, then silent.
+    const oscs: { stop: ReturnType<typeof vi.fn> }[] = [];
+    const makeOsc = () => {
+      const o = {
+        type: "",
+        frequency: { setValueAtTime: vi.fn() },
+        connect: vi.fn(),
+        start: vi.fn(),
+        stop: vi.fn(),
+      };
+      oscs.push(o);
+      return o;
+    };
+    const gain = {
+      gain: { setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() },
+      connect: vi.fn(),
+    };
+    const createOscillator = vi.fn(makeOsc);
+    const createGain = vi.fn(() => gain);
+    class MockAudioContext {
+      state = "running";
+      currentTime = 10;
+      destination = {};
+      resume = vi.fn().mockResolvedValue(undefined);
+      createOscillator = createOscillator;
+      createGain = createGain;
+    }
+    vi.stubGlobal("AudioContext", MockAudioContext);
+
+    unlockChime();
+    playChime(true);
+    expect(createOscillator).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(20_000); // 12s repeat fires at 12s
+    expect(createOscillator).toHaveBeenCalledTimes(4);
+    playChime(true); // second arrival at 20s: resets the chain
+    expect(createOscillator).toHaveBeenCalledTimes(6);
+    vi.advanceTimersByTime(10_000); // 30s absolute: the OLD second repeat must not fire
+    expect(createOscillator).toHaveBeenCalledTimes(6);
+    vi.advanceTimersByTime(2_000); // 32s absolute: new 12s repeat
+    expect(createOscillator).toHaveBeenCalledTimes(8);
+    vi.advanceTimersByTime(18_000); // 50s absolute: new 30s repeat
+    expect(createOscillator).toHaveBeenCalledTimes(10);
+    vi.advanceTimersByTime(60_000); // then silent
+    expect(createOscillator).toHaveBeenCalledTimes(10);
+  });
+
+  it("stopChime after the 12s repeat silences the 30s repeat", () => {
+    // Pass 36: dismissing (or any gesture) between the repeats must kill
+    // the second arm, not just the first. The existing stop test stops
+    // before any repeat; this one stops between them.
+    const createOscillator = vi.fn(() => ({
+      type: "",
+      frequency: { setValueAtTime: vi.fn() },
+      connect: vi.fn(),
+      start: vi.fn(),
+      stop: vi.fn(),
+    }));
+    const gain = {
+      gain: { setValueAtTime: vi.fn(), exponentialRampToValueAtTime: vi.fn() },
+      connect: vi.fn(),
+    };
+    const createGain = vi.fn(() => gain);
+    class MockAudioContext {
+      state = "running";
+      currentTime = 10;
+      destination = {};
+      resume = vi.fn().mockResolvedValue(undefined);
+      createOscillator = createOscillator;
+      createGain = createGain;
+    }
+    vi.stubGlobal("AudioContext", MockAudioContext);
+
+    unlockChime();
+    playChime(true);
+    vi.advanceTimersByTime(12_000); // first repeat fires
+    expect(createOscillator).toHaveBeenCalledTimes(4);
+    stopChime(); // dismiss between the repeats
+    vi.advanceTimersByTime(60_000); // past the 30s arm and beyond
+    expect(createOscillator).toHaveBeenCalledTimes(4);
+  });
+
   it("does not schedule notes into a suspended context", () => {
     const createOscillator = vi.fn();
     class MockAudioContext {
