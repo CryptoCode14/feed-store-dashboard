@@ -824,7 +824,13 @@ export default function FrontApp() {
                           said once in the intro above, from the same
                           global setting the card used to repeat
                           (store.settings.tuesdayShowTime). */}
-                      <div style={{ fontWeight: 700, fontSize: 15, color: "var(--color-ink)" }}>Customer {order.customerNumber} — {order.customerName}</div>
+                      {/* Pass 87 (§101): number-only customers printed
+                          their identifier twice ("Customer 50 —
+                          Customer 50") — the name IS the number there.
+                          Same displayName pattern as the Weigh-ins
+                          cards: the number alone when the name is the
+                          number, "Customer N — Name" otherwise. */}
+                      <div style={{ fontWeight: 700, fontSize: 15, color: "var(--color-ink)" }}>{order.customerName === `Customer ${order.customerNumber}` ? `Customer ${order.customerNumber}` : `Customer ${order.customerNumber} — ${order.customerName}`}</div>
                       {/* Pass 15 (§30): quantity first, like the TV
                           tickets — "300 lbs Cracked Corn", not
                           "Cracked Corn 300 lbs". */}
@@ -939,6 +945,7 @@ export default function FrontApp() {
               return (
                 <>
                   <div
+                    className="weigh-strip"
                     style={{
                       display: "grid",
                       gridTemplateColumns: "1fr 1fr 1fr",
@@ -957,7 +964,12 @@ export default function FrontApp() {
                       </div>
                     </div>
                     <div>
-                      <div style={{ fontSize: 13, color: "var(--color-ink-soft)" }}>Feed lines weighed</div>
+                      {/* Pass 87 (§101): "Feed lines weighed" wrapped to
+                          two lines at 390px, so its numeral sat ~23px
+                          below the other two — the strip's three values
+                          no longer shared a baseline. "Lines weighed"
+                          fits one line at 390px and says the same thing. */}
+                      <div style={{ fontSize: 13, color: "var(--color-ink-soft)" }}>Lines weighed</div>
                       <div className="tnum" style={{ fontSize: 32, fontWeight: 700, color: "var(--color-ink)", lineHeight: 1.1 }}>
                         {weighed.reduce((s, n) => s + n.lines.length, 0)}
                       </div>
@@ -1000,9 +1012,14 @@ export default function FrontApp() {
                         // "ordered … · short …" annotation (probe53-b).
                         return (
                           <div key={n.id} className="card" data-testid={`weighed-card-${n.customerNumber}`} style={{ padding: 16 }}>
-                            <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
+                            {/* Pass 87 (§101): the customer name wrapped
+                                mid-identifier at 390px ("Customer" over
+                                "17") — the name is one identifier, so it
+                                never wraps; the row wraps instead, so a
+                                long name drops the time to its own line. */}
+                            <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
                               <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
-                                <div style={{ fontWeight: 700, fontSize: 17, color: "var(--color-ink)" }}>
+                                <div style={{ fontWeight: 700, fontSize: 17, color: "var(--color-ink)", whiteSpace: "nowrap" }}>
                                   {notificationName(n.customerNumber)}
                                 </div>
                                 <span className="tag tag-success">WEIGHED</span>
@@ -1101,9 +1118,12 @@ export default function FrontApp() {
                                   order came in), same right-aligned
                                   13px slot the weighed event cards use
                                   for their received time. */}
-                              <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
+                              {/* Pass 87 (§101): same wrap as the event
+                                  cards above — the name never breaks
+                                  mid-identifier at 390px; the row wraps. */}
+                              <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8, flexWrap: "wrap" }}>
                                 <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
-                                  <div style={{ fontWeight: 700, fontSize: 17, color: "var(--color-ink)" }}>{displayName}</div>
+                                  <div style={{ fontWeight: 700, fontSize: 17, color: "var(--color-ink)", whiteSpace: "nowrap" }}>{displayName}</div>
                                   <span className="tag tag-success">WEIGHED</span>
                                 </div>
                                 <div className="tnum" style={{ fontSize: 13, color: "var(--color-ink-soft)", whiteSpace: "nowrap" }}>waiting {order.ageMin} min</div>
@@ -1168,8 +1188,10 @@ export default function FrontApp() {
                           const displayName = order.customerName === `Customer ${order.customerNumber}` ? `Customer ${order.customerNumber}` : `${order.customerName} #${order.customerNumber}`;
                           return (
                             <div key={order.id} style={{ padding: "12px 16px", background: "var(--color-paper)", border: "2px solid var(--color-line)", borderRadius: 8, fontSize: 14, color: "var(--color-ink)" }}>
-                              <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
-                                <strong>{displayName}</strong>
+                              {/* Pass 87 (§101): the name never breaks
+                                  mid-identifier at 390px; the row wraps. */}
+                              <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+                                <strong style={{ whiteSpace: "nowrap" }}>{displayName}</strong>
                                 <span style={{ color: "var(--color-ink-soft)", whiteSpace: "nowrap" }}>waiting {order.ageMin} min</span>
                               </div>
                               {/* Pass 15 (§30): quantity first, like the

@@ -196,7 +196,7 @@ test("front Weigh-ins at the 20 cap: 20 cards, exact summary, sticky tabs return
   await expect(cards.first()).toContainText("Customer 43");
   await expect(cards.last()).toContainText("Customer 24");
   const strip = await page.evaluate(
-    () => document.body.innerText.match(/Weighed today\s*(\d+)\s*Feed lines weighed\s*(\d+)\s*To ring up\s*(\$[\d.]+)/)?.slice(1)
+    () => document.body.innerText.match(/Weighed today\s*(\d+)\s*Lines weighed\s*(\d+)\s*To ring up\s*(\$[\d.]+)/)?.slice(1)
   );
   expect(strip).toEqual(["20", "25", "$1207.20"]);
   // Scroll to the bottom: the tab row pins at the viewport top, so the
@@ -651,7 +651,7 @@ test("front Weigh-ins at the 20 cap with a re-weigh: strip $1064.65, pruned weig
   await expect(page.locator("[data-testid='weighed-card-17']")).toHaveCount(2);
   await expect(page.locator("[data-testid='weighed-card-22']")).toHaveCount(0);
   const strip = await page.evaluate(
-    () => document.body.innerText.match(/Weighed today\s*(\d+)\s*Feed lines weighed\s*(\d+)\s*To ring up\s*(\$[\d.]+)/)?.slice(1)
+    () => document.body.innerText.match(/Weighed today\s*(\d+)\s*Lines weighed\s*(\d+)\s*To ring up\s*(\$[\d.]+)/)?.slice(1)
   );
   expect(strip).toEqual(["20", "22", "$1064.65"]);
   await expect(page.getByText("$1125.45")).toHaveCount(0);
