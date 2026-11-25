@@ -1032,6 +1032,16 @@ export default function FrontApp() {
                                   (l) => l.feedNumber === line.feedNumber
                                 )?.qtyLb;
                                 const short = ordered !== undefined && line.netLb < ordered;
+                                // Pass 89 (§103): the over-fill mirror of
+                                // short — a weigh over the ordered qty used
+                                // to print only "· ordered N lbs" in soft
+                                // gray, with no bold flag, while a short
+                                // fill got one. Same span, same warning
+                                // color, same weight; the word carries the
+                                // meaning. The ring-up dollars were already
+                                // right (weighed, not ordered); this is the
+                                // at-a-glance signal, not a new number.
+                                const over = ordered !== undefined && line.netLb > ordered;
                                 return (
                                   <div key={`${n.id}-${line.feedNumber}`} className="weigh-line" style={{ display: "flex", justifyContent: "space-between", gap: 12, marginBottom: 6 }}>
                                     <span>{feedName(line.feedNumber)}</span>
@@ -1045,6 +1055,11 @@ export default function FrontApp() {
                                       {short && (
                                         <span style={{ color: "var(--color-warning-text)", fontWeight: 700 }}>
                                           {" "}· short {ordered! - line.netLb} lbs
+                                        </span>
+                                      )}
+                                      {over && (
+                                        <span style={{ color: "var(--color-warning-text)", fontWeight: 700 }}>
+                                          {" "}· over {line.netLb - ordered!} lbs
                                         </span>
                                       )}
                                     </span>
@@ -1134,6 +1149,9 @@ export default function FrontApp() {
                                     ? order.lines.find((x) => x.feedNumber === l.feedNumber)?.qtyLb
                                     : undefined;
                                   const short = ordered !== undefined && l.qtyLb < ordered;
+                                  // Pass 89 (§103): over-fill mirror of
+                                  // short, same as the event cards above.
+                                  const over = ordered !== undefined && l.qtyLb > ordered;
                                   return (
                                     <div key={`${order.id}-${l.feedNumber}`} className="weigh-line" style={{ display: "flex", justifyContent: "space-between", gap: 12, marginBottom: 4 }}>
                                       <span>{feedName(l.feedNumber)}</span>
@@ -1147,6 +1165,11 @@ export default function FrontApp() {
                                         {short && (
                                           <span style={{ color: "var(--color-warning-text)", fontWeight: 700 }}>
                                             {" "}· short {ordered! - l.qtyLb} lbs
+                                          </span>
+                                        )}
+                                        {over && (
+                                          <span style={{ color: "var(--color-warning-text)", fontWeight: 700 }}>
+                                            {" "}· over {l.qtyLb - ordered!} lbs
                                           </span>
                                         )}
                                       </span>
