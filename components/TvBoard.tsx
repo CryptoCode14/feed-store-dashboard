@@ -353,19 +353,28 @@ export default function TvBoard() {
                     {customerLabel(o)}
                   </span>
                 </div>
-                <div className="flex gap-2 flex-wrap" style={{ marginTop: 10 }}>
+                <div className="flex gap-2 flex-wrap" style={{ marginTop: 6 }}>
                   {isNextUp && (
-                    <span className="tag shrink-0" style={{ background: "var(--color-bone)", color: "var(--color-brand)", fontSize: tagSize, padding: "6px 14px" }}>
+                    <span className="tag shrink-0" style={{ background: "var(--color-bone)", color: "var(--color-brand)", fontSize: tagSize, padding: "4px 14px" }}>
                       NEXT UP
                     </span>
                   )}
-                  {isNew && (
-                    <span className="tag shrink-0" style={{ background: "var(--color-ink)", color: "var(--color-paper)", fontSize: tagSize, padding: "6px 14px" }}>
+                  {/* Pass 88 (§102): no NEW pill on the NEXT UP
+                      ticket. NEXT UP + NEW + DELIVERY wrapped the tags
+                      to two rows and the 3-feed ticket overflowed its
+                      250px card by 64px. NEW adds nothing here — the
+                      wait time printed below already says "3 min" —
+                      so the first ticket carries at most NEXT UP +
+                      DELIVERY on one row. NEW stays on every other
+                      ticket, where it marks a just-arrived order
+                      apart from older ones in the queue. */}
+                  {isNew && !isNextUp && (
+                    <span className="tag shrink-0" style={{ background: "var(--color-ink)", color: "var(--color-paper)", fontSize: tagSize, padding: "4px 14px" }}>
                       NEW
                     </span>
                   )}
                   {o.delivery && (
-                    <span className="tag tag-delivery flex items-center gap-2 shrink-0" style={{ fontSize: tagSize, padding: "6px 14px", ...(isNextUp ? { background: "var(--color-bone)", color: "var(--color-brass)" } : {}) }}>
+                    <span className="tag tag-delivery flex items-center gap-2 shrink-0" style={{ fontSize: tagSize, padding: "4px 14px", ...(isNextUp ? { background: "var(--color-bone)", color: "var(--color-brass)" } : {}) }}>
                       <Truck size={16} strokeWidth={2} />
                       DELIVERY
                     </span>
@@ -389,10 +398,19 @@ export default function TvBoard() {
                       the only action. */}
                 </div>
               </div>
-              <div className="font-medium leading-snug" style={{ fontSize: feedSize, marginTop: "auto", marginBottom: "auto", padding: "12px 0" }}>
+              {/* Pass 88 (§102): the feed block's breathing room
+                  was 12px top and bottom, and the wait row sat 12px
+                  below it — on a 3-feed ticket with a tag row that
+                  pushed the 44px wait time 25px past the card's
+                  250px bottom edge, over the row below. Padding 4px
+                  and a 4px wait margin buy the room back; short
+                  tickets are unchanged (the auto margins absorb it),
+                  and no type size or the locked 18px card padding
+                  moves. */}
+              <div className="font-medium leading-snug" style={{ fontSize: feedSize, marginTop: "auto", marginBottom: "auto", padding: "4px 0" }}>
                 {feedLines(o)}
               </div>
-              <div className="flex items-baseline justify-between gap-4" style={{ marginTop: 12 }}>
+              <div className="flex items-baseline justify-between gap-4" style={{ marginTop: 4 }}>
                 <span className="tnum font-display font-black leading-none" style={{ fontSize: waitSize, color: timeColor, letterSpacing: "-0.02em" }}>
                   {o.ageMin} min
                 </span>
