@@ -298,11 +298,22 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(400, {"error": "send text as a string"})
                 return
             parsed = parse_command(raw_text)
-            if parsed["question"]:
-                self._json(200, {"question": parsed["question"]})
-                return
+            # Ambiguous FIRST, before the one-short-question path — the
+            # Telegram bot (run_parse_flow step 2) and the front
+            # (VoiceEntry handleTranscript) both ask "sixteen or sixty?"
+            # before any missing-slot question. The question used to win
+            # here, so "customer sixteen" (ambiguous + no action) came
+            # back "Tare or full weight?" and the ambiguity could never
+            # be resolved through this API: the next POST carries a fresh
+            # one-shot command, the ambiguous word is gone, and answering
+            # the slot question loops forever ("sixteen" -> "Tare or
+            # full weight?" again). Ask the ambiguity first and the
+            # worker's next POST resolves it like everywhere else.
             if parsed["ambiguous"]:
                 self._json(200, {"question": parsed["ambiguous"]})
+                return
+            if parsed["question"]:
+                self._json(200, {"question": parsed["question"]})
                 return
             cust = parsed["customer_number"]
             feed = parsed["feed_number"]
