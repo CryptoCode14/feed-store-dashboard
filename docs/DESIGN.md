@@ -1385,3 +1385,54 @@ The phone tab did not just flip once — it flickered PHONE → FRONT → PHONE 
 - The :4173 server (PID 143605, `python3 -m http.server 4173 -d out`) is left running for the next pass, per the handoff.
 
 - PUSHED TO MAIN: save point at this pass. dashboard-v2 `3e7b34a` ("Pass 39"), merged to main as `301a1f6` ("Merge dashboard-v2 into main (save point, Pass 39)"), pushed 2026-11-25 ~12:31 UTC via gh HTTPS as CryptoCode14. Verified on origin: main `301a1f6`, dashboard-v2 `3e7b34a`. Work continues on dashboard-v2; push again at the next green checkpoint.
+
+## 55. Pass 40 — fresh-eyes re-review + same-role dual tabs + frozen-tab measurement (2026-11-25)
+
+No product code changed this pass. Two jobs, both verification-only, plus one repo-hygiene fix (the Python gate's venv, §55.6). The sync from Pass 39 survives a second pair of eyes and a second front tab.
+
+### 55.1 Job 1 — fresh-eyes re-review at the standard seed: VERIFIED, no fix
+
+Standard shots stamp 202611251231, by eye under §23: TV 5 tickets + 3 OPEN, clear band, Done 2 · $87.30, ledger exact (Barley 180 lbs $50.40, Layer Pellets 90 lbs $36.90), footer one line; front 1-line form fits with Send order visible, totals panel quiet ("Add a feed and a weight to see the total"); front-weigh banner solid maroon with no gold rim (Pass 35 fix holding), $133.45; Weigh-ins strip "Weighed today 1 · Feed lines weighed 3 · To ring up $133.45", card exact (Full 340/485/610 lbs · Net 130/145/125 lbs · $41.60/$40.60/$51.25, Tare 210 lbs, Ring up $133.45), earlier S. Patel #19 260 lbs $78.00, Still waiting (3); Settings strip exact ("Front tablet · Chime on · Tuesday 8:00 AM · Voice not connected"), role pills clean with Front tablet active, Tuesday select 8:00 AM; phone 5 TO PULL / 2 DONE, oldest 31 min, Garcia #17 with Delivery + Missed tags; phone Past 2 done · $87.30, ledger exact, most-recent-first (Miller #14 on top), Bring back buttons. No sync artifacts on any screen (fresh contexts seed independently). Nothing the targeted sweeps missed.
+
+Observed, not a defect: phone To Pull lists the MISSED order (Garcia #17, 22 min) above the READY oldest (S. Patel #19, 31 min) — missed-first reads as triage, not a bug; no change.
+
+### 55.2 Job 2 — same-role dual front tabs: VERIFIED 22/22, no fix
+
+probe40.mjs, one browser context = one shared LS, four tabs (frontA, frontB, TV, phone), stamp 202611251233.
+
+- Roles hold 4s, polled every 300ms: front stays FRONT COUNTER, TV ORDERS TODAY, phone PHONE REMOTE from t=0, no flicker, no drift.
+- frontA's half-filled form (Customer 46 / feed 9 / 120 lbs) survives THREE syncs — a weigh sync from frontB, an order send from frontB, a phone-done sync — plus a tab switch to Weigh-ins and back. The Pass 39 no-clobber proof holds after no changes.
+- Weigh banner: lands on frontA via sync (exactly 1 dismiss button, RING UP $133.45, per-feed 130/145/125 lbs), exactly once on frontB too. Chime: the RECEIVING tab chimes once (2 osc notes); the ACTING tab chimes 0 — its banner arrives via the mount-time demoWeigh seed, silent by design (see GLM point 1, §55.4). TV silent on weigh sync (no order arrival).
+- frontB's send (Customer 47, feed 8, 150 lbs Barley) reaches frontA's Still-waiting list, the TV ticket, and the phone To Pull with no reload anywhere.
+- Phone marks A. Garcia #17 done: LS status done, TV ticket gone with Done 3 ("3 done · $151.30 rung up", ledger exact), BOTH front tabs show the synced "Undo last done" button in the header, LS lastDone names customer 17 (A. Garcia, 200 lbs Cracked Corn, $64.00).
+- LS JSON byte-identical over 2s of quiet — no echo loop.
+- First run 16/20: all four failures were probe artifacts, corrected and re-proved at 22/22 — (a) case-sensitive "Ring up" vs innerText, which applies CSS text-transform ("RING UP"); (b) the front rail shows only the top 3 OLDEST open orders, so the newest order 47 is checked in Still-waiting, not the rail; (c) the front Undo button names no customer (the phone Undo does), so it is checked by role plus LS lastDone. Probe lesson: article `hasText: "50"` also matches "150 lbs" — always use "Customer 50".
+
+### 55.3 Measurement — the frozen tab (MEASURE ONLY, no fix; Westin's call stands)
+
+Three sub-probes, all measurement, no visibilitychange re-read implemented.
+
+- (a) Bfcache return (probe40-bfcache, corrected re-run): TV away to a same-origin 404, phone marks #17 done + front sends Customer 48 while it is away; on goBack, nav type `back_forward`, strip TO PULL 5 / DONE 3, Garcia ticket 0 articles, 48 ticket 1 article, Done entry "A. Garcia #17 · done 0 min ago · $64.00", ledger "3 done · $151.30 rung up" — caught up before any new event. One more event (order 49): TO PULL 6 / DONE 3, both tickets present. Reload control converges identically.
+- (b) Pageshow (probe40-pageshow): `persisted=false` on the return — the back-navigation RELOADED, so the catch-up in (a) is the designed reload path (hydration re-seeds silently, §54), not bfcache behavior. CDP `backForwardCacheNotUsed` gives the reason: `BackForwardCacheDisabled`, `BackForwardCacheDisabledByCommandLine`, `BrowsingInstanceNotSwapped`, `BackForwardCacheDisabledForDelegate` — Playwright launches Chromium with bfcache off, so bfcache can never engage in this probe environment.
+- (c) CDP freeze (probe40-freeze): `Page.setWebLifecycleState` frozen on a VISIBLE tab did not suspend JS — the strip already read DONE 3 while "frozen", and the +2 osc notes were the LIVE arrival chime for order 52, delivered during the nominal freeze. No flash in the 3s post-unfreeze poll because the flash had already run live (900ms window, expired before unfreeze). Chromium only honors a freeze request for hidden pages; this was method failure, not app behavior.
+- Recorded as an OPEN RISK, not as "no flash on restore": a genuinely frozen bfcache tab was never achieved here, so whether queued storage events catch it up silently or with flash/chime for old news is UNMEASURED. It needs a real desktop/mobile browser check, not a probe. The visibilitychange re-read stays Westin's call; §47 untouched.
+
+### 55.4 GLM 5.3 critique (free/glm-5.3, short prompt), 1 agree with existing evidence, 2 agree, 3 REJECTED with reasons
+
+- AGREE (point 1 gap, answered with existing evidence): "the acting tab chimes 0 — verify the self-trigger path, or B stays silent while A reacts." The path is already proved: Pass 38's real weigh on the mounted front chimed +2, and probe40 shows both tabs' Undo buttons present. The demoWeigh tab's 0 notes is a seeding artifact (mount-time, pre-hydration), not a missing chime.
+- AGREE (point 2): the bfcache conclusion is correctly hedged — record it as an open risk (§55.3), not as proof of "no flash on restore".
+- AGREE (point 3): the visible-tab CDP freeze is method failure, not app behavior — recorded as such in §55.3.
+- (1) "Coalescing: storage carries only the latest value, so two fast writes collapse into one event; a banner/seen flag keyed to 'last value' can skip an intervening order; needs a per-id set." REJECTED — arrival detection IS already per-id (prevOrderIdsRef + flashIds sets) and state applies whole payloads, so a coalesced event still delivers every order id; an order that arrives AND is done while a tab is frozen is the open flash-on-return semantics question, which no handler-side set fixes.
+- (2) "Write races: last-writer-wins with no version stamp, so a slow tab can regress state and re-fire banner/chime." REJECTED as new work — last-writer-wins is the standing rule (§54.4); a stale tab regressing state is its known consequence, and versioning is a Supabase-era problem.
+- (3) "Same-origin scope: if phone-done is a genuinely separate device, no storage event crosses devices." REJECTED — already explicit in §54.4 (tabs in one browser, not devices); the probe's phone is a same-profile tab by design, and cross-device sync is the Pi/Supabase open item, not a claim here.
+
+### 55.5 Tests + gates
+
+- vitest 136/136 (9 files), tsc exit 0, voice-parser 13/13 (`node --test tests/voice-parser.test.ts`), Python 29/29 (venv, §55.6), build pass, Playwright 10/10. Probe 22/22 (stamp 202611251233), shots verified by eye under §23: live TV (47 ticket, #17 done, $151.30, ledger exact), live phone (Undo naming #17, 5 to pull / 3 done), frontA weigh banner + surviving half-filled form (46 / 9 / 120), bfcache-return TV (48 ticket, DONE 3), standard-seed TV + phone Past clean (stamp 202611251231). Density lock, per-feed ring-up, no-claim rules intact. No Supabase/Vercel/deploy/merge.
+- Remaining nits (recorded, not blocking): 5-line form boundary (§46 ruling); Done-column empty bottom at 0 done on a rush board (§29 ruling); ~230px white paper below the clear band on a 5-order queue (§28 lock). Open design question (§47 item 2) untouched. Open risk: frozen-tab catch-up semantics (§55.3) — needs Westin's call on the visibilitychange re-read plus a real-browser check.
+- Scratch: probe40.mjs + probe40-results.json, probe40-bfcache.mjs + probe40-bfcache-results.json, probe40-flash.mjs + probe40-flash-results.json, probe40-pageshow.mjs + probe40-pageshow-results.json, probe40-freeze.mjs + probe40-freeze-results.json, probe40-bfcache-reasons.mjs + probe40-bfcache-reasons.json. Written as repo copies per the copy-into-repo-dir rule and deleted before committing; shots stay on disk (shots/ is gitignored). Probe notes: (a) innerText applies CSS text-transform — "Ring up" reads "RING UP"; (b) the front rail shows only the top 3 OLDEST open orders — newest orders are checked in Still-waiting; (c) the front Undo button names no customer — check by role + LS lastDone; (d) `navigation.type === "back_forward"` does NOT prove bfcache — only pageshow's `persisted` flag does; (e) Playwright's Chromium disables bfcache by command line, so no probe here can ever restore from bfcache; (f) a CDP freeze on a visible tab is a no-op — Chromium only freezes hidden pages.
+- The :4173 server from Pass 39 (PID 143605) died in a service restart mid-pass (the restart also interrupted the first shot+probe run after shot.mjs finished); a new server (PID 1683, `python3 -m http.server 4173 -d out`) is running and left for the next pass. Do NOT use a bare `pkill` or `pkill -f` — a pgrep for the server matched the shell's own command line once already; target exact PIDs only.
+
+### 55.6 Environment fix (not product code): the Python gate broke
+
+- `python3 -m unittest discover -s tests` failed 24/29: all 5 TestAmbiguousFlow errors were `ImportError: cannot import name 'Update' from 'telegram'` — `python-telegram-bot==22.8` (telegram/requirements.txt) is installed nowhere on this machine now, and system pip is PEP 668 externally-managed, so the fix was a repo venv: `python3 -m venv .venv` + `.venv/bin/pip install python-telegram-bot==22.8`, and `.venv/` added to .gitignore. Python gate is 29/29 again via `.venv/bin/python`. Next pass: run the Python gate from the venv, not system python.
