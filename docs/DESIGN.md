@@ -2515,3 +2515,6 @@ New file `tests/test_bot_flow.py`: 14 tests driving `run_parse_flow` directly wi
 
 - §67.4 pending-line question, §66.2 residual risk, §67.3 strip limit, §68.6 banner priority, §55.3 frozen-tab catch-up, `reloadOnOnline`/precache `/` rejections, §47 closure: all unchanged, none touched.
 - Remaining nits (recorded, not blocking): front rail under a MISSED status still says "waiting 22 min" (§66.7); 5-line form boundary (§46 ruling); Done-column empty bottom at 0 done (§29 ruling); ~230px white paper on a 5-order queue (§28 lock).
+
+
+- PUSHED TO MAIN: save point at this pass. dashboard-v2 `e67e0d3` ("Pass 61: Telegram bot multi-turn flow tests (14 new) — fix word answers to the ambiguity question looping forever; fresh-eyes sweep clean"), merged to main as `5e6dd64` ("Merge dashboard-v2 into main (save point, Pass 61)"), pushed 2026-11-25 ~16:59 UTC via gh HTTPS as CryptoCode14. Verified on origin: main `5e6dd64`, dashboard-v2 `e67e0d3`. The push carries the §76 record, the bot.py word-answer ambiguity fix with 14 regression tests, and the fresh-eyes sweep (clean). Work continues on dashboard-v2; push again at the next green checkpoint. The :4173 server is the plain `python3 -m http.server 4173 -d out` (PID 1793), still alive at pass end, serving the rebuilt `out/`.
