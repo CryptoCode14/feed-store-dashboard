@@ -205,7 +205,14 @@ export default function SettingsPanel() {
               >
                 <config.Icon className={`w-5 h-5 ${isActive ? "text-white" : "text-ink-soft"}`} />
                 <span className={`font-medium ${isActive ? "text-white" : "text-ink"}`}>
-                  {armed && !isActive ? "Tap again to confirm" : config.label}
+                  {/* Pass 69 (§84): the confirm label shows on the
+                      armed role even when it is the ACTIVE one. Before,
+                      `armed && !isActive` meant tapping the already-
+                      active role armed silently — the button kept its
+                      label and the only clue was the helper line below.
+                      A second tap confirms (a no-op role change plus
+                      the saved notice), so showing the label is safe. */}
+                  {armed ? "Tap again to confirm" : config.label}
                 </span>
               </button>
             );

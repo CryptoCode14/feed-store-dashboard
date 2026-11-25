@@ -2936,3 +2936,62 @@ Two test-authoring failures on the way into the suite, both in the new spec file
 - Remaining nits (recorded, not blocking): front rail under a MISSED status still says "waiting 22 min" (§66.7); 5-line form boundary (§46 ruling); Done-column empty bottom at 0 done on a rush board (§29 ruling); phone Past footer copyright wraps to two lines at 390px (§81.6); active-role tap arms silently (§82.5); white below the TV clear band now ~259px (§83.1/§83.5).
 
 - PUSHED TO MAIN: save point at this pass. dashboard-v2 `4619263` ("Pass 68: Westin TV changes — strip removed, delivery washed + tagged, section renamed Orders; 5 new tests"), merged to main as `fabd8bc` ("Merge dashboard-v2 into main (save point, Pass 68)"), pushed 2026-11-25 ~18:35 UTC via gh HTTPS as CryptoCode14. Verified on origin: main `fabd8bc`, dashboard-v2 `4619263`. Work continues on dashboard-v2; push again at the next green checkpoint. The :4173 server is the plain `python3 -m http.server 4173 -d out` (PID 1793), still alive at pass end, serving the rebuilt `out/`.
+
+## 84. Pass 69 — re-verify Pass 68's TV changes at volume + fresh-eyes sweep (2026-11-25, overnight)
+
+### 84.0 What was probed, and what held
+
+Pass 68's three changes (§83) were re-proven under real load with a 12-open rush board (5 deliveries, 4 done, 5-feed ledger) instead of the default 5-order board. Everything Pass 68 claimed held; two photographed defects were fixed, both inside the brief's authorization, both minimal.
+
+1. **TV at rush (12 open).** Delivery tags at volume are unmistakable: 5 delivery tickets wear the brass wash + DELIVERY tag, 6 pickups are plain cream with no tag and no tint, bag and bulk are identical. A missed delivery (Garcia, 22 min) still says MISSED twice over (maroon wait + status word). Footer: "12 orders · oldest waiting 45 min · 4 done". Strip truly gone: no strip count text anywhere, asserted with anchored regexes (`/^MISSED 5$/` etc. — the substring trap from §83.2). Done-column budget at rush holds: 3 entries + "+1 more done" + "4 done · $184.50 rung up" + the FULL 5-feed ledger (Barley 180 · $50.40 / Layer Pellets 90 · $36.90 / Cracked Corn 120 · $38.40 / Sweet Feed 80 · $28.80 / Alfalfa Pellets 100 · $30.00), nothing clipped, nothing over the footer. Density lock intact: 4 columns, fixed 250px rows, 12 tickets.
+2. **Overflow (15 open).** Still 12 tickets, no clear band, footer "15 orders · oldest waiting 45 min · 4 done · +3 more — newest not shown, already counted in the 15 orders".
+3. **Arrival signal.** A 13th order delivered on the cross-tab path (storage event) announces in the footer: "13 orders · oldest waiting 45 min · 4 done · +1 more — newest not shown, already counted in the 13 orders". The chime signal that used to reference the strip now lives in the footer, and it works.
+4. **§82.5 re-check: TV waiting tickets still show pounds, not dollars, by design** (Chen "110 lbs Barley", no `$` on the ticket — the ring-up lives on the front totals panel and the phone card). Unchanged, still correct.
+
+### 84.1 Fix 1 — NEXT UP + delivery tag contrast (photographed, measured, fixed)
+
+The §83.5 open question, now answered with a photo instead of a guess. The pre-fix close-up of the NEXT UP delivery ticket (Alvarez #50, 45 min, missed) shows the DELIVERY pill as a dark smudge next to the bone NEXT UP pill: the white word reads (8.05:1 on brass) but the pill shape barely separates from the maroon ticket. Measured in Python, same method as §83.1: **brass #6B4A0B vs maroon #7A1F2B = 1.27:1** — the pill shape is nearly invisible; only the letters carry the delivery fact. That is a real legibility problem at a glance across the room, so the §83.5 bone-background fix applies (the brief authorized exactly this, only on photo proof).
+
+The fix, in TvBoard.tsx: on a NEXT UP ticket the DELIVERY tag inverts like the NEXT UP pill — bone background, brass text. **Bone #E2E4E2 vs maroon = 7.98:1 shape separation; brass text on bone = 6.3:1.** Tag size (18px), wording, and the Truck icon are unchanged; no lock touched, no new color introduced (bone and brass are both already palette tokens — the NEXT UP pill is already bone, the delivery pill is already brass). Post-fix close-up: the DELIVERY pill pops exactly like the NEXT UP pill beside it. Locked in vitest (NEXT UP delivery tag style contains bone + brass; a non-NEXT-UP delivery keeps the brass pill) and in e2e (computed styles: bone rgb(226, 228, 226) + brass rgb(107, 74, 11) on the NEXT UP delivery; brass rgb(107, 74, 11) + white on the others).
+
+### 84.2 Fix 2 — §82.5 silent arm (photographed, minimal fix inside the existing pattern)
+
+Confirmed again in probe69: tapping the already-active Front tablet role armed silently — the button kept its "Front tablet" label (probe readback: `"Front tablet"` after the tap) and the only clue was the helper line below the row. The fix is one condition in SettingsPanel.tsx: `{armed && !isActive ? ...}` became `{armed ? "Tap again to confirm" : config.label}`. A second tap confirms a no-op role change plus the saved notice ("Saved — this device is now the Front tablet."), so showing the label is safe — no redesign, no new state, the 10s arm expiry is untouched. Post-fix shot: the armed active button reads "Tap again to confirm" in white on maroon. Locked in vitest (tap active role → confirm label appears, roleNotice still null; second tap → role stays front, notice matches) and in e2e (real browser, label appears, second tap restores the label and shows the notice).
+
+### 84.3 Fresh-eyes sweep (§23, all 7 screens, stamp 202611251837)
+
+- TV (default 5-order): strip gone, grid starts under the header, Garcia the only warm ticket, Done column intact. No AI tells (no left/top borders), premium and consistent.
+- Front / front-weigh / front-weighins: unchanged and clean. Per-feed ring-up intact ($41.60 + $40.60 + $51.25 = $133.45; strip 1 / 3 / $133.45; C16 Full/Net, tare 210; Patel "Weighed earlier" 260 lbs · $78.00; "Still waiting (3)").
+- Phone: "To Pull" tab still says "To Pull" — expected, NOT renamed (Westin's call, §83.5). Garcia 200 lbs · $64.00 + Delivery tag + Missed, Mark done only. Phone Past: "2 done · $87.30 rung up", ledger as on TV, Bring back.
+- Settings: summary strip, Front tablet active, Tuesday 8:00 AM, price table; unarmed state unchanged.
+- **Nothing new found worth fixing.** The sweep's only catches are already-recorded open items, not new defects: white below the TV clear band ~259px on a quiet board (§83.5, Westin's call); front rail under a MISSED status still says "waiting 22 min" (§66.7); phone Past footer copyright wraps to two lines at 390px (§81.6); phone "To Pull" vs TV "Orders" (§83.5).
+
+### 84.4 Tests — what changed and WHY
+
+- **vitest 178/178 (was 176, +2 new).** New: "Pass 69: a NEXT UP delivery inverts the DELIVERY tag to bone-on-maroon" (TvBoard.test.tsx — seeds Garcia as oldest open so he is NEXT UP + delivery; asserts tag style bone + brass, and a non-NEXT-UP delivery keeps the brass pill) and "Pass 69: tapping the already-active role arms VISIBLY" (FrontApp.test.tsx — tap Front tablet while active → "Tap again to confirm" appears, no notice; second tap → role stays front, notice matches). Density lock test untouched and passing.
+- **e2e 35/35 (was 32, +3 new in `e2e/tv69.spec.ts`).** (1) Rush board: 12 tickets, strip gone (anchored regexes), NEXT UP delivery tag computed bone/brass, other deliveries washed + brass pill, pickups cream with no tag, missed delivery still MISSED, waiting tickets pounds-not-dollars, footer "12 orders · oldest waiting 45 min · 4 done", Done budget (3 entries + "+1 more done" + "4 done · $184.50 rung up" + all 5 ledger feeds). (2) Arrival at rush via storage event: footer "13 orders" + "+1 more — newest not shown, already counted in the 13 orders", still 12 tickets. (3) Settings silent-arm in a real browser: tap active Front tablet → confirm label appears; second tap → label restores + saved notice visible.
+- **Seed pattern reused, no new race:** tv69's seedState polls until LS_KEY exists before overwriting (§83.2), same as tv68/settings67. The rush seed lives in both probe69.mjs (deleted before committing) and e2e/tv69.spec.ts (kept, as the regression lock).
+
+### 84.5 Gates (all green, this tree)
+
+- vitest 178/178 (10 files), tsc exit 0, voice-parser 18/18 (`node --test tests/voice-parser.test.ts`), Python 88/88 (`.venv/bin/python -m unittest discover -s tests`), build pass (routes /, /_not-found, /privacy), Playwright 35/35 (32 + 3 new). Scratch probe (`probe69.mjs`) deleted before committing; shots kept.
+
+### 84.6 Visual checks — fresh gallery set, stamp 202611251837, all 7 + 4 probes read by eye (pixel size verified first)
+
+- tv69-rush-202611251837.png (1920x1080): 12 tickets, 5 brass deliveries, 6 cream pickups, Customer 16 oxblood (weighing 18 min = missed), Done column full with 5-feed ledger, footer "12 orders · oldest waiting 45 min · 4 done".
+- tv69-nextup-delivery-202611251837.png (371x251 close-up, post-fix): NEXT UP and DELIVERY pills both bone on maroon, DELIVERY in brass — the delivery signal now pops like the NEXT UP signal. Pre-fix close-up (stamp 202611251834) kept for the before/after: brass pill melting into the maroon.
+- tv69-overflow-202611251837.png: footer "+3 more — newest not shown, already counted in the 15 orders".
+- tv69-arrival-202611251837.png: footer "13 orders … +1 more — newest not shown, already counted in the 13 orders".
+- front69-arm-active-202611251837.png (1180x820, post-fix): armed active button reads "Tap again to confirm". Pre-fix shot (stamp 202611251834) kept: button still "Front tablet" after the tap.
+- Gallery (shot.mjs, stamp 202611251837): tv, front, front-weigh, front-weighins, front-settings, phone, phone-past — all read by eye, §84.3.
+- Per-feed ring-up intact everywhere ($41.60 + $40.60 + $51.25 = $133.45; $50.40 + $36.90 = $87.30; rush ledger $50.40 + $36.90 + $38.40 + $28.80 + $30.00 = $184.50). No summed poundage anywhere.
+
+### 84.7 Models
+
+- GLM 5.3 (free/glm-5.3, one short prompt): lock review of the two-fix diff. It flagged the bone/brass tag as "outside the White Marble/Oxblood palette" — over-read, rebutted and recorded: bone #E2E4E2 and brass #6B4A0B are both already palette tokens (NEXT UP pill is already bone, delivery pill already brass); the fix reuses them, introduces no new color. No violation. The implementation, measurements, photos, and tests are this pass's own; the model wrote no code.
+
+### 84.8 Open items carried forward, unchanged
+
+- Real feed list, Pi sync, BotFather token, frozen-tab catch-up semantics unmeasured (§55.3). The `/done` board update still waits on the Supabase sync. Westin's §67.4 question stands. §67.3-family strip undercount rule is moot with the strip gone. Banner priority for re-weighs (§68.6) unchanged.
+- §83.5 open questions, now one answered: NEXT UP + delivery contrast is FIXED (this pass, §84.1) and locked in tests. Still Westin's calls: phone "To Pull" vs TV "Orders"; white below the TV clear band (~259px on a quiet board).
+- Remaining nits (recorded, not blocking): front rail under a MISSED status still says "waiting 22 min" (§66.7); 5-line form boundary (§46 ruling); Done-column empty bottom at 0 done on a rush board (§29 ruling); phone Past footer copyright wraps to two lines at 390px (§81.6); the :4173 server (PID 1793) had died before this pass's probes and was restarted (new PID 2293) — it serves the rebuilt `out/`.

@@ -471,6 +471,29 @@ describe("Settings: role change needs two taps", () => {
     expect(screen.queryByRole("button", { name: /Tap again to confirm/i })).not.toBeInTheDocument();
     expect(screen.queryByText(/now the TV board/)).not.toBeInTheDocument();
   });
+
+  it("Pass 69: tapping the already-active role arms VISIBLY — the confirm label shows on it too", () => {
+    // §82.5, photographed in probe69: tapping the active Front
+    // tablet button armed silently — the label stayed "Front tablet"
+    // and the only clue was the helper line below the row. The arm
+    // itself is real (a second tap confirms), so the fix is one
+    // condition: the confirm label shows on the armed role whether
+    // or not it is active. Second tap is a no-op role change plus
+    // the saved notice, never a surprise switch.
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <StoreProvider>
+        <Probe>{children}</Probe>
+      </StoreProvider>
+    );
+    render(<FrontApp />, { wrapper });
+    fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Front tablet/i }));
+    expect(captured!.roleNotice).toBeNull();
+    expect(screen.getByRole("button", { name: /Tap again to confirm/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Tap again to confirm/i }));
+    expect(captured!.settings.role).toBe("front");
+    expect(captured!.roleNotice).toMatch(/now the Front tablet/);
+  });
 });
 
 describe("Weigh-ins tab: events first, waiting after", () => {
