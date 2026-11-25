@@ -131,6 +131,52 @@ describe("Weigh banner stack: hidden on the Weigh-ins tab, footnote said once (D
   });
 });
 
+describe("Pass 33 (§48): banner stack shows on the Scheduled tab with 3 weigh-ins up", () => {
+  it("shows 2 banners + the '+1 more' line + the footnote once above the Scheduled list", () => {
+    // Pass 33 (§48): the Scheduled tab was last stressed at volume in
+    // Pass 28, before the Pass 31 stack rule (stack shows on New order,
+    // Scheduled, and Settings; hides only on the Weigh-ins tab). The
+    // Pass 31 test locks New order and Weigh-ins but never opens
+    // Scheduled — so the stack-above-the-scheduled-list surface this
+    // review exercised in the browser was unlocked. Three weigh-ins up:
+    // the two newest banners, the "+1 more" line pointing at the
+    // Weigh-ins tab (which is NOT the open tab here), and the footnote
+    // exactly once — all above the "Scheduled deliveries" heading.
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <StoreProvider>
+        <Probe>{children}</Probe>
+      </StoreProvider>
+    );
+    render(<FrontApp />, { wrapper });
+    act(() =>
+      captured!.receiveWeighResult(16, [
+        { feedNumber: 7, fullWeightLb: 340, netLb: 130 },
+        { feedNumber: 8, fullWeightLb: 485, netLb: 145 },
+        { feedNumber: 9, fullWeightLb: 610, netLb: 125 },
+      ])
+    );
+    act(() =>
+      captured!.receiveWeighResult(24, [
+        { feedNumber: 7, fullWeightLb: 340, netLb: 130 },
+        { feedNumber: 8, fullWeightLb: 485, netLb: 145 },
+      ])
+    );
+    act(() =>
+      captured!.receiveWeighResult(43, [{ feedNumber: 7, fullWeightLb: 340, netLb: 130 }])
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Scheduled/ }));
+    expect(screen.getByText("Scheduled deliveries")).toBeInTheDocument();
+    expect(screen.getAllByText("WEIGH-IN READY")).toHaveLength(2);
+    expect(screen.getByText("+1 more weigh-ins — see them on the Weigh-ins tab.")).toBeInTheDocument();
+    expect(screen.getAllByText("Captured lines are also on the Weigh-ins tab.")).toHaveLength(1);
+    // The destination tab hides the stack; Scheduled does not.
+    fireEvent.click(screen.getByRole("button", { name: /Weigh-ins/ }));
+    expect(screen.queryByText("WEIGH-IN READY")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Scheduled/ }));
+    expect(screen.getAllByText("WEIGH-IN READY")).toHaveLength(2);
+  });
+});
+
 describe("Next-up rail: waiting time never wraps mid-phrase", () => {
   it("puts 'waiting N min' on its own nowrap line in the 340px rail", () => {
     // Pass 15 (§30): this used to assert "waiting 31 min" — but 31 min
