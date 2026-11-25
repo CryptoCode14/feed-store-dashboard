@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, act, within } from "@testing-library/react";
 import FrontApp from "./FrontApp";
 import { StoreProvider, useStore, LS_KEY, type Store } from "../lib/store";
-import { DEFAULT_SETTINGS, PLACEHOLDER_FEEDS } from "../lib/data";
+import { DEFAULT_SETTINGS, INITIAL_ORDERS, PLACEHOLDER_FEEDS } from "../lib/data";
 
 let captured: Store | null = null;
 function Probe({ children }: { children: React.ReactNode }) {
@@ -1423,5 +1423,110 @@ describe("Pass 52 (§67): Weigh-ins strip 'To ring up' counts the latest weigh p
     fireEvent.click(screen.getByRole("button", { name: /Weigh-ins/ }));
     expect(screen.getByText("$191.05")).toBeInTheDocument();
     expect(screen.getByText("$133.45")).toBeInTheDocument();
+  });
+});
+
+describe("Pass 53 (§68): captured-line price + annotation read the order that has the feed, not the first order for the customer", () => {
+  it("two open orders, Barley weighed: rings up at the Barley order's own price and keeps 'ordered 150 lbs · short 10 lbs'", () => {
+    // Customer 42 has two open orders: Cracked Corn first in the list,
+    // Barley second — and the Barley order's price was edited at order
+    // time to $0.30, off the $0.28 list price. The Barley weigh (140
+    // lbs) must price at $0.30 ($42.00), not fall back to the live
+    // $0.28 ($39.20), and the card must keep its short annotation.
+    // Before the fix both lookups took the first order for the
+    // customer (the Cracked Corn order), found no Barley line, and
+    // priced at live + dropped the annotation — probe53-b caught the
+    // annotation live, the price only because the placeholder prices
+    // happened to match. The strip rule itself (§67.3) is untouched:
+    // this is the per-line price/annotation lookup, feed-aware like
+    // the receiveWeighResult match (§66.2).
+    localStorage.setItem(
+      LS_KEY,
+      JSON.stringify({
+        orders: [
+          { id: "ord-42a", customerNumber: 42, customerName: "J. Alvarez",
+            lines: [{ feedNumber: 7, feedName: "Cracked Corn", qtyLb: 100, pricePerLb: 0.32 }],
+            status: "incoming", delivery: false, scheduled: false, ageMin: 5, acknowledged: true },
+          { id: "ord-42b", customerNumber: 42, customerName: "J. Alvarez",
+            lines: [{ feedNumber: 8, feedName: "Barley", qtyLb: 150, pricePerLb: 0.3 }],
+            status: "incoming", delivery: false, scheduled: false, ageMin: 30, acknowledged: true },
+          ...INITIAL_ORDERS,
+        ],
+        scheduled: [],
+        settings: DEFAULT_SETTINGS,
+        feeds: PLACEHOLDER_FEEDS,
+        lastDone: null,
+        lastDoneStatus: null,
+        notifications: [
+          { id: "notif-42b", customerNumber: 42,
+            lines: [{ feedNumber: 8, fullWeightLb: 350, netLb: 140 }],
+            receivedAt: Date.now() },
+        ],
+      })
+    );
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <StoreProvider>
+        <Probe>{children}</Probe>
+      </StoreProvider>
+    );
+    render(<FrontApp />, { wrapper });
+    fireEvent.click(screen.getByRole("button", { name: /Weigh-ins/ }));
+    const card = screen.getByTestId("weighed-card-42");
+    expect(within(card).getByText(/ordered 150 lbs/)).toBeInTheDocument();
+    expect(within(card).getByText(/short 10 lbs/)).toBeInTheDocument();
+    expect(within(card).getByText("$42.00")).toBeInTheDocument();
+    expect(within(card).queryByText("$39.20")).toBeNull();
+    // The strip rings up the same $42.00 — the per-line price is the
+    // strip's price too, so $42.00 appears twice (strip + card line).
+    expect(screen.getAllByText("$42.00")).toHaveLength(2);
+    expect(screen.queryByText("$39.20")).toBeNull();
+  });
+});
+
+describe("Pass 53 (§68): combined-seed strip — re-weigh plus other customers (probe53-a, locked in unit tests)", () => {
+  it("Garcia re-weighed 190 then 180, plus C16 multi-feed, Thompson, Chen: strip $269.45, events 5, lines 7", () => {
+    // The combined seed from probe53, driven through the real
+    // receiveWeighResult (so the attach is real, not a hand-built
+    // seed): Garcia 190 lbs then 180 lbs ($60.80 superseded by
+    // $57.60), Customer 16 weighed 130/145/125 ($133.45), Thompson
+    // 140 lbs Sweet Feed ($50.40), Chen 100 lbs Barley ($28.00).
+    // Latest-per-customer: 57.60 + 133.45 + 50.40 + 28.00 = $269.45.
+    // All-events sum ($330.25) must never appear; "Weighed today" and
+    // "Feed lines weighed" still count EVENTS (5 and 7).
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <StoreProvider>
+        <Probe>{children}</Probe>
+      </StoreProvider>
+    );
+    render(<FrontApp />, { wrapper });
+    act(() =>
+      captured!.receiveWeighResult(17, [{ feedNumber: 7, fullWeightLb: 410, netLb: 190 }])
+    );
+    act(() =>
+      captured!.receiveWeighResult(17, [{ feedNumber: 7, fullWeightLb: 390, netLb: 180 }])
+    );
+    act(() =>
+      captured!.receiveWeighResult(16, [
+        { feedNumber: 7, fullWeightLb: 340, netLb: 130 },
+        { feedNumber: 8, fullWeightLb: 485, netLb: 145 },
+        { feedNumber: 9, fullWeightLb: 610, netLb: 125 },
+      ])
+    );
+    act(() =>
+      captured!.receiveWeighResult(18, [{ feedNumber: 10, fullWeightLb: 350, netLb: 140 }])
+    );
+    act(() =>
+      captured!.receiveWeighResult(21, [{ feedNumber: 8, fullWeightLb: 310, netLb: 100 }])
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Weigh-ins/ }));
+    expect(screen.getByText("$269.45")).toBeInTheDocument();
+    expect(screen.queryByText("$330.25")).toBeNull();
+    expect(screen.getByText("Weighed today").parentElement).toHaveTextContent("5");
+    expect(screen.getByText("Feed lines weighed").parentElement).toHaveTextContent("7");
+    // Every event card kept: 2 Garcia + 1 each for 16, 18, 21.
+    expect(screen.getAllByTestId("weighed-card-17")).toHaveLength(2);
+    expect(screen.getAllByTestId("weighed-card-16")).toHaveLength(1);
+    expect(screen.getAllByTestId("weighed-card-18")).toHaveLength(1);
+    expect(screen.getAllByTestId("weighed-card-21")).toHaveLength(1);
   });
 });
