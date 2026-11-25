@@ -457,3 +457,31 @@ test("a Settings price edit does not move a captured Done total (Pass 54, §69)"
   await expect(phonePage.getByText("3 done · $144.90 rung up")).toBeVisible();
   await expect(phonePage.getByText("$90.00")).toHaveCount(0);
 });
+
+test("a new tab opened mid-session with no ?role= lands on the front counter (Pass 55, §70)", async ({ page }) => {
+  // Three tabs in one context share localStorage, and every tab's
+  // persistence effect rewrites the shared ROLE_KEY with its own role —
+  // so before the Pass 55 fix a fourth tab with no ?role= inherited
+  // whichever tab persisted last (probe55 measured TV). The role is
+  // now per-tab (sessionStorage): a new tab lands on the default
+  // front counter, and the three open tabs keep their own screens.
+  await page.goto("/?role=front");
+  await expect(page.getByRole("button", { name: "Send order" })).toBeVisible();
+  const tvPage = await page.context().newPage();
+  await tvPage.setViewportSize({ width: 1920, height: 1080 });
+  await tvPage.goto("/?role=tv");
+  await expect(tvPage.getByText("ORDERS TODAY")).toBeVisible();
+  const phonePage = await page.context().newPage();
+  await phonePage.setViewportSize({ width: 390, height: 844 });
+  await phonePage.goto("/?role=phone");
+  await expect(phonePage.getByRole("button", { name: /Past orders/ })).toBeVisible();
+  // The three tabs still hold their own screens.
+  await expect(tvPage.getByText("ORDERS TODAY")).toBeVisible();
+  await expect(phonePage.getByRole("button", { name: /Past orders/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send order" })).toBeVisible();
+  const fourth = await page.context().newPage();
+  await fourth.setViewportSize({ width: 1180, height: 820 });
+  await fourth.goto("/");
+  await expect(fourth.getByRole("button", { name: "Send order" })).toBeVisible();
+  await expect(fourth.getByText("ORDERS TODAY")).toHaveCount(0);
+});

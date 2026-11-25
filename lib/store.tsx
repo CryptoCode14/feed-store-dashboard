@@ -82,6 +82,17 @@ export const LS_KEY = "feedstore-v2-state-v1";
  * tab stamping its role can never flip another tab's screen — which is
  * exactly what the shared payload did before this key existed. */
 export const ROLE_KEY = "feedstore-v2-role-v1";
+/** This tab's OWN role, in sessionStorage (Pass 55, §70). ROLE_KEY is
+ * shared across tabs in one browser and every tab's persistence effect
+ * rewrites it with its own role on every state change — so a tab opened
+ * mid-session used to inherit whichever tab happened to persist last
+ * (probe55: a new no-?role= tab landed on the TV because the TV tab's
+ * last sync had stamped ROLE_KEY=tv). sessionStorage is per-tab: it
+ * survives a reload of THIS tab, is never shared with another tab, and
+ * a brand-new tab starts without it — exactly the three cases the
+ * hydration read has to tell apart. The persistence effect stamps it
+ * alongside ROLE_KEY on every settings change. */
+export const TAB_ROLE_KEY = "feedstore-v2-tab-role-v1";
 
 /**
  * Prune weigh notifications: keep only today's (local calendar day),
@@ -149,10 +160,31 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         if (s.orders) setOrders(s.orders);
         if (s.scheduled) setScheduled(s.scheduled);
         if (s.settings) {
-          // Role resolution (Pass 39, §54): the role key wins; an older
-          // shared payload that still carries a role is the fallback;
-          // otherwise the default. A tab reads this once, at hydration.
-          const savedRole = localStorage.getItem(ROLE_KEY);
+          // Role resolution (Pass 39, §54; Pass 55, §70): this tab's own
+          // role wins — sessionStorage (per-tab, survives reload, never
+          // shared). ROLE_KEY is only the legacy fallback, and only on a
+          // reload / back-forward restore of a tab that stamped its role
+          // before TAB_ROLE_KEY existed: a FRESH navigation with no
+          // sessionStorage role gets the default (front), never another
+          // tab's role — the shared key's last writer is whichever tab
+          // persisted most recently, which is not this tab's screen.
+          // A kiosk link carries ?role= anyway, so the one case this
+          // drops is a pre-Pass-55 tab bookmarked without ?role= that
+          // relied on ROLE_KEY alone; it lands on front once and the
+          // kiosk link (or a Settings switch) re-stamps it.
+          const tabRole = sessionStorage.getItem(TAB_ROLE_KEY);
+          let navType: string | undefined;
+          try {
+            const nav = performance.getEntriesByType?.("navigation")?.[0] as
+              | PerformanceNavigationTiming
+              | undefined;
+            navType = nav?.type;
+          } catch {
+            navType = undefined;
+          }
+          const isReload = navType === "reload" || navType === "back_forward";
+          const savedRole =
+            tabRole ?? (isReload ? localStorage.getItem(ROLE_KEY) : null);
           const role =
             savedRole === "tv" || savedRole === "front" || savedRole === "phone"
               ? savedRole
@@ -195,6 +227,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       lastPersistedJsonRef.current = json;
       localStorage.setItem(LS_KEY, json);
       localStorage.setItem(ROLE_KEY, role);
+      // Pass 55 (§70): this tab's own role, per-tab — the hydration
+      // read prefers it over the shared ROLE_KEY, so a reload keeps
+      // this tab's screen and a new tab never inherits another tab's.
+      sessionStorage.setItem(TAB_ROLE_KEY, role);
     } catch {
       /* storage full/blocked: in-memory state still works */
     }

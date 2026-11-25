@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
 import { renderHook, act, type RenderHookResult } from "@testing-library/react";
-import { StoreProvider, useStore, LS_KEY, ROLE_KEY, type Store } from "./store";
+import { StoreProvider, useStore, LS_KEY, ROLE_KEY, TAB_ROLE_KEY, type Store } from "./store";
 import { INITIAL_ORDERS, orderCost, perFeedAmounts } from "./data";
 
 const wrapper = ({ children }: { children: React.ReactNode }) => <StoreProvider>{children}</StoreProvider>;
@@ -13,6 +13,7 @@ const getStore = () => hook.result.current;
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
   vi.spyOn(console, "error").mockImplementation(() => {});
   hook = renderHook(() => useStore(), { wrapper });
 });
@@ -20,6 +21,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   localStorage.clear();
+  sessionStorage.clear();
 });
 
 describe("weigh notifications: dismiss hides the banner, not the badge", () => {
@@ -588,5 +590,44 @@ describe("cross-tab storage sync (Pass 39, §54): another tab's write lands with
     const payload = currentPayload();
     expect(payload.settings).not.toHaveProperty("role");
     expect(localStorage.getItem(ROLE_KEY)).toBe("tv");
+  });
+});
+
+describe("per-tab role at hydration (Pass 55, §70): a new tab never inherits another tab's role", () => {
+  // The beforeEach provider already persisted once, so its persistence
+  // effect stamped this jsdom tab's sessionStorage role (front). Each
+  // test clears sessionStorage again to simulate the tab it wants, then
+  // renders a fresh provider — the same shape as the "lastDone survives
+  // a reload" test above. jsdom reports no navigation entries, so the
+  // navigation type reads as a fresh navigation unless mocked.
+  it("a fresh tab ignores a shared ROLE_KEY stamped tv and lands on front", () => {
+    sessionStorage.clear();
+    localStorage.setItem(ROLE_KEY, "tv");
+    const { result } = renderHook(() => useStore(), { wrapper });
+    expect(result.current.settings.role).toBe("front");
+  });
+
+  it("this tab's own sessionStorage role beats a shared ROLE_KEY", () => {
+    sessionStorage.clear();
+    sessionStorage.setItem(TAB_ROLE_KEY, "phone");
+    localStorage.setItem(ROLE_KEY, "tv");
+    const { result } = renderHook(() => useStore(), { wrapper });
+    expect(result.current.settings.role).toBe("phone");
+  });
+
+  it("a reload falls back to the shared ROLE_KEY (legacy kiosk tab)", () => {
+    sessionStorage.clear();
+    localStorage.setItem(ROLE_KEY, "tv");
+    vi.spyOn(performance, "getEntriesByType").mockReturnValue([
+      { type: "reload" } as unknown as PerformanceEntry,
+    ]);
+    const { result } = renderHook(() => useStore(), { wrapper });
+    expect(result.current.settings.role).toBe("tv");
+  });
+
+  it("a role switch stamps the per-tab key as well as the shared key", () => {
+    act(() => getStore().updateSettings({ role: "phone" }));
+    expect(localStorage.getItem(ROLE_KEY)).toBe("phone");
+    expect(sessionStorage.getItem(TAB_ROLE_KEY)).toBe("phone");
   });
 });
