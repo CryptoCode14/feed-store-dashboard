@@ -1849,3 +1849,5 @@ Pass 48 fixed `npm start` and verified it from a warm tree. This pass verifies t
 ### 64.5 Open items carried forward, unchanged
 
 - Real feed list, Pi sync, BotFather token, frozen-tab catch-up semantics unmeasured (§55.3). The `/done` board update still waits on the Supabase sync. Nothing new needs Westin's call. `npm start` now verified from a cold start: kill by exact PID, `npm run build && npm start`, :4173 serves the board.
+
+- PUSHED TO MAIN: save point at this pass. dashboard-v2 `3c5cb1b` ("Pass 49: cold-start verification of npm start + fresh-eyes sweep, no defects"), merged to main as `e54c868` ("Merge dashboard-v2 into main (save point, Pass 49)"), pushed 2026-11-25 ~14:16 UTC via gh HTTPS as CryptoCode14. Verified on origin: main `e54c868`, dashboard-v2 `3c5cb1b`. Work continues on dashboard-v2; push again at the next green checkpoint.
