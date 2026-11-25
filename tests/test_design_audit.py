@@ -33,7 +33,7 @@ BANNED_WARM_HEXES = {
     "#C9912F", "#C9A227", "#FBF3DC", "#D9A441",
 }
 
-# Shipped palette (DESIGN.md §20/§22): token -> hex in app/globals.css.
+# Shipped palette (DESIGN.md §20/§22 + §83 delivery wash): token -> hex in app/globals.css.
 SHIPPED_PALETTE = {
     "paper": "#ffffff",
     "ink": "#1a1714",
@@ -42,6 +42,9 @@ SHIPPED_PALETTE = {
     "bone": "#e2e4e2",
     "cream": "#e7e8e6",
     "wash": "#f0e1e1",
+    # Pass 77 audit (§92): delivery-wash #f1e6c8 shipped in Pass 68 (§83)
+    # and is used by TvBoard, but was never added to this lock.
+    "delivery-wash": "#f1e6c8",
 }
 
 TEXT_EXTS = {".html", ".js", ".json", ".webmanifest", ".txt"}

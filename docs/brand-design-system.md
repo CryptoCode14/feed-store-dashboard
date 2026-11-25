@@ -4,6 +4,8 @@
 **Status:** v2, written 2026-11-21 from the live site. **Stack note (Westin's call, 2026-11-21):** Next.js App Router + React, hosted on Vercel. Supabase is the sync/backend layer (mock data this round — no Supabase project exists yet). The Pi stays the local brain, with a local fallback copy of the dashboard if the internet dies. **No deployment yet** — v2 is built and tested first for plug-and-play readiness (Pi arrival = plug in cables, run one setup script, done); the Vercel deploy comes later and needs his Vercel account connected. The build agent themes components from the tokens in §3 — it does not re-derive colours from the website.
 
 > **Pass 43 audit note (2026-11-25, DESIGN.md §58): this document is the SITE-derived brand system as of 2026-11-21, and it is still true for the site — but it is NOT the shipped dashboard spec any more.** The dashboard as built diverged from §3 in Passes 5, 7, 9, and 10 (see §3.0 below for the mapping). The shipped tokens live in `app/globals.css` `@theme` and DESIGN.md §20/§22; that is the source of truth for dashboard work, not §3.2's copy-paste block. The two biggest divergences: the TV is LIGHT, not dark (§3.3 is wrong — Westin redirected it 2026-11-24 23:20 MST), and no card carries a left border (§6.2 is wrong — Westin killed left borders). Do not copy §3 hexes into dashboard code without checking §3.0 first.
+>
+> **Pass 77 audit note (2026-11-25, DESIGN.md §92): the Pass 43 note above still holds, and the divergence list has grown since it was written.** §3.0 now also covers the Pass 68 delivery wash (`delivery-wash` #F1E6C8) and the Pass 68–71 structural divergences (§3.0.1: TV light + no-left-border + bone tags, `.phone-ticket`, the "West Slope Scale Bot" phone header, the settings pill track, the TV 28px header gap). The sections listed in §3.0.1's known-contradiction list (§6.2, §6.5, §6.6, §7, §4.2 TV scale) still describe the SITE system, not the shipped dashboard — they are recorded as known divergences, not rewritten, because this document's job is to stay true for the site.
 
 **How this was made:** homepage HTML + all CSS it loads were downloaded and read on 2026-11-21 (WordPress 7.1.5, Hello Elementor 3.5.2, Elementor 4.4.1). The homepage was screenshotted live in headless Chromium at 1440×900 and 1440×3000. The logo PNG was downloaded and its pixels sampled. Every token below is labelled **SITE** (found in the site's own code, screenshot, or logo) or **EXT** (tasteful extension by the author, because the site does not define it). Nothing here is invented from a generic theme.
 
@@ -63,8 +65,28 @@ The table in §3.1 records the SITE's tokens. The dashboard deliberately diverge
 | `delivery` #D9A441 | `brass` #6B4A0B, white text | DELIVERY tag is a brass fill now, not gold |
 | `input-border` #D5CFC7 | `#C9CAC6` (input-line) | Cool grey, one step darker than line |
 | `tv-*` dark tokens | deleted (Pass 43) | TV went light in Pass 7; the dark layer had zero references |
+| `delivery-wash` (new token, no site source) | `#F1E6C8` (Pass 68, §83) | Pale brass wash for delivery tickets — ink on it 14.36:1, warm against cream #E7E8E6 and distinct from the oxblood wash #F0E1E1. Locked in `tests/test_design_audit.py` SHIPPED_PALETTE (Pass 77, §92) |
 
 The §3.2 shadcn/Tailwind copy-paste block is superseded by `app/globals.css` `@theme` — do not paste it into new code. `tests/test_design_audit.py` locks the shipped palette hexes and fails if a dead token reappears.
+
+### 3.0.1 Structural divergences since Pass 43 (Pass 77 audit, 2026-11-25)
+
+Token table above is only half the story. These shipped shapes have no token row and no home in §3 — recorded here so nobody re-derives them from the site sections below:
+
+- **TV is LIGHT, section "Orders", no counts strip (Pass 7 redirect, Pass 68 §83).** White board #FFFFFF, stone-grey tickets #E7E8E6, Done column #E2E4E2, 4 ticket columns + 300px Done, fixed 250px rows, 14px gap, 28px breathing room between the header row and the grid (Pass 71 §86, Westin 11:55 MST). The counts strip (TO PULL / NEW / READY / ON THE SCALE / MISSED / DONE) is GONE since Pass 68 — the footer carries the only counts left.
+- **No left color borders on any card anywhere; no top borders/rules on any card or panel.** The rule is absolute, not per-surface.
+- **Delivery tickets wear the wash + a brass tag (Pass 68 §83).** Delivery wash #F1E6C8 on the ticket, DELIVERY tag brass #6B4A0B with white text. TV tags also use bone #E2E4E2 backgrounds (NEXT UP tag, DELIVERY-on-NEXT-UP tag) — §6.3's gold fill / dark ink describes the old tag, not these.
+- **`.phone-ticket` class (Pass 71 §86).** The phone's order cards and summary wear the TV ticket tokens — cream #E7E8E6, radius 10, no border, no shadow — instead of the white bordered `.card`. The front keeps its white `.card`; the phone matches the TV tickets.
+- **Phone header is "West Slope Scale Bot" (Pass 71 §86, Westin 11:55 MST).** No "PHONE REMOTE" anywhere on the phone. Row 1 is brand + clock; row 2 is the connection status on its own line, dot + word.
+- **Settings role switcher is a pill track (Pass 71 §86).** Bone pill track, 4px inset, maroon pill active — the same shape as the phone bottom nav. The square-cornered container the site sections imply is gone.
+
+**Known contradictions — recorded, not rewritten.** The sections below still describe the SITE system (this document stays true for the site); each of these lines contradicts a locked dashboard rule, so treat the section as site history and the §3.0/§3.0.1 note as the shipped rule:
+
+- §6.2 "Status is a 6px left border + a tag" — contradicts the no-left-border rule (already flagged in the Pass 43 note above; re-confirmed Pass 77).
+- §6.5 "TV board header: dark #141210 bar" and "Front tablet header: dark #141210 bar" — shipped headers are light: the TV header sits on the white board, the front header is paper #FFFFFF with a maroon FRONT COUNTER pill.
+- §6.6 "6px left border in the status colour" on toasts — shipped `.toast` has a 1px line border and no left border, same rule as cards.
+- §7 "TV board: full-bleed 1920×1080 with 48px outer padding, 3 columns with 32px gutters" — shipped TV is 4 ticket columns + 300px Done, 250px rows, 14px gap, 28px header gap (DESIGN.md §28 density lock, §86).
+- §4.2 TV type scale (64px board title, 40px customer name, 30px feed, 64px weight) — shipped TV base type is locked by DESIGN.md §28: names 32/34px, feed 22px, wait 44px, tags 18px, ticket padding 18px 20px.
 
 ### 3.1 Token table (hex is law; names are for humans)
 
