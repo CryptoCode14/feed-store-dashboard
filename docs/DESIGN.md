@@ -2573,3 +2573,50 @@ New file `tests/test_bot_voice.py`: 14 tests driving `handle_voice` directly wit
 
 
 - PUSHED TO MAIN: save point at this pass. dashboard-v2 `fb2432b` ("Pass 62: handle_voice failure-path tests (17 new) — fix send_chat_action and run_parse_flow raising with no reply; differential parser corpus 42/42; fresh-eyes sweep clean"), merged to main as `b03a9d6` ("Merge dashboard-v2 into main (save point, Pass 62)"), pushed 2026-11-25 ~17:04 UTC via gh HTTPS as CryptoCode14. Verified on origin: main `b03a9d6`, dashboard-v2 `fb2432b`. The push carries the §77 record, the two bot.py voice guards with 14 regression tests, 3 /api/voice endpoint tests, and the fresh-eyes sweep (clean). Work continues on dashboard-v2; push again at the next green checkpoint. The :4173 server is the plain `python3 -m http.server 4173 -d out` (PID 1793), still alive at pass end, serving the rebuilt `out/`.
+
+## 78. Pass 63 — `handle_text` guard + full handler audit + fresh-eyes sweep (2026-11-25, overnight)
+
+### 78.1 Job 1 — `handle_text` guard + handler audit: 2 real defects found and fixed, rest reviewed-and-locked
+
+New file `tests/test_bot_handlers.py`: 11 tests driving the handlers directly with minimal fakes (a `_FakeMessage` reply recorder, a `_FakeContext` carrying user_data / bot_data / args), temp DB per test, no token, no Telegram network, no services started. A scratch probe (`/tmp/probe63.py`, deleted) drove all paths first; every listed path behaved correctly except the two below.
+
+**Defect fixed — `handle_text` calls `run_parse_flow` unguarded (§78.1.1).** The Pass 62 carry-forward, same class as §77.1.2. Probed with a dead DB path (`FEEDSTORE_DB` in a nonexistent directory): typed "16 7 tare", scale answering, `sqlite3.connect` raises `OperationalError` out of the handler, no reply. Fix: wrap the call in try/except with the plain-words reply "Something went wrong saving that order. Try sending it again." Wording choice: the first sentence reuses the §77.1.2 voice failure voice, but the remedy deliberately differs — the clerk already typed this order, so "Type it instead" would be nonsense; the honest remedy is to send it again. Regression tests assert the exact reply and nothing saved, for both the single-shot order and a mid-flow completion ("16 7" asks the question with no DB touch, DB dies, "tare" completes into the dead path). Partial-state note: same as §77.1.2 — the failure happens at connect, before any write; a mid-transaction failure rolls back in the sqlite `with` block, and `pending` was already popped, matching the completed-order state.
+
+**Defect fixed — `/board` reads the DB before any reply, unguarded (§78.1.2).** Found by the audit, not the task's headline: `board` does its `sqlite3.connect` + SELECT before the first `reply_text`, so a dead DB path raised out of the handler with no reply — same class, same probe shape. Fix: wrap the read in try/except with the plain-words reply "Something went wrong reading today's captures. Try again in a bit." Regression tests assert the exact reply; behavior locks: empty day → "No captures recorded today yet…", two rows → summary with both customers/feeds and "Total feed 320 lb".
+
+**Reviewed and locked (§78.1.3) — the rest of the handlers.** `handle_voice` already guarded in Pass 62; its 14 tests still pass, no new tests needed. `start`, `help_cmd`, `capture_cmd`, `cancel_cmd`, `done_cmd` touch no DB, no scale, and no network beyond the reply itself: the only fallible call left is `reply_text` (the Telegram transport), and a guard around it could not produce a reply on the same failed channel, so there is nothing to guard. Locked with tests that run all five with a dead DB path set and still get their exact replies (start welcome, help list, capture hint, cancel with pending → "Cancelled" and pending cleared, cancel with nothing → "Nothing to cancel", done 16 → "Marked Customer 16 done…", done with no/non-number arg → "Usage: /done <customer>"). No error handler is registered, deliberately: PTB 22.8 logs unhandled handler exceptions by default (verified in the installed `telegram/ext/_application.py`: "No error handlers are registered, logging exception"), so a registered handler would only re-log; and there are no callback handlers at all (no `CallbackQueryHandler`, no inline buttons), so no `callback_query.answer()` surface exists. `run_parse_flow` internals: `read_scale` is guarded for `RuntimeError` only, but the handler-level guards in both `handle_text` and `handle_voice` are now the backstop for anything else raised inside the flow. `main()` startup failures (missing token, `init_db`) are not user-facing and out of scope.
+
+**Front parity — checked, no fix needed (§78.1.4).** Read `components/VoiceEntry.tsx`, `components/FrontApp.tsx` (`handleSendOrder`), and `lib/voice.ts` (`startRecording`), plus grep for await/fetch in the send path. The front send is fully synchronous: Pass 30 validation errors (missing customer, half-filled line naming its line, no complete line) stop the send before anything happens, `store.addOrder` is a synchronous `setOrders` state update (no network, no promise), and the green `sentCard` confirmation ("Order sent — Customer …") follows it. There is no async send that can fail silently — the failure surface the bot guards simply does not exist on the front in this round. Voice: `startRecording` rejection → `.catch` sets `listeningError` ("Didn't catch that. Tap to try again."); disconnected voice shows the honest "not connected yet" banner and the typed path works. VoiceEntry's "Send order" only fills the form ("Filled in… Check it, then send it.") — the form's own validation is the gate, so nothing sends silently.
+
+**GLM 5.3 review (one short prompt) — five caveats, all dispositioned, none are holes.** (a) "Fallback `reply_text` itself unguarded; network failure while sending the error → no reply" — true but unfixable in-channel: if the Telegram transport is down, no reply can reach the user from the handler by any means; PTB logs it. (b) Same for the reply-only handlers — same disposition. (c) "Partial side effect, then retry prompt; state inconsistent" — misreads the code: DB writes sit inside `with sqlite3.connect` blocks that roll back on exception, `pending` is already popped, and the guard wraps every call, so a second failure gets the same guarded reply, not silence. (d) "Inline-button clicks need `callback_query.answer()`" — not applicable: no callback handlers or inline buttons exist in this bot. (e) "Middleware/decorators/global error handler can raise" — not applicable: no middleware or decorators in this codebase, and PTB logs handler exceptions by default (verified, §78.1.3).
+
+### 78.2 Job 2 — fresh-eyes sweep: 7 standard shots, stamp 202611251707, read by eye
+
+- `tv-202611251707.png` (1920x1080), `front-202611251707.png` (1180x820), `front-weigh-202611251707.png` (1180x820), `phone-202611251707.png` (390x844), `front-weighins-202611251707.png` (1180x820), `front-settings-202611251707.png` (1180x820), `phone-past-202611251707.png` (390x844). Pixel sizes verified with `file` before reading. Shot files KEPT.
+- TV: clean. 5 tickets + Done column, counts (TO PULL 5, NEW 1, READY 1, ON THE SCALE 1, MISSED 1, DONE 2), Done ledger ($50.40, $36.90, 2 done · $87.30 rung up, per-feed Barley 180 lbs · $50.40 / Layer Pellets 90 lbs · $36.90), footer "(970) 874-7689 · 551 W 5th St, Delta, CO · © 2026 West Slope Farm & Ranch Delta · Developed by Kropf Technologies". No left borders, no top rules. The white gap below "All caught up for now" is the ruled-out §28 nit.
+- Front: clean. Form fits at 820/820 with Send order visible; rail shows top 3; footer correct with Privacy link.
+- Front-weigh: banner is three zones, per-feed pounds and dollars exact (Cracked Corn 130 lbs $41.60, Barley 145 lbs $40.60, Layer Pellets 125 lbs $51.25, RING UP $133.45 = sum, verified by eye). Weigh-ins badge 1.
+- Phone: summary (5 TO PULL, 2 DONE, oldest 31 min), waiting list with per-feed amounts and Mark done buttons. Customer 16's card starts below the fold — normal scroll, not missing.
+- Front-weighins: summary strip (1 weighed today, 3 feed lines, $133.45), Customer 16 with Full/Net per feed and "Tare (empty barrel): 210 lbs", "Weighed earlier" (S. Patel #19), "Still waiting (3)". Counts reconcile: 1 today + 1 earlier + 3 waiting = 5 open.
+- Front-settings: summary chips, This device role picker, Tuesday deliveries, Feed list and prices — all clean, no AI tells.
+- Phone-past: "2 done · $87.30 rung up", per-feed ledger, both done entries with Bring back.
+- No app defects found in the sweep; no front code changed this pass. The only code change is the two `bot.py` guards (§78.1.1, §78.1.2) plus the new test file.
+
+### 78.3 Gates (dashboard-v2, all green)
+
+| Gate | Result |
+|---|---|
+| Build (routes /, /_not-found, /privacy) | pass, First Load 151 kB |
+| vitest (10 files) | 171/171 |
+| tsc | exit 0 |
+| voice-parser (`node --test`) | 18/18 |
+| Python (`unittest discover -s tests`) | 88/88 (77 + 11 new handler tests) |
+| Playwright | 19/19 (56.2s) |
+
+`:4173` verified 200 before shooting (plain `python3 -m http.server 4173 -d out`, PID 1793, still alive from Pass 60, serving the rebuilt `out/`). Rebuild was fresh (`npm run build`, routes /, /_not-found, /privacy, First Load 151 kB). Scratch probe script (`/tmp/probe63.py`) deleted before committing; shots kept.
+
+### 78.4 Open items carried forward, unchanged
+
+- §67.4 pending-line question, §66.2 residual risk, §67.3 strip limit, §68.6 banner priority, §55.3 frozen-tab catch-up, `reloadOnOnline`/precache `/` rejections, §47 closure: all unchanged, none touched.
+- The §77.4 carry-forward (`handle_text` unguarded) is now CLOSED by §78.1.1; the audit also closed `/board` (§78.1.2). No new carry-forwards from this pass.
+- Remaining nits (recorded, not blocking): front rail under a MISSED status still says "waiting 22 min" (§66.7); 5-line form boundary (§46 ruling); Done-column empty bottom at 0 done (§29 ruling); ~230px white paper on a 5-order queue (§28 lock).
