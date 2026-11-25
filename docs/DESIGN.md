@@ -2805,3 +2805,81 @@ Minor non-category observation, also not fixed: the phone Past footer copyright 
 - Remaining nits (recorded, not blocking): front rail under a MISSED status still says "waiting 22 min" (§66.7); 5-line form boundary (§46 ruling); Done-column empty bottom at 0 done on a rush board (§29 ruling); ~230px of white paper below the clear band on a 5-order queue (§28 lock); phone Past footer copyright wraps to two lines at 390px (§81.6).
 - Banner priority for re-weighs (§68.6): a re-weigh that is not among the two newest arrivals gets no banner — the Weigh-ins tab/badge carries it. Design call for Westin, not a bug fix.
 - TV categories HOLD (§81.0): no redesign until Westin clarifies which part and what he would rather see.
+
+- PUSHED TO MAIN: save point at this pass. dashboard-v2 `0389444` ("Pass 66: phone at volume with captures + offline re-probe + fresh-eyes sweep; 3 new e2e tests, no app defects; TV categories HOLD recorded"), merged to main as `a553bfd` ("Merge dashboard-v2 into main (save point, Pass 66)"), pushed 2026-11-25 ~17:50 UTC via gh HTTPS as CryptoCode14. Verified on origin: main `a553bfd`, dashboard-v2 `0389444`. Work continues on dashboard-v2; push again at the next green checkpoint. The :4173 server is the plain `python3 -m http.server 4173 -d out` (PID 1793), still alive at pass end, serving the rebuilt `out/`.
+
+## 82. Pass 67 — Settings + role-switch re-verification + fresh-eyes sweep (2026-11-25, overnight)
+
+### 82.0 Westin's TV clarification — hold NARROWED, not lifted (recorded, NOT acted on)
+
+Westin clarified the §81.0 hold in the DM (2026-11-25, relayed via the parent mid-pass). Three TV changes are now authorized, and they are Pass 68's job, NOT this pass's — the coordinator spawns Pass 68 for them when this pass reports, to avoid two agents editing TvBoard/tests/DESIGN.md at once. This pass touched no TV code and no TV category: TV work here is verification-only, as before.
+
+1. **REMOVE the status counts strip at the top of the TV** — the whole row (TO PULL 5, NEW 1, READY 1, ON THE SCALE 1, MISSED 1, DONE 2). Westin: no need for those counts. The DONE column itself stays; only the counts strip goes. Ticket status badges (NEXT UP, DELIVERY, MISSED, WAITING, ON THE SCALE, READY TO GO, NEW) were NOT mentioned — they stay unless they conflict with the strip removal.
+2. **Tag delivery orders clearly on the ticket.** The To Pull list is not correct as a single undifferentiated list: there are 3 order types — bag orders, bulk orders, and delivery orders (scheduled). Delivery orders must be TAGGED clearly so the guys know it is for a delivery and they just put it on a trailer for the delivery guy. Bag and bulk orders are the SAME — no separate tag or category for them; the order description (feed name and pounds) tells the workers what the customer wants.
+3. **Rename the TV To Pull section heading to "Orders"** — the To Pull section should just say "Orders" instead of "To Pull".
+
+Everything else about TV categories stays held until Westin says otherwise. **Gallery requirement (Westin via the parent):** when Pass 68 lands, a FRESH full set of screenshots must go back to the coordinator so the parent can build a new gallery and send Westin the link — all screens (TV, front, front-weigh, front-weighins, front-settings, phone, phone-past), timestamped, verified by eye. Fresh set only; do NOT hand back the old Pass 54 set (he has already seen it). This pass's sweep shots are pre-change shots, not the gallery set; the gallery set is taken AFTER Pass 68 lands the TV changes, by Pass 68 as part of its job.
+
+### 82.1 Job 1 — Settings + role-switch probe (probe67, 47/47 on the final build)
+
+Probe `probe67.mjs`, Playwright Chromium against :4173, stamp 202611251758 (final run; three earlier runs failed on probe artifacts, §82.4). Seed: Garcia captured 180 lbs $57.60 (ordered 200 lbs), Thompson/Chen incoming, Miller/Brooks done ($87.30 base). Independent sums (Python, same literals; GLM 5.3 agrees — §82.5): Corn 100×$0.50 = $50.00; Barley 100×$0.35 = $35.00; new-order total $85.00; Garcia captured 180×$0.32 = $57.60 (re-priced would be $90.00); Done 180×$0.28 + 90×$0.41 = $87.30; C16 $133.45; Patel "Weighed earlier" 260×$0.30 = $78.00. Every screenshot's pixel size checked with PIL before reading (§66.6 rule).
+
+- **Price table, all 5 placeholder feeds: VERIFIED.** Valid edits commit on blur (Corn 0.32→0.50, Barley 0.28→0.35) and flow to NEW orders only: a 2-line form (Corn 100 + Barley 100) totals $50.00 + $35.00 = $85.00, sends, lands on the TV as "T. Test #42" with both feed lines, and the stored order lines carry pricePerLb 0.50/0.35. Garcia's captured dollars do NOT move: phone card still "180 lbs Cracked Corn · $57.60", no $90.00 anywhere on phone or TV; TV Done stays "2 done · $87.30". Half-typed "1." (Layer) and "0." (Sweet) do NOT commit — stored 0.41 / 0.36 intact, inputs snap back. Negative "-1" (Alfalfa): live error "A price cannot be below $0.00", stored 0.30 intact; blur clears the error and the draft, input back to 0.30. Empty (Corn, then 0.50) is safe: stored 0.50 intact, input 0.50. Blur normalizes "0.5" → "0.50". All five persist across reload (fresh context hydrated from the JSON the app itself persisted: 0.50/0.35/0.41/0.36/0.50).
+- **Role arm + confirm: VERIFIED.** First tap arms ("Tap again to confirm", no switch, still Settings); second tap switches and the toast ("Saved — this device is now the …") is visible on the NEW screen and auto-clears in ~2s, at all three sizes: TV 1920x1080 (toast 329×51, centered), front 1180x820 (344×51), phone 390x844 (362×51, left 14 / right 376, scrollWidth 358 ≤ clientWidth 358 — one line, no wrap, no clip; the Pass 27 nowrap + maxWidth fix holds). The 10s arm expiry works on a real clock: arm, wait 10.5s, the confirm label is gone, a tap re-arms with no switch, the next tap switches.
+- **Chime toggle + Tuesday select: VERIFIED, both ways.** Chime off updates the strip at once, persists in LS, survives reload; back on the same way. Tuesday 9:30 AM commits, the strip reads it, and it survives reload. Summary strip agrees with committed state after reload: "Front tablet / Chime on / Tuesday 9:30 AM / Voice not connected" against LS (tuesdayShowTime 9:30 AM, soundOn true, ROLE_KEY front).
+- **Role-switch live across three tabs: VERIFIED.** Front + TV + phone open in one context; switching the front tab's role to TV (arm + confirm) leaves the original TV tab on TV and the phone tab on phone, before and after the toast clears, with the toast on the switched tab. A fresh tab with no `?role=` lands on front (Pass 55 re-verified live). Duplicating a tab keeps its screen: the TV tab navigated to bare `/` stays TV (TAB_ROLE_KEY), and a `window.open` duplicate of it opens on TV.
+- **No app defects found in Job 1, no code changed for it.**
+
+### 82.2 Job 2 — fresh-eyes re-review (stamp 202611251801, all 7 shots read by eye)
+
+- TV (verification only, per the §82.0 narrowed hold): 5 to pull, strip NEW 1 / READY 1 / ON THE SCALE 1 / MISSED 1 / DONE 2, oldest 31 min, Done 2 · $87.30, ledger Barley 180 lbs · $50.40 / Layer Pellets 90 lbs · $36.90, clear band, footer NAP + copyright, green Online dot. Density lock holding; no left/top borders. Counts and dollars verified; categories NOT touched — the strip is still there, as it should be until Pass 68 removes it.
+- Front: bare tab row, honest voice stub, form fits exactly at 820 with Send order visible, "On the board" rail top 3 (Patel READY, Garcia MISSED, Chen WAITING), totals panel grey/empty, green Online dot.
+- Weigh banner: C16 per-feed 130 lbs $41.60 / 145 lbs $40.60 / 125 lbs $51.25, ring-up $133.45. Solid maroon. Weigh-ins badge 1.
+- Weigh-ins: strip 1 / 3 / $133.45, C16 card Full/Net per feed, tare 210 lbs; "Weighed earlier" Patel 260 lbs · $78.00; "Still waiting (3)".
+- Settings: summary strip, role picker (Front tablet active), Tuesday select at 8:00 AM, feed list with the placeholder note and the new-orders-only price rule.
+- Phone: 5 to pull / 2 done, oldest waiting 31 min, Garcia ordered 200 lbs · $64.00 (no capture on the default board — correct), Chen $30.80, Mark done only, no claim UI. Phone Past: "2 done · $87.30 rung up", Today-by-feed Barley 180 lbs · $50.40 / Layer Pellets 90 lbs · $36.90, Bring back.
+- Per-feed ring-up intact everywhere ($133.45 = $41.60 + $40.60 + $51.25; Past ledger $50.40 + $36.90 = $87.30). No summed poundage anywhere.
+- §23 verdict: no defect found in Job 2 that is fixable under this pass's constraints. The ruled-acceptable nits stand unchanged: ~230px white paper below the clear band on a 5-order queue (§28 lock); 5-line form boundary (§46 ruling); Done-column empty bottom at 0 done (§29 ruling); front rail under a MISSED status still says "waiting 22 min" (§66.7 wording judgment, not a wrong number); phone Past footer copyright wraps to two lines at 390px (§81.6). The §67.4 pending-line question is NOT redesigned and NOT re-litigated here. The §66.2 residual risk and §67.3 known limit were not touched.
+
+### 82.3 Regression tests — 4 new e2e tests (`e2e/settings67.spec.ts`)
+
+1. **Settings price table validation** — all 5 inputs at placeholder prices; valid Corn/Barley edits commit on blur; "1." and "0." never commit with inputs snapping back; "-1" shows the live error with stored intact and clears on blur; empty is safe; "0.5" normalizes to "0.50"; all five survive a real reload.
+2. **New order at the edited list, captured dollars frozen** — Corn 0.50 + Barley 0.35, 2-line form totals $85.00, sends, stored order lines carry 0.50/0.35, TV shows "T. Test #42", phone Garcia still $57.60, no $90.00 on phone or TV.
+3. **Chime toggle + Tuesday select** — strip agrees at each step, both toggles, Tuesday 9:30 AM commits, all survive a real reload and match LS (incl. ROLE_KEY front).
+4. **Live role switch across three tabs + toast at TV and phone sizes** — arm alone switches nothing; switch front→TV, toast visible on the TV (one line, inside 1920px), other tabs keep their screens before and after the toast clears; switch to phone at 390px, toast one line inside 390px with no clipped overflow (scrollWidth ≤ clientWidth).
+
+Already locked, not duplicated: two-tap arm + 10s expiry (FrontApp.test.tsx, vitest fake timers); toast visible + auto-clear + ROLE_KEY persistence (edge.spec.ts, Pass 27/39); price edit vs captured Done total (edge.spec.ts, Pass 54, §69); new tab with no `?role=` lands front (edge.spec.ts, Pass 55, §70); price freeze at attach (store.test.tsx, §69).
+
+Seed-pattern note for future passes (also in the spec header): the new tests seed localStorage with `page.evaluate` + a real reload, NOT `addInitScript` — an init script re-applies on every navigation in its context and wipes the edits a reload is meant to prove (probe67 first run). The same trap bit the probe three times (§82.4).
+
+### 82.4 Probe artifacts, not app defects (first runs: 43/47, then 45/47, then 46/47, final 47/47)
+
+All four first-run failures were probe bugs, fixed with no app change between runs:
+
+1. **addInitScript re-seed (A9, C2c, C2d, C3b):** the seed script re-applies on every load/navigation in its context, so an in-context reload reverted the price edits and the chime/Tuesday commits. Fixed by hydrating FRESH contexts from the JSON the app itself persisted — the reload-equivalent that actually proves persistence. Same class as Pass 65 §80.1 State D.
+2. **Toast measured the wrong box (B3c, first run):** `[role="status"] > div` matched the front's weigh-banner container (1148×179), not the toast — the front has its own `role="status"` regions. Fixed by measuring the element carrying the toast's own text.
+3. **TV waiting tickets carry no dollars (A11d):** the check expected $50.00/$35.00 on the TV ticket, but TV waiting tickets show feed lines with pounds only — dollars live on the front totals panel (A10a, $85.00) and in Done/ledger once weighed. The ticket itself ("T. Test #42", both feed lines, no $90.00) is the correct TV proof. Two sub-causes on the way in: the customer-name fill landed in the voice typed-entry box (text input [0]; the name field is [1]) so the order sent as "Customer 42", and new pages in the seeded context re-seeded LS before the TV load.
+4. **C3b read the role from the wrong place:** the settings payload excludes role (it lives in ROLE_KEY), so `s3.role` was always `undefined`. Fixed by reading `feedstore-v2-role-v1`.
+
+Two test-authoring failures on the way into the suite, both in the new spec file, no app change: (a) `boundingBox()` has no `left`/`right` (only `x`/`y`/`width`/`height`) — tsc caught it; (b) the spec helpers' parameters needed explicit `Page` types (TS7006) — tsc caught those too.
+
+### 82.5 Observations (recorded, NOT fixed)
+
+- **Active-role tap arms silently.** The arm label is `armed && !isActive`, so tapping the role the device already has arms the switch with no visible feedback — the button keeps showing its label until the second tap's toast. Harmless (a same-role switch changes nothing), but the first tap gives the clerk no signal it registered. Recorded only; changing the label logic is a design call, not a defect fix.
+- **TV waiting tickets show pounds, not dollars** (§82.4.3). The ring-up for an unweighed order is visible on the front totals panel and on the phone card, not on the TV ticket. Informational only — that is where the dollars live by design.
+- **TV category observation, carried from §81.6, still open for Pass 68:** the strip's competing treatments (TO PULL bold dark with a maroon count pill vs NEW / READY / ON THE SCALE / MISSED / DONE as lighter plain words) are now moot — Westin authorized removing the whole strip. The ticket badges (NEXT UP white-on-maroon, DELIVERY brass, NEW black, bare READY TO GO / MISSED / WAITING / ON THE SCALE words) stay per his clarification.
+
+### 82.6 Models
+
+- GLM 5.3 (free/glm-5.3, one short prompt): arithmetic check only — returned 50, 35, 85, 57.6, 87.3, 133.45, 78, agreeing with the probe, the app, and an independent Python recomputation. No code-review flags raised; no app code changed this pass.
+
+### 82.7 Gates (all green, this tree)
+
+- vitest 174/174 (10 files), tsc exit 0, voice-parser 18/18 (`node --test tests/voice-parser.test.ts`), Python 88/88 (`.venv/bin/python -m unittest discover -s tests`), build pass (routes /, /_not-found, /privacy), Playwright 29/29 (25 + 4 new). Probe re-runs after the fixes: 47/47 on the final build. Scratch probes (`probe67.mjs`, `probe67debug*.mjs`, `probe67shots.mjs`) deleted before committing; shots kept.
+
+### 82.8 Open items carried forward, unchanged
+
+- Pass 68's TV job (Westin, authorized): (1) remove the status counts strip, (2) tag delivery orders clearly on the ticket (bag = bulk, no tag), (3) rename To Pull to "Orders"; then a FRESH full gallery set (all 7 screens, timestamped, verified by eye) back to the coordinator — not the Pass 54 set. TV categories beyond those three stay held.
+- Real feed list, Pi sync, BotFather token, frozen-tab catch-up semantics unmeasured (§55.3). The `/done` board update still waits on the Supabase sync. Westin's §67.4 question stands (does the back ever split a weigh across barrels / short a feed?).
+- Remaining nits (recorded, not blocking): front rail under a MISSED status still says "waiting 22 min" (§66.7); 5-line form boundary (§46 ruling); Done-column empty bottom at 0 done on a rush board (§29 ruling); ~230px of white paper below the clear band on a 5-order queue (§28 lock); phone Past footer copyright wraps to two lines at 390px (§81.6); active-role tap arms silently (§82.5).
+- Banner priority for re-weighs (§68.6): a re-weigh that is not among the two newest arrivals gets no banner — the Weigh-ins tab/badge carries it. Design call for Westin, not a bug fix.
