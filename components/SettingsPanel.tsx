@@ -42,8 +42,9 @@ export default function SettingsPanel() {
   const [priceError, setPriceError] = useState<number | null>(null);
   // Draft price strings, keyed by feed: typing "0." must not get clobbered
   // back to "0.00" mid-keystroke by the stored price. The draft is what
-  // the input shows; the stored price commits on every valid parse, and
-  // the draft normalizes back on blur.
+  // the input shows; the stored price commits on blur (Pass 37, §52 —
+  // never while typing, see handlePriceChange), and the draft
+  // normalizes back on blur.
   const [priceDrafts, setPriceDrafts] = useState<Record<number, string>>({});
 
   const priceDraft = (feedNumber: number, pricePerLb: number) =>
@@ -65,9 +66,11 @@ export default function SettingsPanel() {
     updateSettings({ tuesdayShowTime: event.target.value as typeof settings.tuesdayShowTime });
   };
 
-  const handlePriceChange = (feedNumber: number, event: React.ChangeEvent<HTMLInputElement>) => {
-    const raw = event.target.value;
-    setPriceDrafts((prev) => ({ ...prev, [feedNumber]: raw }));
+  // Commit a finished draft. The guards are Pass 34's (§49), unchanged:
+  // empty / half-typed leaves the stored price alone with no error, a
+  // negative never stores and explains why, and a trailing dot or a
+  // bare zero is half-typed, not a price.
+  const commitPrice = (feedNumber: number, raw: string) => {
     const value = parseFloat(raw);
     if (raw === "" || isNaN(value)) {
       // Empty / half-typed: leave the stored price alone, no error.
@@ -97,18 +100,50 @@ export default function SettingsPanel() {
     updateFeedPrice(feedNumber, value);
   };
 
+  const handlePriceChange = (feedNumber: number, event: React.ChangeEvent<HTMLInputElement>) => {
+    const raw = event.target.value;
+    setPriceDrafts((prev) => ({ ...prev, [feedNumber]: raw }));
+    // Pass 37 (§52): the draft is validated live — a negative shows the
+    // error at once — but NOTHING commits while typing. Commit-on-change
+    // could not tell "1" (a finished $1.00) from "1" (the first
+    // keystroke of "1.25"): typing "1." committed $1.00 the moment the
+    // "1" landed, so an abandoned "1." edit silently re-priced the feed
+    // to $1.00/lb, and the live-price weigh surfaces re-priced every
+    // open weigh-in with it (banner $133.45 → $240.75 in the Pass 37
+    // probe). The price commits on blur — or Enter, which blurs — when
+    // the value is finished or abandoned, and the guards in commitPrice
+    // leave the stored price alone for a half-typed draft.
+    const value = parseFloat(raw);
+    if (raw !== "" && !isNaN(value) && value < 0) {
+      setPriceError(feedNumber);
+    } else {
+      setPriceError((prev) => (prev === feedNumber ? null : prev));
+    }
+  };
+
   const handlePriceBlur = (feedNumber: number) => {
-    // Pass 34 (§49): the error clears with the draft. Before this,
-    // typing -1 then blurring left the input showing the stored price
-    // (0.28) with the red "cannot be below $0.00" still sitting under
-    // it — a stale error on a valid field. Once the draft is gone the
-    // error has nothing to explain anymore.
+    // Commit the finished draft first, then clear it. Pass 34 (§49):
+    // the error clears with the draft. Before that, typing -1 then
+    // blurring left the input showing the stored price (0.28) with the
+    // red "cannot be below $0.00" still sitting under it — a stale
+    // error on a valid field. Once the draft is gone the error has
+    // nothing to explain anymore. A half-typed draft commits nothing
+    // (commitPrice guards it) and the input snaps back to the stored
+    // price when the draft clears.
+    commitPrice(feedNumber, priceDrafts[feedNumber] ?? "");
     setPriceError((prev) => (prev === feedNumber ? null : prev));
     setPriceDrafts((prev) => {
       const next = { ...prev };
       delete next[feedNumber];
       return next;
     });
+  };
+
+  const handlePriceKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    // Enter finishes the edit: blur, and the blur commits.
+    if (event.key === "Enter") {
+      (event.target as HTMLInputElement).blur();
+    }
   };
 
   const handleSoundToggle = () => {
@@ -224,14 +259,27 @@ export default function SettingsPanel() {
                   <div style={{ display: "flex", alignItems: "center", gap: 4, justifyContent: "flex-end" }}>
                     <span style={{ fontSize: 13, color: "var(--color-ink-soft)" }}>$</span>
                     <input className="input"
-                      type="number"
-                      step="0.01"
-                      min="0"
+                      // Pass 37 (§52): type="text" with inputMode="decimal",
+                      // NOT type="number". Chrome's number input swallows a
+                      // trailing dot from the DOM value: typing "1." fires
+                      // an input event whose value reads "1", so the Pass 34
+                      // endsWith(".") guard could never fire and the draft
+                      // at blur was "1" — a finished $1.00. The probe
+                      // proved it live (stored $1.00 after typing "1." and
+                      // blurring, on a plain number input with no React
+                      // involved). A text input reports exactly what the
+                      // clerk typed, so "1." stays "1." and the half-typed
+                      // guards see it. inputMode="decimal" keeps the
+                      // decimal keypad on tablets; validation lives in
+                      // commitPrice, not in the input type.
+                      type="text"
+                      inputMode="decimal"
                       aria-label={`Price per lb for Feed ${feed.feedNumber} ${feed.feedName}`}
                       style={{ width: 110, height: 48, borderColor: priceError === feed.feedNumber ? "var(--color-danger)" : undefined }}
                       value={priceDraft(feed.feedNumber, feed.pricePerLb)}
                       onChange={(e) => handlePriceChange(feed.feedNumber, e)}
                       onBlur={() => handlePriceBlur(feed.feedNumber)}
+                      onKeyDown={handlePriceKeyDown}
                     />
                     <span style={{ fontSize: 13, color: "var(--color-ink-soft)" }}> / lb</span>
                   </div>
