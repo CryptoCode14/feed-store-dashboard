@@ -608,7 +608,11 @@ export default function FrontApp() {
             <p style={{ fontSize: 14, color: "var(--color-ink-soft)", margin: "0 0 16px" }}>Deliveries go out on Tuesday. They show on the board at {store.settings.tuesdayShowTime}.</p>
             {store.scheduled.length === 0 ? (
               <div className="empty-state">
-                No deliveries scheduled for Tuesday yet.
+                {/* Pass 22 (§37): "for Tuesday" is gone — the intro
+                    directly above already says deliveries go out on
+                    Tuesday, so the empty state named the day twice in
+                    adjacent lines (Pass 20 defect 2, same class). */}
+                No deliveries scheduled yet.
               </div>
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
@@ -684,9 +688,16 @@ export default function FrontApp() {
               // with a captured total used to sit here as if it still
               // awaited ring-up, but it is finished: its record is the
               // TV Done column and the phone Past tab, not this list.
+              // Pass 22 (§37): oldest first, like the rail (§30), the
+              // Still waiting list below (§34), and the phone lists
+              // (§31). The filter had no sort, so the list ran in store
+              // insertion order — the freshest earlier order first and
+              // the 41-minute one buried second. These orders are
+              // awaiting ring-up, so the longest-waiting one is the
+              // next job, same as every other work list.
               const earlier = store.orders.filter(
                 (o) => o.status !== "done" && o.netLb !== undefined && o.netLb > 0 && !weighedCustomers.has(o.customerNumber)
-              );
+              ).sort((a, b) => b.ageMin - a.ageMin);
               // Waiting: an order with no weigh-in event for its customer
               // and no captured total, and not already done. Compact rows,
               // so the clerk sees at a glance what has not come back from
@@ -826,10 +837,23 @@ export default function FrontApp() {
                           const matches = orderedTotal === order.netLb;
                           const ringUp = order.lines.reduce((s, l) => s + l.qtyLb * priceForFeed(l.feedNumber), 0);
                           return (
-                            <div key={order.id} className="card" style={{ padding: 16 }}>
-                              <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
-                                <div style={{ fontWeight: 700, fontSize: 17, color: "var(--color-ink)" }}>{displayName}</div>
-                                <span className="tag tag-success">WEIGHED</span>
+                            <div key={order.id} className="card" data-testid={`earlier-card-${order.customerNumber}`} style={{ padding: 16 }}>
+                              {/* Pass 22 (§37): the card showed no age at
+                                  all, while the Still waiting rows
+                                  directly below show "waiting N min" —
+                                  the clerk could not tell which earlier
+                                  order had sat longest awaiting ring-up.
+                                  Same number, same clock as Still
+                                  waiting (ageMin, minutes since the
+                                  order came in), same right-aligned
+                                  13px slot the weighed event cards use
+                                  for their received time. */}
+                              <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
+                                <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+                                  <div style={{ fontWeight: 700, fontSize: 17, color: "var(--color-ink)" }}>{displayName}</div>
+                                  <span className="tag tag-success">WEIGHED</span>
+                                </div>
+                                <div className="tnum" style={{ fontSize: 13, color: "var(--color-ink-soft)", whiteSpace: "nowrap" }}>waiting {order.ageMin} min</div>
                               </div>
                               <div style={{ marginTop: 10, fontSize: 15, color: "var(--color-ink)" }}>
                                 {order.lines.map((l) => (

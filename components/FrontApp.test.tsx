@@ -251,10 +251,14 @@ describe("Weigh-ins tab: events first, waiting after", () => {
     // (3 min), Chen (14 min) — so the least urgent job sat between the
     // two more urgent ones. Same work order as the rail (§30) and the
     // phone To Pull list (§31): oldest first.
+    // Pass 22 (§37): the earlier cards above now carry the same
+    // "waiting N min" line, so the tab's full age sequence in DOM
+    // order is earlier (Patel 31, Customer 16 6) then Still waiting
+    // (Garcia 22, Chen 14, Thompson 3) — both lists oldest-first.
     renderApp();
     fireEvent.click(screen.getByRole("button", { name: "Weigh-ins" }));
     const waits = screen.getAllByText(/waiting \d+ min/).map((el) => el.textContent);
-    expect(waits).toEqual(["waiting 22 min", "waiting 14 min", "waiting 3 min"]);
+    expect(waits).toEqual(["waiting 31 min", "waiting 6 min", "waiting 22 min", "waiting 14 min", "waiting 3 min"]);
   });
 });
 
@@ -568,5 +572,84 @@ describe("Pass 20 (§35): Scheduled cards say the day, time, and delivery once",
     // buttons now, so the card reads as one row.
     const card = screen.getByText(/Customer 20/).closest(".card") as HTMLElement;
     expect(card.style.alignItems).toBe("center");
+  });
+});
+
+describe("Pass 22 (§37): Weighed earlier sorts oldest-first and shows its age; Scheduled empty state says Tuesday once", () => {
+  it("lists Weighed earlier oldest first, with 'waiting N min' on each card", () => {
+    // The earlier filter had no sort: at 5 earlier orders the list ran
+    // in store insertion order (Diaz 9 first, Alvarez 41 second), the
+    // last unsorted work list in the app — rail (§30), Still waiting
+    // (§34), and the phone lists (§31) all sort oldest-first. And the
+    // cards showed no age at all, while the Still waiting rows below
+    // show "waiting N min". Two orders are added in an order that
+    // defeats insertion order: Hale (41) first, then Fox (20) — addOrder
+    // prepends, so without the sort the list would read Fox, Hale,
+    // Patel, Customer 16. With it: 41, 31, 20, 6.
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <StoreProvider>
+        <Probe>{children}</Probe>
+      </StoreProvider>
+    );
+    render(<FrontApp />, { wrapper });
+    act(() =>
+      captured!.addOrder({
+        id: "ord-40",
+        customerNumber: 40,
+        customerName: "J. Hale",
+        lines: [{ feedNumber: 7, feedName: "Cracked Corn", qtyLb: 200, pricePerLb: 0.32 }],
+        status: "incoming",
+        delivery: false,
+        scheduled: false,
+        ageMin: 41,
+        acknowledged: false,
+        netLb: 200,
+      })
+    );
+    act(() =>
+      captured!.addOrder({
+        id: "ord-41",
+        customerNumber: 41,
+        customerName: "M. Fox",
+        lines: [{ feedNumber: 8, feedName: "Barley", qtyLb: 150, pricePerLb: 0.28 }],
+        status: "incoming",
+        delivery: false,
+        scheduled: false,
+        ageMin: 20,
+        acknowledged: false,
+        netLb: 150,
+      })
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Weigh-ins" }));
+    const cards = document.querySelectorAll('[data-testid^="earlier-card-"]');
+    expect([...cards].map((c) => c.getAttribute("data-testid"))).toEqual([
+      "earlier-card-40",
+      "earlier-card-19",
+      "earlier-card-41",
+      "earlier-card-16",
+    ]);
+    // Each card carries its age, same clock as Still waiting (ageMin,
+    // minutes since the order came in).
+    expect(within(screen.getByTestId("earlier-card-40")).getByText("waiting 41 min")).toBeInTheDocument();
+    expect(within(screen.getByTestId("earlier-card-19")).getByText("waiting 31 min")).toBeInTheDocument();
+    expect(within(screen.getByTestId("earlier-card-16")).getByText("waiting 6 min")).toBeInTheDocument();
+  });
+
+  it("says Tuesday once on an empty Scheduled tab", () => {
+    // The intro says "Deliveries go out on Tuesday" and the empty
+    // state said "No deliveries scheduled for Tuesday yet." — the day
+    // twice in adjacent lines, the Pass 20 defect 2 class. The empty
+    // state drops the day; the intro carries it.
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <StoreProvider>
+        <Probe>{children}</Probe>
+      </StoreProvider>
+    );
+    render(<FrontApp />, { wrapper });
+    act(() => captured!.cancelScheduled("sch-20"));
+    fireEvent.click(screen.getByRole("button", { name: /Scheduled/ }));
+    expect(screen.getByText("No deliveries scheduled yet.")).toBeInTheDocument();
+    expect(screen.queryByText(/for Tuesday yet/)).toBeNull();
+    expect(screen.getAllByText(/Tuesday/)).toHaveLength(1);
   });
 });
