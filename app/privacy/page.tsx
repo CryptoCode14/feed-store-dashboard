@@ -2,7 +2,7 @@ import Link from 'next/link'
 
 export default function PrivacyPage() {
   return (
-    <main className="min-h-screen bg-white text-slate-900 font-sans p-6 md:p-12">
+    <main className="min-h-screen bg-white text-ink font-sans p-6 md:p-12">
       <section className="max-w-2xl mx-auto">
         <h1 className="text-3xl font-display text-[#7a1f2b] mb-6">Privacy — West Slope Farm & Ranch Delta</h1>
 
@@ -25,7 +25,7 @@ export default function PrivacyPage() {
           Feed names and prices shown in the app are placeholders only.
         </p>
 
-        <p className="mt-10 text-sm text-slate-600">
+        <p className="mt-10 text-sm text-ink-soft">
           Questions? Call (970) 874-7689 or stop by 551 W Fifth St, Delta, CO.
         </p>
 

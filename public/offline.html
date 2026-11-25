@@ -5,14 +5,22 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Offline — West Slope Feed Board</title>
     <style>
-      body { font-family: Roboto, system-ui, sans-serif; background: #faf7f2; color: #2b2622; margin: 0; padding: 48px 24px; }
-      h1 { font-size: 28px; }
-      p { font-size: 18px; color: #5a534c; }
+      /* Pass 24 (§39): White Marble and Oxblood A2 — the same palette as
+         the board. The old page sat on the cream Pass 9 killed everywhere
+         else; it escaped that pass because the grep only covered
+         app/components/lib, not public/. Self-contained: no external
+         fonts, this page must render with no network at all. */
+      body { font-family: system-ui, sans-serif; background: #ffffff; color: #1a1714; margin: 0; padding: 48px 24px; }
+      .brand { font-size: 15px; font-weight: 600; color: #7a1f2b; margin: 0 0 12px; }
+      h1 { font-family: Georgia, serif; font-size: 28px; margin: 0 0 12px; }
+      p { font-size: 18px; color: #4a443e; max-width: 560px; }
+      a.retry { display: inline-block; margin-top: 12px; padding: 14px 24px; border-radius: 8px; background: #7a1f2b; color: #ffffff; font-size: 18px; font-weight: 600; text-decoration: none; }
     </style>
   </head>
   <body>
+    <p class="brand">West Slope Farm &amp; Ranch Delta</p>
     <h1>You are offline</h1>
-    <p>The board could not load. Check the store Wi-Fi, then reload. The last board you saw is the last one the tablet saved.</p>
-    <p><a href="/">Try loading the board again</a></p>
+    <p>The board could not load. Check the store Wi-Fi, then reload.</p>
+    <p><a class="retry" href="/">Try loading the board again</a></p>
   </body>
 </html>
