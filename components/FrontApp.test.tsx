@@ -410,6 +410,96 @@ describe("Front form fits an 820px viewport (Pass 10)", () => {
   });
 });
 
+describe("Front form validation: a half-filled line never sends (Pass 30, §45)", () => {
+  // Before this pass the form sent anything with a customer number:
+  // no lines at all ("Order sent — Customer 42: ."), a feed with no
+  // weight ("Cracked Corn 0 lbs"), a weight with no feed (silently
+  // dropped), and a negative weight ("Cracked Corn -50 lbs") — all
+  // with the green success message. A line is complete only with a
+  // feed AND a weight over 0 lbs; a fully blank line is ignored.
+  const renderWithProbe = () => {
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <StoreProvider>
+        <Probe>{children}</Probe>
+      </StoreProvider>
+    );
+    return render(<FrontApp />, { wrapper });
+  };
+  const setCustomer = (n: string) => {
+    fireEvent.change(screen.getAllByRole("spinbutton")[0], { target: { value: n } });
+  };
+  const send = () => fireEvent.click(screen.getByRole("button", { name: /^Send order$/i }));
+  const expectNotSent = () => {
+    expect(screen.queryByText(/Order sent/)).toBeNull();
+    expect(captured!.orders.find((o) => o.customerNumber === 42)).toBeUndefined();
+  };
+
+  it("refuses an order with no feed lines at all", () => {
+    renderWithProbe();
+    setCustomer("42");
+    send();
+    expect(screen.getByText("Add at least one feed with a weight.")).toBeInTheDocument();
+    expectNotSent();
+  });
+
+  it("refuses a feed picked with no weight, naming the line", () => {
+    renderWithProbe();
+    setCustomer("42");
+    fireEvent.change(screen.getAllByRole("combobox")[0], { target: { value: "7" } });
+    send();
+    expect(screen.getByText("Line 1: Cracked Corn needs a weight over 0 lbs.")).toBeInTheDocument();
+    expectNotSent();
+  });
+
+  it("refuses a zero weight and a negative weight, naming the line", () => {
+    renderWithProbe();
+    setCustomer("42");
+    fireEvent.change(screen.getAllByRole("combobox")[0], { target: { value: "7" } });
+    fireEvent.change(screen.getAllByRole("spinbutton")[1], { target: { value: "0" } });
+    send();
+    expect(screen.getByText("Line 1: Cracked Corn needs a weight over 0 lbs.")).toBeInTheDocument();
+    expectNotSent();
+    fireEvent.change(screen.getAllByRole("spinbutton")[1], { target: { value: "-50" } });
+    send();
+    expect(screen.getByText("Line 1: Cracked Corn needs a weight over 0 lbs.")).toBeInTheDocument();
+    expectNotSent();
+  });
+
+  it("refuses a weight typed with no feed, naming the line", () => {
+    renderWithProbe();
+    setCustomer("42");
+    fireEvent.change(screen.getAllByRole("spinbutton")[1], { target: { value: "200" } });
+    send();
+    expect(screen.getByText("Line 1: pick a feed for the 200 lbs.")).toBeInTheDocument();
+    expectNotSent();
+  });
+
+  it("clears the line error as soon as the line is fixed", () => {
+    renderWithProbe();
+    setCustomer("42");
+    fireEvent.change(screen.getAllByRole("combobox")[0], { target: { value: "7" } });
+    send();
+    expect(screen.getByText(/needs a weight over 0 lbs/)).toBeInTheDocument();
+    fireEvent.change(screen.getAllByRole("spinbutton")[1], { target: { value: "130" } });
+    expect(screen.queryByText(/needs a weight over 0 lbs/)).toBeNull();
+    send();
+    expect(screen.getByText(/Order sent — Customer 42: Cracked Corn 130 lbs/)).toBeInTheDocument();
+  });
+
+  it("sends a valid line and ignores a fully blank second line", () => {
+    renderWithProbe();
+    setCustomer("42");
+    fireEvent.change(screen.getAllByRole("combobox")[0], { target: { value: "7" } });
+    fireEvent.change(screen.getAllByRole("spinbutton")[1], { target: { value: "130" } });
+    fireEvent.click(screen.getByRole("button", { name: /Add another feed/i }));
+    send();
+    expect(screen.getByText(/Order sent — Customer 42: Cracked Corn 130 lbs/)).toBeInTheDocument();
+    const sent = captured!.orders.find((o) => o.customerNumber === 42)!;
+    expect(sent.lines).toHaveLength(1);
+    expect(sent.lines[0].qtyLb).toBe(130);
+  });
+});
+
 describe("On the board rail: top 3 with status words, no single current order (DESIGN.md §21.2)", () => {
   it("lists the three oldest open orders with a status word each", () => {
     renderApp();

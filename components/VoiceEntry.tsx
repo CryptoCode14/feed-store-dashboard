@@ -223,12 +223,12 @@ export default function VoiceEntry({
 
   return (
     <section className="text-ink font-sans">
-      <div className="mb-3">
+      <div className="mb-2">
         <h2 className="text-[18px] font-bold text-ink mb-1">Talk to take an order</h2>
         <p className="text-[15px] text-ink-soft">Tap the button, say the order, check it, then send it.</p>
       </div>
 
-      <div className="rounded-lg border border-line p-2 mb-3 flex items-center gap-2">
+      <div className="rounded-lg border border-line p-1.5 mb-3 flex items-center gap-2">
         {connected ? (
           <>
             <Mic size={18} strokeWidth={2} color="var(--color-maroon)" />
@@ -237,7 +237,7 @@ export default function VoiceEntry({
         ) : (
           <>
             <VolumeX size={18} strokeWidth={2} color="var(--color-warning)" />
-            <span className="text-[14px] px-3 py-1.5 rounded-md" style={{ color: "var(--color-warning-text)", background: "var(--color-white)" }}>
+            <span className="text-[14px] px-3 py-1 rounded-md" style={{ color: "var(--color-warning-text)", background: "var(--color-white)" }}>
               Voice listening is not connected yet. Type the order below and it works the same way.
             </span>
           </>
@@ -250,11 +250,14 @@ export default function VoiceEntry({
             <MicButton />
           </div>
         </BorderBeam>
-      ) : (
-        <div className="mb-4">
-          <MicButton />
-        </div>
-      )}
+      ) : null}
+      {/* Pass 30 (§45): the else branch used to be a bare <div
+          className="mb-4"> around MicButton — but MicButton renders
+          an empty fragment when voice is disconnected, so the wrapper
+          was 16px of margin for content that is not there. At 4 feed
+          lines those 16px are a third of what Send order needs to fit
+          at 820px. Connected, the mic button keeps its wrapper and
+          margin; disconnected, there is no wrapper at all. */}
 
       {transcript.length === 0 ? (
         !connected ? null : (
