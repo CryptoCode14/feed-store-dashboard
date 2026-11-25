@@ -16,7 +16,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useStore } from "../lib/store";
 import { playChime, stopChime, unlockChime } from "../lib/chime";
-import { Order, orderCost, money, isMissed, newlyMissed, boardStatus, perFeedAmounts, type PerFeedAmount } from "../lib/data";
+import { Order, orderCost, money, isMissed, newlyMissed, boardStatus, aggregateByFeed, type PerFeedAmount } from "../lib/data";
 import { Truck } from "lucide-react";
 
 const GRID_SLOTS = 12; // 4 columns x 3 rows of open tickets
@@ -131,20 +131,11 @@ export default function TvBoard() {
   // sits BELOW all content, as bottom breathing room. The column
   // still spans the full grid height (Pass 11, flush right edge).
   // Today by feed: aggregate every done order's per-feed lines by
-  // feed name. Pounds add up only within one feed (same price);
-  // dollars are the only number that sums across feeds (§26).
-  const todayByFeed = doneOrders
-    .flatMap((o) => perFeedAmounts(o))
-    .reduce<PerFeedAmount[]>((acc, l) => {
-      const found = acc.find((a) => a.feedName === l.feedName);
-      if (found) {
-        found.qtyLb += l.qtyLb;
-        found.amount += l.amount;
-      } else {
-        acc.push({ ...l });
-      }
-      return acc;
-    }, []);
+  // feed name (aggregateByFeed, lib/data.ts — one source, shared
+  // with the phone Past tab since Pass 18, §33). Pounds add up only
+  // within one feed (same price); dollars are the only number that
+  // sums across feeds (§26).
+  const todayByFeed = aggregateByFeed(doneOrders);
   const oldestWaitMin = openOrders.length > 0 ? Math.max(...openOrders.map((o) => o.ageMin)) : 0;
   const newCount = openOrders.filter((o) => o.ageMin <= 5).length;
   const readyCount = byStatus("ready").length;

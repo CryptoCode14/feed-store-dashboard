@@ -8,7 +8,8 @@ import {
   money,
   isMissed,
   boardStatus,
-  perFeedAmounts
+  perFeedAmounts,
+  aggregateByFeed
 } from '../lib/data'
 import {
   CheckCircle2,
@@ -259,7 +260,40 @@ export default function PhoneRemote() {
               Nothing done yet today.
             </div>
           ) : (
-            done.map(order => (
+          <>
+          {/* Pass 18 (§33): the Past tab was a bare list — 22 done
+              orders ran 4744px tall with no summary at all, so Westin
+              verifying the day's rung-up work on the phone had to add
+              up 22 cards by eye. The TV Done column has had "Today so
+              far" + "Today by feed" since Pass 12 (§27); the phone is
+              the full record (§17.1), so it gets the same ledger, same
+              words, same rules: the day total is dollars only (§26 —
+              pounds across feeds can never be added), the ledger sums
+              pounds per feed only (aggregateByFeed, lib/data.ts, one
+              source with the TV). The header card already shows the
+              counts; this card answers the money question. */}
+          <div className="card mb-2" data-testid="past-summary" style={{ padding: 16 }}>
+            <div className="font-label font-black tracking-wide uppercase" style={{ fontSize: 13, color: "var(--color-ink-soft)" }}>
+              Today so far
+            </div>
+            <div className="tnum" style={{ fontSize: 20, fontWeight: 700, marginTop: 4, color: "var(--color-ink)" }}>
+              {done.length} done · {formatMoney(done.reduce((s, o) => s + orderCost(o), 0))} rung up
+            </div>
+            <div className="font-label font-black tracking-wide uppercase" style={{ fontSize: 13, color: "var(--color-ink-soft)", marginTop: 12 }}>
+              Today by feed
+            </div>
+            <div style={{ marginTop: 6, display: "flex", flexDirection: "column", gap: 6 }}>
+              {aggregateByFeed(done).map((l) => (
+                <div key={l.feedName} style={{ display: "flex", justifyContent: "space-between", gap: 12, fontSize: 16 }}>
+                  <span style={{ color: "var(--color-ink)" }}>{l.feedName}</span>
+                  <span className="tnum" style={{ whiteSpace: "nowrap", color: "var(--color-ink-soft)" }}>
+                    {l.qtyLb} lbs · {formatMoney(l.amount)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+          {done.map(order => (
               <article key={order.id} className="card mb-2" style={{ padding: 16 }}>
                 <div className="flex items-center gap-2 mb-1">
                   <CheckCircle2 className="w-4 h-4 text-success" />
@@ -293,7 +327,8 @@ export default function PhoneRemote() {
                   Bring back
                 </button>
               </article>
-            ))
+            ))}
+          </>
           )}
         </section>
         )}
