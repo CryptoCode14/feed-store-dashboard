@@ -1667,3 +1667,5 @@ Scope, stated plainly: the warm-up caches the exact URL visited. TV and front si
 ### 60.6 Open items carried forward, unchanged
 
 - Real feed list, Pi sync, BotFather token, frozen-tab catch-up semantics unmeasured (§55.3). The `/done` board update still waits on the Supabase sync. `/privacy/` single-visit offline reload still falls back (see §60.2 scope). Nothing new needs Westin's call.
+
+- PUSHED TO MAIN: save point at this pass. dashboard-v2 `c9cc8cc` ("Pass 45: service-worker offline behaviour tested live, first-visit gap fixed"), merged to main as `dd607d6` ("Merge dashboard-v2 into main (save point, Pass 45)"), pushed 2026-11-25 ~13:30 UTC via gh HTTPS as CryptoCode14. Verified on origin: main `dd607d6`, dashboard-v2 `c9cc8cc`. Work continues on dashboard-v2; push again at the next green checkpoint.
