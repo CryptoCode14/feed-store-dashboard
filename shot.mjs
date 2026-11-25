@@ -1,6 +1,6 @@
 // Screenshots at real sizes. Run from the project dir:
-//   npm run build && python3 -m http.server 4173 -d out & node shot.mjs
-// Serves out/ over plain HTTP like the Pi.
+//   npm run build && npm start & node shot.mjs
+// Serves out/ over plain HTTP like the Pi (npm start IS python3 http.server on 4173).
 //
 // Screenshot rule (Westin, 2026-11-24 22:38 MST): NEVER reuse a base
 // filename. Every run stamps every shot with the run time, so nobody can
