@@ -4,9 +4,7 @@
   --color-maroon: #7a1f2b;
   --color-white: #ffffff;
   --color-maroon-deep: #4a151d;
-  --color-oxblood: #5f1d26;
   --color-maroon-dark: #5f1d26;
-  --color-maroon-tv: #7a1f2b;
   --color-paper: #ffffff;
   --color-cream-dark: #edeef0;
   --color-ink: #1a1714;
@@ -21,35 +19,23 @@
   --color-bone-dim: #d9dad6;
   --color-brass: #6b4a0b; /* Pass 10 §22: re-cut deeper, 8.05:1 on white (was #8A6410, 5.37:1) */
   --color-brass-text: #f0d08a;
-  --color-maroon-hero: #6e1f2b;
   --color-line: #d9dad6;
   --color-input-line: #c9cac6;
-  --color-night: #100e0d;
-  --color-night-card: #241e1a;
-  --color-night-line: #3a332d;
-  /* TV dark-surface primitives (values previously inline in TvBoard;
-   * ui-ux-pro-max-design-system three-layer rule: no raw hex in components). */
-  --color-ready: #7bc47f;
-  --color-danger-tv: #e57373;
+  /* Pass 43 (§58 audit): the dark-TV token layer is deleted — the TV
+     went light in Pass 7 (§17/§18) and nothing references night,
+     tv-*, ready, or danger-tv any more (grep-verified repo-wide).
+     MISSED tickets use the oxblood wash now, not a dark surface. */
   /* --color-missed-row removed Pass 7: the muddy #3A2E1A tint is gone;
-     missed is now the night-card background plus a brass MISSED tag
+     missed is now the oxblood wash plus a brass MISSED tag
      and brass-text time/status — words, not colour alone. */
   --color-cream: #e7e8e6; /* Pass 10 §22: tickets deepen, board-to-ticket step grows (was #F1F2F0) */
   --color-wash: #f0e1e1; /* Pass 10 §22: oxblood wash mid-tone, ink on it 14.08:1 */
   /* Semantic layer: purpose aliases over primitives. */
   --color-brand: var(--color-maroon);
-  --color-accent: var(--color-brass);
-  --color-accent-text: var(--color-brass-text);
   /* Component layer (TV board). */
   --color-nextup-bg: var(--color-maroon);
-  --color-nextup-fg: var(--color-white);
-  --color-tv-bg: var(--color-night);
-  --color-tv-card: var(--color-night-card);
-  --color-tv-ink: var(--color-bone);
-  --color-tv-dim: var(--color-bone-dim);
-  --color-tan: #8a6410;
-  --color-delivery: #8a6410;
-  --color-delivery-dark: #e4b95b;
+  /* Pass 43 (§58): nextup-fg, tv-*, tan, delivery(-dark) deleted —
+     unreferenced repo-wide; the old #8A6410 brass survives nowhere now. */
   --color-success: #1f6b33;
   --color-success-tint: #e8f3e9;
   --color-warning: #b7791f;
@@ -60,7 +46,6 @@
   --color-danger-pressed: #f6d9d9;
   --color-pressed: #e3e4e2;
   --color-waiting-tint: #f1f2f0;
-  --color-danger-text: #7a1f1a;
   --color-disabled-bg: #e3e4e2;
   --color-disabled-text: #7a7570;
   --font-sans: "Roboto", system-ui, sans-serif;
@@ -355,15 +340,6 @@ body {
   box-shadow: 0 1px 3px rgba(43, 38, 34, 0.10);
 }
 
-.card-tv {
-  background: var(--color-night-card);
-  border: 1px solid var(--color-night-line);
-  border-radius: 4px;
-  padding: 16px;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
-  color: var(--color-white);
-}
-
 /* --- tags --- */
 
 .tag {
@@ -378,15 +354,10 @@ body {
   padding: 4px 12px;
 }
 
-.tag-tv {
-  /* TV is a glance screen (~40 in, read from 3-5 m): no text under 48px. */
-  font-size: 48px;
-  padding: 12px 28px;
-}
-
 .tag-delivery {
-  /* Pass 5: deeper brass, not the mustard gold. Reads premium on dark
-   * and on light; dark ink text stays. */
+  /* Pass 5: deeper brass, not the mustard gold. White text on the
+     re-cut brass #6B4A0B (8.05:1); the dark-ink text belonged to the
+     old gold fill and did not survive the re-cut. */
   background: var(--color-brass);
   color: var(--color-white);
 }
@@ -705,7 +676,6 @@ body {
   .switch-knob,
   .tag,
   .card,
-  .card-tv,
   .icon-btn,
   .link-quiet,
   .switch input:focus-visible + .switch-track {

@@ -3,6 +3,8 @@
 **Single source of truth for the v2 feed-store order-board + scale-capture dashboard rebuild.**
 **Status:** v2, written 2026-11-21 from the live site. **Stack note (Westin's call, 2026-11-21):** Next.js App Router + React, hosted on Vercel. Supabase is the sync/backend layer (mock data this round — no Supabase project exists yet). The Pi stays the local brain, with a local fallback copy of the dashboard if the internet dies. **No deployment yet** — v2 is built and tested first for plug-and-play readiness (Pi arrival = plug in cables, run one setup script, done); the Vercel deploy comes later and needs his Vercel account connected. The build agent themes components from the tokens in §3 — it does not re-derive colours from the website.
 
+> **Pass 43 audit note (2026-11-25, DESIGN.md §58): this document is the SITE-derived brand system as of 2026-11-21, and it is still true for the site — but it is NOT the shipped dashboard spec any more.** The dashboard as built diverged from §3 in Passes 5, 7, 9, and 10 (see §3.0 below for the mapping). The shipped tokens live in `app/globals.css` `@theme` and DESIGN.md §20/§22; that is the source of truth for dashboard work, not §3.2's copy-paste block. The two biggest divergences: the TV is LIGHT, not dark (§3.3 is wrong — Westin redirected it 2026-11-24 23:20 MST), and no card carries a left border (§6.2 is wrong — Westin killed left borders). Do not copy §3 hexes into dashboard code without checking §3.0 first.
+
 **How this was made:** homepage HTML + all CSS it loads were downloaded and read on 2026-11-21 (WordPress 7.1.5, Hello Elementor 3.5.2, Elementor 4.4.1). The homepage was screenshotted live in headless Chromium at 1440×900 and 1440×3000. The logo PNG was downloaded and its pixels sampled. Every token below is labelled **SITE** (found in the site's own code, screenshot, or logo) or **EXT** (tasteful extension by the author, because the site does not define it). Nothing here is invented from a generic theme.
 
 **Source files kept with this document:**
@@ -38,6 +40,31 @@ West Slope Farm & Ranch Delta is a family-owned feed & supply store in Delta, CO
 ---
 
 ## 3. Colour
+
+### 3.0 Dashboard divergence (Pass 43 audit, 2026-11-25)
+
+The table in §3.1 records the SITE's tokens. The dashboard deliberately diverged from them in Pass 5 (TV palette), Pass 7 (light TV), Pass 9 (cream killed), and Pass 10 (Palette A2) — all recorded in DESIGN.md §20/§22. Site token → shipped dashboard token:
+
+| Site (§3.1) | Shipped (`app/globals.css`) | Why |
+|---|---|---|
+| `paper` #FAF7F2 | `#FFFFFF` (paper) | Westin killed cream 2026-11-24 23:43 MST |
+| `ink` #2B2622 | `#1A1714` (ink) | Deeper ink for distance readability |
+| `ink-soft` #5A534C | `#4A443E` (ink-soft) | Same reason |
+| `maroon` #862835 | `#7A1F2B` (maroon) | Site maroon deepened one step |
+| `maroon-dark` #6A1D22 | `#5F1D26` (maroon-dark) | Hover/darken step follows the deepened maroon |
+| `taupe` #B3ABA9 | `#7A7570` (taupe) | Darker taupe; retired on TV (Pass 5) |
+| `line` #E3DCD6 | `#D9DAD6` (line) | Cool stone grey, no warm tint |
+| `bone` #EDE7E0 | `#E2E4E2` (bone) | Done column needs a real step from white |
+| `bone-dim` #D8CFC2 | `#D9DAD6` (bone-dim) | Same |
+| `brass` #C9912F | `#6B4A0B` (brass) | Re-cut deeper, 8.05:1 on white (was 2.77:1) |
+| `brass-text` #E8BC63 | `#F0D08A` (brass-text) | Champagne on maroon, 6.85:1 |
+| `success` #2E7D32 | `#1F6B33` (success) | Deeper green, 6.54:1 on white |
+| `warning` tint #FBF3DC | `#FFFFFF` (warning-tint) | Last beige tint killed in Pass 9 |
+| `delivery` #D9A441 | `brass` #6B4A0B, white text | DELIVERY tag is a brass fill now, not gold |
+| `input-border` #D5CFC7 | `#C9CAC6` (input-line) | Cool grey, one step darker than line |
+| `tv-*` dark tokens | deleted (Pass 43) | TV went light in Pass 7; the dark layer had zero references |
+
+The §3.2 shadcn/Tailwind copy-paste block is superseded by `app/globals.css` `@theme` — do not paste it into new code. `tests/test_design_audit.py` locks the shipped palette hexes and fails if a dead token reappears.
 
 ### 3.1 Token table (hex is law; names are for humans)
 
@@ -185,6 +212,7 @@ borderRadius: { card: "8px", button: "6px", pill: "999px" },
 - **Front tablet (order entry + scale capture): light.** Paper background, white cards, maroon primary. This matches the website and is the easiest read at arm's length for non-technical users.
 - **Phone PWA (remote): light.** Same as tablet.
 - **TV board (1920×1080, viewed from across the room): dark.** Near-black `#100E0D` background (Pass 5, was `#141210`), bone text, `tv-surface` `#241E1A` cards, solid maroon `#862835` NEXT UP hero. The site itself proves dark works for this brand: its footer is `#141210` with the logo on it, and its photo bands are near-black with white text. Dark also keeps a bright TV from washing out the room and makes status colours (green/brass) pop at distance. Never put the light theme on the TV; never put the dark theme on the front tablet.
+  - *Pass 43 audit (2026-11-25): this bullet is wrong — the TV is LIGHT since the Pass 7 redirect (Westin 2026-11-24 23:20 MST, DESIGN.md §17/§18). White board #FFFFFF, stone-grey tickets #E7E8E6, solid maroon #7A1F2B NEXT UP. The dark-TV tokens were deleted from `app/globals.css` in Pass 43. The "never put the light theme on the TV" line is superseded; the live rule is the reverse.*
 
 ### 3.4 Colour usage rules
 

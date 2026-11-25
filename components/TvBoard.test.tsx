@@ -191,6 +191,18 @@ describe("TvBoard new-order flash", () => {
     expect(document.querySelector('[style*="repeat(2, 250px)"]')).not.toBeNull();
     // Base type even on a quiet 5-order board: no quiet-board growth.
     expect(screen.getByText("31 min").style.fontSize).toBe("44px");
+    // Pass 43 (§58 audit): the lock text names names 32/34px, feed 22px,
+    // tags 18px, and 18px 20px ticket padding, but the test only ever
+    // asserted the 44px wait — the rest could have drifted silently.
+    // NEXT UP name 34px, any other ticket's name 32px, feed lines 22px,
+    // NEXT UP tag 18px, ticket padding 18px 20px. Inline styles, so
+    // jsdom reads them exactly as the component sets them.
+    const lockTickets = document.querySelectorAll("section article");
+    expect((lockTickets[0].querySelector(".truncate") as HTMLElement).style.fontSize).toBe("34px");
+    expect((lockTickets[1].querySelector(".truncate") as HTMLElement).style.fontSize).toBe("32px");
+    expect((lockTickets[0].querySelector(".leading-snug") as HTMLElement).style.fontSize).toBe("22px");
+    expect(within(lockTickets[0] as HTMLElement).getByText("NEXT UP").style.fontSize).toBe("18px");
+    expect((lockTickets[0] as HTMLElement).style.padding).toBe("18px 20px");
     // 5 tickets in 4 columns = 4+1 with 3 OPEN outlines.
     expect(screen.getAllByText("Open").length).toBe(3);
     // The clear band below the grid carries the caught-up message.
