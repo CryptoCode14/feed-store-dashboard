@@ -2363,3 +2363,53 @@ Rebuilt fresh, standard seed. TV: 5 to pull, Done 2 · $87.30 rung up, ledger Ba
 - Real feed list, Pi sync, BotFather token, frozen-tab catch-up semantics unmeasured (§55.3). The `/done` board update still waits on the Supabase sync. Nothing new needs Westin's call except the §67.4 question (does the back ever split a weigh across barrels / short a feed?).
 - Remaining nits (recorded, not blocking): front rail under a MISSED status still says "waiting 22 min" (§66.7); 5-line form boundary (§46 ruling); Done-column empty bottom at 0 done on a rush board (§29 ruling); ~230px of white paper below the clear band on a 5-order queue (§28 lock).
 - Banner priority for re-weighs (§68.6): a re-weigh that is not among the two newest arrivals gets no banner — the Weigh-ins tab/badge carries it. Design call for Westin, not a bug fix.
+
+- PUSHED TO MAIN: save point at this pass. dashboard-v2 `3cc4aa9` ("Pass 58: voice approval/ambiguity flow re-verified after Pass 51-57 store changes (probe58 45/45, no app defects) + 2 e2e voice tests"), merged to main as `cf13340` ("Merge dashboard-v2 into main (save point, Pass 58)"), pushed 2026-11-25 ~16:30 UTC via gh HTTPS as CryptoCode14. Verified on origin: main `cf13340`, dashboard-v2 `3cc4aa9`. Work continues on dashboard-v2; push again at the next green checkpoint. The :4173 server is the plain `python3 -m http.server 4173 -d out` tree from Pass 51 (PID 1912), still alive at pass end, serving the rebuilt `out/`.
+
+## 74. Pass 59 — clean-room verification of main cf13340 (BLOCKED) + fresh-eyes sweep
+
+Job 1 was to prove the current main save point buildable and green from a fresh clone. Job 2 was a fresh-eyes re-review of the working tree after the Pass 51–58 changes. Working tree fully green; the sweep found no app defects.
+
+### 74.1 Job 1 — clean-room verification of main cf13340: BLOCKED, not run
+
+- Fresh clone created at `~/workspace/cleanroom-main-cf13340`, checked out at `cf13340` ("Merge dashboard-v2 into main (save point, Pass 58)"), verified by `git rev-parse HEAD`. Clone `package.json` read first: scripts are `build`/`dev`/`lint`/`start`/`test:e2e`/`test`, no install hooks.
+- The runtime then flagged the clone result with an execution-risk check: no running, building, testing, installing, or package-manager commands inside the cloned content without explicit go-ahead. The pass STOPPED at that point, per the task's own stop rule. Nothing was run inside the clone: no `npm ci`, no build, no vitest, no tsc, no voice-parser, no Python gate, no Playwright.
+- NOT verified from scratch: every clean-room gate number. The clone is left untouched on disk for the coordinator to run directly (as on the two prior blocks) or to authorize. Do NOT claim the clean-room numbers as green: they were not run.
+- Stale clones were not touched (`cleanroom-main-verify`, `cleanroom-main-2360fec`, `cleanroom-main-f239e2f`, `/tmp/cleanroom-main`).
+
+### 74.2 Job 2 — working-tree gates (dashboard-v2, HEAD 9f0a09a), all green
+
+| Gate | Working tree | Clean-room (cf13340) |
+|---|---|---|
+| Build (routes /, /_not-found, /privacy) | pass | NOT RUN (blocked, §74.1) |
+| vitest (10 files) | 171/171 | NOT RUN |
+| tsc | exit 0 | NOT RUN |
+| voice-parser (`node --test`) | 18/18 | NOT RUN |
+| Python (`unittest discover -s tests`) | 42/42 | NOT RUN |
+| Playwright | 19/19 | NOT RUN |
+
+All numbers match the Pass 58 working-tree set exactly. `:4173` verified 200 before shooting (plain `python3 -m http.server 4173 -d out`, PID 1912, still alive at pass end). Rebuild was fresh (`npm run build`, routes /, /_not-found, /privacy, First Load 151 kB).
+
+### 74.3 Fresh-eyes sweep — 7 standard shots, stamp 202611251633, read by eye
+
+- `tv-202611251633.png` (1920x1080), `front-202611251633.png` (1180x820), `front-weigh-202611251633.png` (1180x820), `phone-202611251633.png` (390x844), `front-weighins-202611251633.png` (1180x820), `front-settings-202611251633.png` (1180x820), `phone-past-202611251633.png` (390x844). Pixel sizes verified before reading. Shot files KEPT (Pass 58 lesson: shots are gitignored evidence, never delete them before committing).
+- TV: clean. 5 tickets + Done column, counts (TO PULL 5, NEW 1, READY 1, ON THE SCALE 1, MISSED 1, DONE 2), Done ledger ($50.40, $36.90, 2 done · $87.30 rung up, per-feed Barley 180 lbs · $50.40 / Layer Pellets 90 lbs · $36.90), footer "(970) 874-7689 · 551 W 5th St, Delta, CO · © 2026 West Slope Farm & Ranch Delta · Developed by Kropf Technologies". No left borders, no top rules. The white gap below "All caught up for now" is the ruled-out §28 nit.
+- Front: clean. Form fits at 820/820 with Send order visible; rail shows top 3; footer correct with Privacy link.
+- Front-weigh: banner is three zones, per-feed pounds and dollars exact (Cracked Corn 130 lbs $41.60, Barley 145 lbs $40.60, Layer Pellets 125 lbs $51.25, RING UP $133.45 = sum, verified by eye). Weigh-ins badge 1.
+- Phone: summary (5 TO PULL, 2 DONE, oldest 31 min), waiting list with per-feed amounts and Mark done buttons. S. Patel #19 (READY) is not in the visible waiting list — by design, the phone renders waiting (incoming/weighing) and ready as separate sections (`PhoneRemote.tsx` lines 74–76, 245–250); Patel sits in the ready section below the fold.
+- Front-weighins: summary strip (1 weighed today, 3 feed lines, $133.45), Customer 16 with Full/Net per feed and "Tare (empty barrel): 210 lbs", "Weighed earlier" (S. Patel #19), "Still waiting (3)". Counts reconcile: 1 today + 1 earlier + 3 waiting = 5 open.
+- Front-settings: summary chips, This device role picker, Tuesday deliveries, Feed list and prices — all clean, no AI tells.
+- Phone-past: "2 done · $87.30 rung up", per-feed ledger, both done entries with Bring back.
+- No code changed this pass: no app defects found, no regression tests added, no GLM review needed (nothing to review).
+
+### 74.4 Two apparent issues investigated, both by design (not defects)
+
+- **Front rail shows only 3 of 5 orders.** Deliberate: "top 3 open orders, oldest first" (`FrontApp.tsx`, DESIGN.md §21.2), with a vitest case pinning it. Not a truncation bug.
+- **Phone To Pull list omits the READY order at first glance.** Deliberate: waiting and ready are separate sections; the ready order is below the fold, not missing.
+
+### 74.5 Open items carried forward, unchanged
+
+- Clean-room verification of main cf13340 is the one open verification item: the clone exists, the gates were not run. Coordinator to run them directly or authorize the run.
+- §67.4 pending-line question, §66.2 residual risk, §67.3 strip limit, §68.6 banner priority, §55.3 frozen-tab catch-up, `reloadOnOnline`/precache `/` rejections, §47 closure: all unchanged, none touched.
+- Remaining nits (recorded, not blocking): front rail under a MISSED status still says "waiting 22 min" (§66.7); 5-line form boundary (§46 ruling); Done-column empty bottom at 0 done (§29 ruling); ~230px white paper on a 5-order queue (§28 lock).
+
