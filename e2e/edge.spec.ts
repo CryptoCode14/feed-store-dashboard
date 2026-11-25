@@ -458,6 +458,32 @@ test("a Settings price edit does not move a captured Done total (Pass 54, §69)"
   await expect(phonePage.getByText("$90.00")).toHaveCount(0);
 });
 
+test("front and phone show the Offline dot + word when offline (Pass 56, §71)", async ({ page }) => {
+  // The TV had the dot since Pass 45, but the front counter and the phone
+  // remote had NO offline indicator at all — an offline reload rendered
+  // the full board with no signal the tablet was offline. The shared
+  // OnlineStatus now renders in every header: green Online / red Offline.
+  // setOffline fires the window offline event, so the dot flips live with
+  // no reload — the same path the (d) probe proved never reloads the page.
+  await page.goto("/?role=front");
+  await expect(page.getByText("Online", { exact: true })).toBeVisible();
+  await page.context().setOffline(true);
+  await expect(page.getByText("Offline", { exact: true })).toBeVisible();
+  await expect(page.getByText("FRONT COUNTER")).toBeVisible();
+  await page.context().setOffline(false);
+  await expect(page.getByText("Online", { exact: true })).toBeVisible();
+
+  const phonePage = await page.context().newPage();
+  await phonePage.setViewportSize({ width: 390, height: 844 });
+  await phonePage.goto("/?role=phone");
+  await expect(phonePage.getByText("Online", { exact: true })).toBeVisible();
+  await phonePage.context().setOffline(true);
+  await expect(phonePage.getByText("Offline", { exact: true })).toBeVisible();
+  await expect(phonePage.getByRole("heading", { name: "To Pull" })).toBeVisible();
+  await phonePage.context().setOffline(false);
+  await expect(phonePage.getByText("Online", { exact: true })).toBeVisible();
+});
+
 test("a new tab opened mid-session with no ?role= lands on the front counter (Pass 55, §70)", async ({ page }) => {
   // Three tabs in one context share localStorage, and every tab's
   // persistence effect rewrites the shared ROLE_KEY with its own role —

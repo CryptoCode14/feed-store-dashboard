@@ -19,6 +19,7 @@ import {
   Clock,
   PackageCheck
 } from 'lucide-react'
+import OnlineStatus from './OnlineStatus'
 
 function formatMoney(cents: number): string {
   return money(cents)
@@ -91,11 +92,18 @@ export default function PhoneRemote() {
       <div className="max-w-[430px] mx-auto px-4 pb-32">
         {/* Header */}
         <header className="flex items-center justify-between py-3">
-          <div className="flex items-center gap-3">
-            <img src="/brand-logo.png" alt="West Slope Farm & Ranch" width={120} className="h-auto" />
-            <span className="tag tag-waiting">PHONE REMOTE</span>
+          <div className="flex items-center gap-2 shrink-0">
+            {/* Pass 56 (§71): logo 120 -> 96 and the tag 15 -> 14px so the
+                new Offline/Online dot + word fits on one line with the
+                clock at 390px — at 120 the tag wrapped to PHONE / REMOTE
+                and the clock split across two lines. */}
+            <img src="/brand-logo.png" alt="West Slope Farm & Ranch" width={96} className="h-auto" />
+            <span className="tag tag-waiting whitespace-nowrap" style={{ fontSize: 14 }}>PHONE REMOTE</span>
           </div>
-          <span className="text-xs font-medium text-ink">{now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+          <div className="flex items-center gap-2 shrink-0">
+            <OnlineStatus now={now} dotSize={11} fontSize={12} />
+            <span className="text-xs font-medium text-ink whitespace-nowrap">{now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+          </div>
         </header>
 
         {/* Status summary */}

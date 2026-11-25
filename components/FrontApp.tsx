@@ -8,6 +8,7 @@ import { playChime, stopChime, unlockChime } from "../lib/chime";
 import { Order, money, feedName, feedPrice, CUSTOMER_16_CAPTURE, boardStatus, displayLines } from "../lib/data";
 import VoiceEntry from "./VoiceEntry";
 import SettingsPanel from "./SettingsPanel";
+import OnlineStatus from "./OnlineStatus";
 
 /* Front counter — rebuilt from Sketch A (DESIGN.md §13.3), Westin 22:55 MST.
  * Counter with a right rail: voice first, typed form under it, totals and
@@ -378,8 +379,11 @@ export default function FrontApp() {
           <img src="/brand-logo.png" alt="West Slope Farm & Ranch" style={{ height: 44, width: "auto", display: "block" }} />
           <span className="tag" style={{ background: "var(--color-maroon)", color: "var(--color-white)", fontSize: "13px", padding: "4px 12px" }}>FRONT COUNTER</span>
         </div>
-        <div className="font-label tnum text-[16px]">
-          {now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+        <div style={{ display: "flex", alignItems: "center", gap: "16px" }}>
+          <OnlineStatus now={now} dotSize={14} fontSize={16} />
+          <div className="font-label tnum text-[16px]">
+            {now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+          </div>
         </div>
         {store.lastDone && (
           <button
