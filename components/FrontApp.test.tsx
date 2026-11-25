@@ -293,6 +293,74 @@ describe("Settings: negative prices never save", () => {
   });
 });
 
+describe("Settings: a half-typed price never zeroes the stored price (Pass 34, §49)", () => {
+  it("typing '0.' leaves the stored price alone — no commit, no error", () => {
+    renderApp();
+    fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
+    const priceInput = screen.getByLabelText("Price per lb for Feed 9 Layer Pellets");
+    fireEvent.change(priceInput, { target: { value: "0." } });
+    // No error mid-keystroke, and the stored price is untouched: a
+    // new order still rings up at the placeholder 0.41. Before the
+    // fix, parseFloat("0.") read as 0 and committed $0.00 — the feed
+    // rang up free until someone noticed.
+    expect(screen.queryByText(/cannot be below \$0\.00/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /New order/i }));
+    const feedSelect = screen.getAllByRole("combobox")[0];
+    fireEvent.change(feedSelect, { target: { value: "9" } });
+    const qtyInput = screen.getAllByRole("spinbutton")[1];
+    fireEvent.change(qtyInput, { target: { value: "100" } });
+    expect(screen.getAllByText(/\$41\.00/)).toHaveLength(2);
+  });
+
+  it("a bare '0' typed while aiming for 0.50 does not commit either", () => {
+    renderApp();
+    fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
+    const priceInput = screen.getByLabelText("Price per lb for Feed 7 Cracked Corn");
+    fireEvent.change(priceInput, { target: { value: "0" } });
+    expect(screen.queryByText(/cannot be below \$0\.00/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /New order/i }));
+    const feedSelect = screen.getAllByRole("combobox")[0];
+    fireEvent.change(feedSelect, { target: { value: "7" } });
+    const qtyInput = screen.getAllByRole("spinbutton")[1];
+    fireEvent.change(qtyInput, { target: { value: "100" } });
+    expect(screen.getAllByText(/\$32\.00/)).toHaveLength(2);
+  });
+
+  it("finishing the half-typed price still commits — 0.45 lands", () => {
+    renderApp();
+    fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
+    const priceInput = screen.getByLabelText("Price per lb for Feed 9 Layer Pellets");
+    fireEvent.change(priceInput, { target: { value: "0." } });
+    fireEvent.change(priceInput, { target: { value: "0.45" } });
+    fireEvent.click(screen.getByRole("button", { name: /New order/i }));
+    const feedSelect = screen.getAllByRole("combobox")[0];
+    fireEvent.change(feedSelect, { target: { value: "9" } });
+    const qtyInput = screen.getAllByRole("spinbutton")[1];
+    fireEvent.change(qtyInput, { target: { value: "100" } });
+    expect(screen.getAllByText(/\$45\.00/)).toHaveLength(2);
+  });
+
+  it("blurring after a rejected negative price clears the stale error", () => {
+    renderApp();
+    fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
+    const priceInput = screen.getByLabelText("Price per lb for Feed 8 Barley");
+    fireEvent.change(priceInput, { target: { value: "-1" } });
+    expect(screen.getByText(/cannot be below \$0\.00/)).toBeInTheDocument();
+    fireEvent.blur(priceInput);
+    // The input shows the stored price again (0.28) and the error is
+    // gone with the draft — before the fix it stayed under the valid
+    // field. The stored price never moved.
+    expect(screen.queryByText(/cannot be below \$0\.00/)).not.toBeInTheDocument();
+    expect(priceInput).toHaveValue(0.28);
+    fireEvent.click(screen.getByRole("button", { name: /New order/i }));
+    const feedSelect = screen.getAllByRole("combobox")[0];
+    fireEvent.change(feedSelect, { target: { value: "8" } });
+    const qtyInput = screen.getAllByRole("spinbutton")[1];
+    fireEvent.change(qtyInput, { target: { value: "100" } });
+    expect(screen.getAllByText(/\$28\.00/)).toHaveLength(2);
+  });
+});
+
 describe("Settings: role change needs two taps", () => {
   it("arms on the first tap and only switches on the second", () => {
     // Pass 27 (§42): the "Saved — …" notice is emitted to the store
