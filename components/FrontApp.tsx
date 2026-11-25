@@ -911,6 +911,18 @@ export default function FrontApp() {
               // the 41-minute one buried second. These orders are
               // awaiting ring-up, so the longest-waiting one is the
               // next job, same as every other work list.
+              // Pass 64 (§79): an order that carries capturedLines was
+              // weighed via an event — if it lands here, its event aged
+              // out of the last 20 (prune), so it was NOT weighed
+              // before today. The card below shows its captured lines
+              // (the per-feed net and dollars the back actually
+              // weighed), not the ordered lines with a "—" ring-up —
+              // probe64 proved the old shape quoted the ordered
+              // dollars ($32.00 for a $28.80 weigh) under a
+              // "Weighed before today" note. The ticket and the phone
+              // still carry the capture; this card must agree with
+              // them. A legacy order with only a captured total keeps
+              // the old shape (ordered lines, "—" unless they add up).
               const earlier = store.orders.filter(
                 (o) => o.status !== "done" && o.netLb !== undefined && o.netLb > 0 && !weighedCustomers.has(o.customerNumber)
               ).sort((a, b) => b.ageMin - a.ageMin);
@@ -1060,14 +1072,23 @@ export default function FrontApp() {
                           earlier card — the same 15 words stamped three
                           times. It belongs to the section, said once. */}
                       <p style={{ margin: "0 0 8px", fontSize: 13, color: "var(--color-ink-soft)" }}>
-                        Weighed before today — per-feed net was not kept, so this is the ordered amount per feed.
+                        No weigh-in event for these orders in today's list — weighed before the list started, or the event fell off the end of the last 20. Where the per-feed weights were kept they are shown; otherwise this is the ordered amount per feed.
                       </p>
                       <div style={{ display: "flex", flexDirection: "column", gap: 12, marginBottom: 16 }}>
                         {earlier.map((order) => {
                           const displayName = order.customerName === `Customer ${order.customerNumber}` ? `Customer ${order.customerNumber}` : `${order.customerName} #${order.customerNumber}`;
-                          const orderedTotal = order.lines.reduce((s, l) => s + l.qtyLb, 0);
-                          const matches = orderedTotal === order.netLb;
-                          const ringUp = order.lines.reduce((s, l) => s + l.qtyLb * l.pricePerLb, 0);
+                          // Pass 64 (§79): show the captured lines when
+                          // the order carries them (see the filter note
+                          // above) — the per-feed net and dollars the
+                          // back actually weighed, with the ordered qty
+                          // as the short annotation, same pattern as
+                          // the event cards. A legacy order with only a
+                          // captured total keeps the ordered lines.
+                          const shown = order.capturedLines && order.capturedLines.length > 0 ? order.capturedLines : order.lines;
+                          const hasCapture = shown !== order.lines;
+                          const shownTotal = shown.reduce((s, l) => s + l.qtyLb, 0);
+                          const matches = shownTotal === order.netLb;
+                          const ringUp = shown.reduce((s, l) => s + l.qtyLb * l.pricePerLb, 0);
                           return (
                             <div key={order.id} className="card" data-testid={`earlier-card-${order.customerNumber}`} style={{ padding: 16 }}>
                               {/* Pass 22 (§37): the card showed no age at
@@ -1088,14 +1109,30 @@ export default function FrontApp() {
                                 <div className="tnum" style={{ fontSize: 13, color: "var(--color-ink-soft)", whiteSpace: "nowrap" }}>waiting {order.ageMin} min</div>
                               </div>
                               <div style={{ marginTop: 10, fontSize: 15, color: "var(--color-ink)" }}>
-                                {order.lines.map((l) => (
-                                  <div key={`${order.id}-${l.feedNumber}`} style={{ display: "flex", justifyContent: "space-between", gap: 12, marginBottom: 4 }}>
-                                    <span>{feedName(l.feedNumber)}</span>
-                                    <span className="tnum" style={{ whiteSpace: "nowrap" }}>
-                                      {l.qtyLb} lbs · <strong>{money(l.qtyLb * l.pricePerLb)}</strong>
-                                    </span>
-                                  </div>
-                                ))}
+                                {shown.map((l) => {
+                                  const ordered = hasCapture
+                                    ? order.lines.find((x) => x.feedNumber === l.feedNumber)?.qtyLb
+                                    : undefined;
+                                  const short = ordered !== undefined && l.qtyLb < ordered;
+                                  return (
+                                    <div key={`${order.id}-${l.feedNumber}`} style={{ display: "flex", justifyContent: "space-between", gap: 12, marginBottom: 4 }}>
+                                      <span>{feedName(l.feedNumber)}</span>
+                                      <span className="tnum" style={{ whiteSpace: "nowrap" }}>
+                                        {l.qtyLb} lbs · <strong>{money(l.qtyLb * l.pricePerLb)}</strong>
+                                        {ordered !== undefined && ordered !== l.qtyLb && (
+                                          <span style={{ color: "var(--color-ink-soft)", fontWeight: 400 }}>
+                                            {" "}· ordered {ordered} lbs
+                                          </span>
+                                        )}
+                                        {short && (
+                                          <span style={{ color: "var(--color-warning-text)", fontWeight: 700 }}>
+                                            {" "}· short {ordered! - l.qtyLb} lbs
+                                          </span>
+                                        )}
+                                      </span>
+                                    </div>
+                                  );
+                                })}
                               </div>
                               {/* Pass 15 (§30): the Ring up row repeated
                                   the card's only dollar amount — a
@@ -1107,7 +1144,7 @@ export default function FrontApp() {
                                   more than one feed, or the "—" warning
                                   when the ordered lines do not add up
                                   to the captured total. */}
-                              {(order.lines.length > 1 || !matches) && (
+                              {(shown.length > 1 || !matches) && (
                                 <div className="summary-row" style={{ marginTop: 10 }}>
                                   <span style={{ fontSize: 15 }}>
                                     Ring up: <strong className="tnum">{matches ? money(ringUp) : "—"}</strong>

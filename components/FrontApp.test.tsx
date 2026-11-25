@@ -525,8 +525,9 @@ describe("Pass 15 (§30): quantity first everywhere, earlier cards say each fact
     renderApp();
     fireEvent.click(screen.getByRole("button", { name: "Weigh-ins" }));
     // The note was stamped on every earlier card; now it is said once
-    // under the section heading.
-    expect(screen.getAllByText(/Weighed before today/)).toHaveLength(1);
+    // under the section heading. Pass 64 (§79): the wording changed —
+    // a pruned same-day weigh is not "before today".
+    expect(screen.getAllByText(/No weigh-in event for these orders/)).toHaveLength(1);
     // Pass 17 (§32): the seed earlier cards are Patel (single-feed)
     // and Customer 16 (three feeds) only. Miller and Brooks are done
     // orders — they used to sit here as if still awaiting ring-up,
@@ -1612,5 +1613,138 @@ describe("Pass 54 (§69): a price edit never re-prices a captured foreign feed �
     expect(screen.getAllByText("$57.60")).toHaveLength(2);
     expect(screen.queryByText("$90.00")).toBeNull();
     expect(screen.queryByText("$64.00")).toBeNull();
+  });
+});
+
+describe("Pass 64 (§79): pruned weighs and the strip at the 20 cap", () => {
+  it("a pruned weigh's earlier card shows the captured dollars, not the ordered dollars", () => {
+    // probe64: R. Diaz ordered 100 lbs Cracked Corn ($32.00), the
+    // back weighed 90 lbs ($28.80), and the event aged out of the
+    // last 20 — so the order lands in "Weighed earlier" with a
+    // captured total but no event. Before the fix the card showed
+    // the ordered lines (100 lbs · $32.00) with a "Ring up: —",
+    // quoting the ordered dollars for a $28.80 weigh under a
+    // "Weighed before today" note. Now it shows the captured
+    // lines, with the ordered qty as the short annotation — the
+    // same pattern as the event cards — and agrees with the
+    // ticket and the phone. The legacy shape is untouched: Patel
+    // (captured total only, no capturedLines) still shows the
+    // ordered $78.00 with no Ring up row.
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <StoreProvider>
+        <Probe>{children}</Probe>
+      </StoreProvider>
+    );
+    render(<FrontApp />, { wrapper });
+    act(() =>
+      captured!.addOrder({
+        id: "ord-22",
+        customerNumber: 22,
+        customerName: "R. Diaz",
+        lines: [{ feedNumber: 7, feedName: "Cracked Corn", qtyLb: 100, pricePerLb: 0.32 }],
+        status: "incoming",
+        delivery: false,
+        scheduled: false,
+        ageMin: 40,
+        acknowledged: false,
+        netLb: 90,
+        capturedLines: [{ feedNumber: 7, feedName: "Cracked Corn", qtyLb: 90, pricePerLb: 0.32 }],
+      })
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Weigh-ins" }));
+    const card = screen.getByTestId("earlier-card-22");
+    // "90 lbs" shares its span with the dollars, so the $28.80 in
+    // its own <strong> is the assertion that pins the captured line.
+    expect(within(card).getByText("$28.80")).toBeInTheDocument();
+    expect(within(card).getByText(/ordered 100 lbs/)).toBeInTheDocument();
+    expect(within(card).getByText(/short 10 lbs/)).toBeInTheDocument();
+    expect(within(card).queryByText("$32.00")).toBeNull();
+    expect(within(card).queryByText(/Ring up:/)).toBeNull();
+    const patel = screen.getByTestId("earlier-card-19");
+    expect(within(patel).getByText("$78.00")).toBeInTheDocument();
+    expect(within(patel).queryByText(/Ring up:/)).toBeNull();
+  });
+
+  it("a multi-feed pruned weigh's earlier card keeps its Ring up row on the captured sum", () => {
+    // Same shape, two feeds: ordered CC 150 + Barley 100 ($48.00 +
+    // $28.00), captured CC 140 + Barley 90 ($44.80 + $25.20). The
+    // Ring up row is a real sum over the captured feeds ($70.00),
+    // never the ordered $76.00, and the ordered dollars appear
+    // nowhere on the card.
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <StoreProvider>
+        <Probe>{children}</Probe>
+      </StoreProvider>
+    );
+    render(<FrontApp />, { wrapper });
+    act(() =>
+      captured!.addOrder({
+        id: "ord-23",
+        customerNumber: 23,
+        customerName: "T. Nguyen",
+        lines: [
+          { feedNumber: 7, feedName: "Cracked Corn", qtyLb: 150, pricePerLb: 0.32 },
+          { feedNumber: 8, feedName: "Barley", qtyLb: 100, pricePerLb: 0.28 },
+        ],
+        status: "incoming",
+        delivery: false,
+        scheduled: false,
+        ageMin: 35,
+        acknowledged: false,
+        netLb: 230,
+        capturedLines: [
+          { feedNumber: 7, feedName: "Cracked Corn", qtyLb: 140, pricePerLb: 0.32 },
+          { feedNumber: 8, feedName: "Barley", qtyLb: 90, pricePerLb: 0.28 },
+        ],
+      })
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Weigh-ins" }));
+    const card = screen.getByTestId("earlier-card-23");
+    expect(within(card).getByText("$44.80")).toBeInTheDocument();
+    expect(within(card).getByText("$25.20")).toBeInTheDocument();
+    expect(within(card).getByText("$70.00")).toBeInTheDocument();
+    expect(within(card).getAllByText(/short 10 lbs/)).toHaveLength(2);
+    expect(within(card).queryByText("$48.00")).toBeNull();
+    expect(within(card).queryByText("$28.00")).toBeNull();
+    expect(within(card).queryByText("$76.00")).toBeNull();
+  });
+
+  it("strip at the cap with a re-weigh present: 21 arrivals, oldest pruned, strip $633.60, never $694.40", () => {
+    // Prune + latest-per-customer together, driven through the real
+    // receiveWeighResult (so the attach is real, not a hand-built
+    // seed). 19 distinct customers weigh 100 lbs Cracked Corn
+    // ($32.00 each), then customer 43 weighs 190 lbs ($60.80) and
+    // re-weighs 180 lbs ($57.60). The 21st arrival prunes the
+    // oldest event (customer 24, $32.00); the kept 20 are 18 ×
+    // $32.00 + both 43 events. Latest-per-customer: 576.00 +
+    // 57.60 = $633.60 — the all-events sum $694.40 must never
+    // appear, and the superseded $60.80 survives only on its own
+    // event card, never in the strip. "Weighed today" and "Feed
+    // lines weighed" still count EVENTS (20 and 20).
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <StoreProvider>
+        <Probe>{children}</Probe>
+      </StoreProvider>
+    );
+    render(<FrontApp />, { wrapper });
+    for (let n = 24; n <= 42; n++) {
+      act(() =>
+        captured!.receiveWeighResult(n, [{ feedNumber: 7, fullWeightLb: 310, netLb: 100 }])
+      );
+    }
+    act(() =>
+      captured!.receiveWeighResult(43, [{ feedNumber: 7, fullWeightLb: 400, netLb: 190 }])
+    );
+    act(() =>
+      captured!.receiveWeighResult(43, [{ feedNumber: 7, fullWeightLb: 390, netLb: 180 }])
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Weigh-ins/ }));
+    expect(screen.getByText("$633.60")).toBeInTheDocument();
+    expect(screen.queryByText("$694.40")).toBeNull();
+    expect(screen.getByText("Weighed today").parentElement).toHaveTextContent("20");
+    expect(screen.getByText("Feed lines weighed").parentElement).toHaveTextContent("20");
+    expect(document.querySelectorAll('[data-testid^="weighed-card-"]')).toHaveLength(20);
+    expect(screen.queryAllByTestId("weighed-card-24")).toHaveLength(0);
+    expect(screen.getAllByTestId("weighed-card-43")).toHaveLength(2);
   });
 });
