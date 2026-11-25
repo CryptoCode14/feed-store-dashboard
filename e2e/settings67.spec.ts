@@ -281,7 +281,7 @@ test("switching one tab's role leaves the other tabs' screens alone; toast shows
   await openSettings(page);
   await page.getByRole("button", { name: "Phone remote" }).click();
   await page.getByRole("button", { name: "Tap again" }).click();
-  await expect(page.getByText("PHONE REMOTE", { exact: true })).toBeVisible();
+  await expect(page.getByText("West Slope Scale Bot", { exact: true })).toBeVisible();
   const phoneToast = page.getByText("Saved — this device is now the Phone remote.");
   await expect(phoneToast).toBeVisible();
   const phoneBox = await phoneToast.boundingBox();

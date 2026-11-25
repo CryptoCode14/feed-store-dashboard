@@ -40,4 +40,12 @@ describe("OnlineStatus", () => {
     expect(dot.style.height).toBe("11px");
     expect((screen.getByText("Online") as HTMLElement).style.fontSize).toBe("12px");
   });
+
+  it("closes the dot-word gap per header (Pass 71, §86): phone 6px, default 12px", () => {
+    const { unmount } = render(<OnlineStatus now={now} dotSize={11} fontSize={12} gap={6} />);
+    expect((document.querySelector('[role="status"]') as HTMLElement).style.gap).toBe("6px");
+    unmount();
+    render(<OnlineStatus now={now} />);
+    expect((document.querySelector('[role="status"]') as HTMLElement).style.gap).toBe("12px");
+  });
 });

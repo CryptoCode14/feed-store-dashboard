@@ -341,6 +341,18 @@ body {
   box-shadow: 0 1px 3px rgba(43, 38, 34, 0.10);
 }
 
+/* Phone ticket card (Pass 71, §86, Westin 11:55 MST): the phone's
+   order cards and summary wear the TV ticket tokens — cream #E7E8E6,
+   radius 10, no border, no shadow — instead of the white bordered
+   .card. Same app, same ticket: the phone used to read as a different
+   product from the TV and front desk. The front keeps its white .card
+   (its own consistent surface); the phone matches the TV tickets. */
+.phone-ticket {
+  background: var(--color-cream);
+  border-radius: 10px;
+  padding: 16px;
+}
+
 /* --- tags --- */
 
 .tag {
@@ -436,12 +448,21 @@ body {
 }
 
 /* --- segmented control --- */
+/* Pass 71 (§86, Westin 11:55 MST): the track is a pill now, not a
+   square box. The buttons were already full pills (radius 999) inside
+   a square-cornered container (radius 6) — two corner languages in
+   one control, the mismatch Westin flagged in Settings. The pill
+   treatment already exists in the ecosystem (the phone bottom nav:
+   bone pill track, 4px inset, maroon pill active), so the settings
+   switcher adopts it instead of inventing a third. The front nav
+   overrides background/border/padding inline, so it is unaffected. */
 
 .seg {
   display: inline-flex;
-  border-radius: 6px;
+  border-radius: 999px;
   border: 1px solid var(--color-input-line);
-  background: var(--color-white);
+  background: var(--color-bone);
+  padding: 4px;
 }
 
 .seg-btn {
@@ -695,5 +716,38 @@ body {
 @media (max-width: 900px) {
   .front-layout {
     grid-template-columns: 1fr;
+  }
+}
+
+/* Pass 71 (§86, Westin 11:55 MST): at 390px the front nav's four
+   pills squeezed to 89px each and "New order" / "Weigh-ins" broke
+   across two lines mid-word (measured: 2 lines, scrollHeight 50 in
+   a 48px button). Same class of defect as the settings switcher —
+   pill tabs not fitting their container. The nav's buttons live in
+   CSS now (their inline `flex: 1` used to beat this rule — the first
+   attempt at the fix proved it: nowrap landed, the 2x2 did not, and
+   the labels spilled sideways out of their pills). Below 520px the
+   nav goes 2x2, labels never wrap, badges included. Above 520px
+   nothing changes: four across, as before. */
+.front-nav .seg-btn {
+  flex: 1 1 0%;
+  white-space: nowrap;
+}
+@media (max-width: 520px) {
+  .front-nav .seg-btn {
+    flex-basis: 40%;
+  }
+}
+
+/* Pass 71 (§86): the front header held ~409px of content in 342px
+   at 390px, so the FRONT COUNTER tag broke to two lines and the
+   clock split "07:12 / PM" — found while photographing the 390px
+   nav fix, same surface, same class of defect. Below 520px the
+   header wraps to two rows (brand row, status row — the same shape
+   as the phone header), its side padding matches the content edge
+   (12px), and the tag + clock never split mid-word (nowrap inline). */
+@media (max-width: 520px) {
+  .front-header {
+    padding: 8px 12px !important;
   }
 }
