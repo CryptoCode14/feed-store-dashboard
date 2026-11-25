@@ -5,13 +5,19 @@
 // UniKDS, ideku, Plaum): light board, dark ink on paper (WCAG AA 4.5:1,
 // dark-on-light reads better at distance), a compact grid so many tickets
 // fit at once (UniKDS: 5x2 = 10 orders on 1920x1080), oldest top-left,
-// quantity first ("260 lbs Alfalfa Pellets"), a status strip carrying the
-// whole section's workload, and a DONE column (Plaum's fourth-column
-// pattern) so Westin can verify completed orders on the TV. Status is
-// WORDS plus tags — never a left or top border, never a rule on a card
-// (Westin: the top border is the same AI tell as the left border was).
-// Separation is tone + spacing only. NEXT UP is the one bold idea:
-// a solid maroon ticket, everything else a warm tint on paper.
+// quantity first ("260 lbs Alfalfa Pellets"), and a DONE column
+// (Plaum's fourth-column pattern) so Westin can verify completed
+// orders on the TV. The status counts strip that used to sit under
+// the header is GONE (Pass 68, §83, Westin: no need for those
+// counts) — the footer carries the counts now ("5 orders · oldest
+// waiting 31 min · 2 done"). Status is WORDS plus tags — never a
+// left or top border, never a rule on a card (Westin: the top border
+// is the same AI tell as the left border was). Separation is tone +
+// spacing only. NEXT UP is the one bold idea: a solid maroon ticket,
+// everything else a warm tint on paper. Delivery tickets wear the
+// pale brass wash plus the DELIVERY tag (Pass 68, §83) — the wash
+// is the at-a-glance signal, the tag is the word that names it,
+// same doubling as missed (wash + MISSED word + maroon time).
 
 import { useEffect, useRef, useState } from "react";
 import { useStore } from "../lib/store";
@@ -124,13 +130,11 @@ export default function TvBoard() {
   // sums across feeds (§26).
   const todayByFeed = aggregateByFeed(doneOrders);
   const oldestWaitMin = openOrders.length > 0 ? Math.max(...openOrders.map((o) => o.ageMin)) : 0;
-  const newCount = openOrders.filter((o) => o.ageMin <= 5).length;
-  const readyCount = byStatus("ready").length;
-  const missedCount = openOrders.filter(isMissed).length;
-  // Pass 14 (§29): how many orders are on the scale right now — the
-  // strip says it in one number, so the crew sees at a glance that
-  // work is already in hand at the scale, not just waiting.
-  const onScaleCount = openOrders.filter((o) => boardStatus(o) === "weighing").length;
+  // Pass 68 (§83, Westin): the status counts strip is gone, so the
+  // per-status counts it carried (NEW / READY / ON THE SCALE /
+  // MISSED / DONE) are gone with it — no count variables survive
+  // here. The footer carries the only counts left: open orders,
+  // oldest wait, done. oldestWaitMin still feeds the footer.
   const shownOpen = openOrders.slice(0, GRID_SLOTS);
   const overflowCount = openOrders.length - shownOpen.length;
   // DENSITY LOCK (Pass 13, §28, Westin 2026-11-25 00:34 MST): the TV
@@ -270,19 +274,14 @@ export default function TvBoard() {
         </div>
       </header>
 
-      {/* Status strip: the whole section first (MESA). One glance tells
-          the crew where the board stands, before any ticket is read. */}
-      <div className="flex items-baseline gap-10 py-3" role="status">
-        <span className="font-label font-black tracking-wide uppercase" style={{ fontSize: 30 }}>
-          To pull <span className="tnum rounded-full px-3 py-0.5 text-white" style={{ backgroundColor: "var(--color-brand)", fontSize: 26 }}>{openOrders.length}</span>
-        </span>
-        <span className="tnum" style={{ fontSize: 24, color: "var(--color-ink)" }}>NEW {newCount}</span>
-        <span className="tnum" style={{ fontSize: 24, color: "var(--color-success)" }}>READY {readyCount}</span>
-        <span className="tnum" style={{ fontSize: 24, color: "var(--color-ink)" }}>ON THE SCALE {onScaleCount}</span>
-        <span className="tnum" style={{ fontSize: 24, color: "var(--color-maroon-dark)" }}>MISSED {missedCount}</span>
-        <span className="tnum" style={{ fontSize: 24, color: "var(--color-ink-soft)" }}>DONE {doneOrders.length}</span>
-        <span className="tnum" style={{ fontSize: 24, color: "var(--color-ink-soft)", marginLeft: "auto" }}>OLDEST {oldestWaitMin} MIN</span>
-      </div>
+      {/* Pass 68 (§83, Westin): the status counts strip is REMOVED —
+          the whole row (TO PULL / NEW / READY / ON THE SCALE / MISSED
+          / DONE / OLDEST). Westin: no need for those counts. The DONE
+          column stays, the ticket status badges stay, and the footer
+          carries the counts ("N orders · oldest waiting M min · D
+          done"). Nothing replaces the strip; the grid starts under
+          the header and the freed ~71px stays as board slack (§28
+          lock: no 4th row, cards do not grow). */}
 
       {/* The queue: a compact grid, 4 ticket columns plus a narrow Done
           column, up to 3 rows — 12 open tickets fit on screen at once
@@ -322,7 +321,16 @@ export default function TvBoard() {
               key={o.id}
               className={`ticket-enter flex flex-col justify-between min-h-0${flashIds.has(o.id) ? " new-flash" : ""}`}
               style={{
-                backgroundColor: isNextUp ? "var(--color-nextup-bg)" : missed ? "var(--color-wash)" : "var(--color-cream)",
+                // Pass 68 (§83, Westin): a delivery ticket wears the
+                // pale brass wash so the crew sees at a glance it goes
+                // on the trailer for the delivery guy — the DELIVERY
+                // tag below still names it in words. Precedence:
+                // NEXT UP maroon wins (the one bold idea); delivery
+                // wash beats the missed wash; a missed delivery still
+                // says MISSED twice over (maroon wait time + status
+                // word). Bag and bulk orders are the same — no tag,
+                // no tint; the feed name and pounds say what it is.
+                backgroundColor: isNextUp ? "var(--color-nextup-bg)" : o.delivery ? "var(--color-delivery-wash)" : missed ? "var(--color-wash)" : "var(--color-cream)",
                 borderRadius: 10,
                 padding: "18px 20px",
                 color: isNextUp ? "var(--color-bone)" : "var(--color-ink)",
@@ -452,7 +460,7 @@ export default function TvBoard() {
                 </div>
               ))}
               {/* Pass 16 (§31): hidden done orders are named, Pass 15
-                  style — the strip's DONE count already includes
+                  style — the Done column header count already includes
                   them, so the line says where the rest of the record
                   lives instead of looking additive. */}
               {hiddenDoneCount > 0 && (
@@ -539,20 +547,25 @@ export default function TvBoard() {
         <div className="text-[20px] flex justify-between gap-8">
           <span>(970) 874-7689 · 551 W 5th St, Delta, CO</span>
           <span>
-            {openOrders.length} to pull · oldest waiting {oldestWaitMin} min · {doneOrders.length} done
+            {/* Pass 68 (§83, Westin): the section is "Orders" now, not
+                "To Pull" — the strip that carried that name is gone.
+                The footer is the one place the open count is named,
+                so it says "N orders" and the overflow line counts
+                against it in the same words. */}
+            {openOrders.length} orders · oldest waiting {oldestWaitMin} min · {doneOrders.length} done
           {/* Pass 15 (§30): overflow used to whisper "+N more" in quiet
               20px ink-soft at the end of this line — the board hid work
               and the only reconciliation was the smallest text on the
-              screen. The hidden orders are the newest; the strip's TO
-              PULL count already includes them, so the footer says so in
-              bold maroon, in words that cannot misread as 15+3=18. The
-              strip itself stays untouched: a second count there would
-              look additive (GLM 5.3 picked the footer over the strip). */}
+              screen. The hidden orders are the newest; the footer's
+              Orders count already includes them, so the footer says so
+              in bold maroon, in words that cannot misread as 15+3=18.
+              Pass 68 (§83): "TO PULL" became "Orders" with the strip
+              removal — the count itself is unchanged. */}
           {overflowCount > 0 && (
             <>
               {" · "}
               <strong style={{ color: "var(--color-maroon-dark)" }}>
-                +{overflowCount} more — newest not shown, already counted in TO PULL {openOrders.length}
+                +{overflowCount} more — newest not shown, already counted in the {openOrders.length} orders
               </strong>
             </>
           )}

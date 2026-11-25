@@ -57,6 +57,16 @@ const seed = {
 
 async function seedState(page: Page) {
   await page.goto("/?role=front");
+  // Pass 68 (§83): wait for the store's first persist flush before
+  // overwriting LS. Hydration sets hydrated=true, which schedules the
+  // persist effect that writes the DEFAULTS to LS; under parallel load
+  // that flush can land AFTER the evaluate below and clobber the seed
+  // with defaults (Patel reappears on the board and test 2 fails on
+  // the "On the board" rail line — solo runs pass, loaded runs fail).
+  // Polling until LS_KEY exists proves the flush landed; nothing
+  // re-fires persist without a store change after that, so the
+  // overwrite below is safe.
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("feedstore-v2-state-v1"))).not.toBeNull();
   await page.evaluate((s: string) => localStorage.setItem("feedstore-v2-state-v1", s), JSON.stringify(seed));
   await page.reload();
   await expect(page.getByRole("button", { name: "Send order" })).toBeVisible();
