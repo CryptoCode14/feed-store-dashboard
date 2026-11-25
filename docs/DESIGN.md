@@ -3879,3 +3879,7 @@ Probe method: the Pass 75 probe re-driven on the current tree — three tabs in 
 - Banner priority for re-weighs (§68.6): a re-weigh that is not among the two newest arrivals gets no banner — the Weigh-ins tab/badge carries it. Design call for Westin, not a bug fix.
 - Known limitation, NOT fixed (out of scope — needs the live Pi-to-front sync, §47): a bot capture still creates no front order. The delivery flag survives inside the bot's own world (reply + SQLite + /board); the front only learns of a delivery when the order is entered there.
 - Flake watch carried forward: `e2e/tv69.spec.ts:151` passed in the full run this pass (46/46 clean first run) after flaking once in Pass 74 with no captured detail. The flake stays a watch item for the next pass, not a closed item. Separately, the probe-run (c) transient (§97.2 point 2) is a watch item for the next sync re-drive: if it recurs, capture the TV tab's state at the moment of the timeout before re-running.
+
+### 97.7 Push record
+
+- Work commit `7942e2c` merged dashboard-v2 INTO main as `ba1bc5f`, pushed to origin 2026-11-25 ~22:00 UTC. Verified on origin: main `ba1bc5f`; dashboard-v2 is this record commit.
