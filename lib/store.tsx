@@ -250,11 +250,27 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       receiveWeighResult: (customerNumber, lines) => {
         const target = ordersRef.current.find((o) => o.customerNumber === customerNumber && o.status !== "done");
         if (target) {
+          // Pass 38 (§53): the capture IS the on-the-scale signal
+          // (§25.2) — the barrel is on the scale in the back — so an
+          // incoming order becomes weighing the moment its first
+          // capture lands. Before this, no real action could ever set
+          // the weighing status (only seeds had it), so a weighed
+          // order kept reading WAITING on the TV and the phone, the
+          // same word as an untouched incoming order, and the strip's
+          // ON THE SCALE count could never move. Only incoming moves:
+          // a ready order is already staged, and a missed order still
+          // reads MISSED first by boardStatus precedence. A capture
+          // with no lines flips nothing — there is no weigh to signal.
+          // The flip reads o.status inside the map, not target.status:
+          // the target was snapshotted before this update, so a done
+          // tap landing in the same tick would otherwise be flipped
+          // back to weighing (GLM 5.3 critique, point 1 — agreed).
           setOrders((prev) =>
             prev.map((o) => {
               if (o.id !== target.id) return o;
               return {
                 ...o,
+                ...(o.status === "incoming" && lines.length > 0 ? { status: "weighing" as const } : {}),
                 tareLb: lines.length > 0 ? lines[0].fullWeightLb - lines[0].netLb : o.tareLb,
                 fullWeightLb: lines.length > 0 ? lines[lines.length - 1].fullWeightLb : o.fullWeightLb,
                 netLb: lines.reduce((s, l) => s + l.netLb, 0),

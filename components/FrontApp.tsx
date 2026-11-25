@@ -892,7 +892,18 @@ export default function FrontApp() {
                         // Ordered qty comes from the matching order, if one
                         // exists — shown only where it differs from the net,
                         // so a short or over fill reads at a glance.
-                        const order = store.orders.find((o) => o.customerNumber === n.customerNumber && o.status !== "done");
+                        // Pass 38 (§53): fall back to the done order. The
+                        // lookup excluded done orders, so the moment the
+                        // order was marked done the card lost its ordered
+                        // qty — and with it the "ordered … · short …"
+                        // annotation, the one line that says the fill was
+                        // short. The notification is the record of what
+                        // was weighed; the order is the record of what was
+                        // ordered, done or not. Same fallback shape as
+                        // priceForCapturedLine above.
+                        const order =
+                          store.orders.find((o) => o.customerNumber === n.customerNumber && o.status !== "done") ??
+                          store.orders.find((o) => o.customerNumber === n.customerNumber);
                         return (
                           <div key={n.id} className="card" data-testid={`weighed-card-${n.customerNumber}`} style={{ padding: 16 }}>
                             <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>

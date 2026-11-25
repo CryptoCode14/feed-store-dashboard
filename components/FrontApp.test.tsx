@@ -1226,3 +1226,35 @@ describe("Pass 37 (§52): a price commits on blur, never mid-keystroke; a price 
     expect(within(card).queryByText("$78.00")).toBeNull();
   });
 });
+
+describe("Pass 38 (§53): weighed card keeps the short annotation after the order is marked done", () => {
+  it("still shows 'ordered 200 lbs · short 20 lbs' on the done order's card", () => {
+    // The weighed card's ordered-qty lookup excluded done orders, so
+    // the moment the order was marked done the card lost its ordered
+    // qty — and with it the short annotation, the one line that says
+    // the fill was short. The probe proved it live: the annotation
+    // was there before done, gone after, back after undo.
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <StoreProvider>
+        <Probe>{children}</Probe>
+      </StoreProvider>
+    );
+    render(<FrontApp />, { wrapper });
+    // Garcia ordered 200 lbs Cracked Corn; the back weighed 180.
+    act(() =>
+      captured!.receiveWeighResult(17, [{ feedNumber: 7, fullWeightLb: 390, netLb: 180 }])
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Weigh-ins/ }));
+    const card = screen.getByTestId("weighed-card-17");
+    expect(within(card).getByText(/short 20 lbs/)).toBeInTheDocument();
+    expect(within(card).getByText(/ordered 200 lbs/)).toBeInTheDocument();
+    expect(within(card).getByText(/\$57\.60/)).toBeInTheDocument();
+    // Mark it done: the card is the record of what was weighed, and
+    // the short fill is part of that record — it must not vanish with
+    // the order's open status.
+    act(() => captured!.setStatus("ord-17", "done"));
+    expect(within(card).getByText(/short 20 lbs/)).toBeInTheDocument();
+    expect(within(card).getByText(/ordered 200 lbs/)).toBeInTheDocument();
+    expect(within(card).getByText(/\$57\.60/)).toBeInTheDocument();
+  });
+});
