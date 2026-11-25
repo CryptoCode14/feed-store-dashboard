@@ -188,6 +188,15 @@ export default function FrontApp() {
   // banner is the only surface that hides them.
   const visibleNotifications = store.notifications.filter((n) => !n.dismissed);
 
+  // Pass 17 (§32): the two visible banners are the two most recent,
+  // newest first. slice(-2) in arrival order put the just-chimed
+  // weigh-in at the bottom, under an older one — the clerk reads the
+  // wrong customer first. The store keeps notifications oldest-first
+  // (prune sorts by receivedAt, receiveWeighResult appends), so the
+  // last two reversed are the newest two, newest first. The rail
+  // panel below renders the same list.
+  const latestNotifications = [...visibleNotifications].slice(-2).reverse();
+
   // Totals for the right rail. Pounds are live as you type; the dollar
   // figure only appears once every line has a feed AND a weight, so a
   // half-typed order never reads as a quote over the counter.
@@ -236,7 +245,7 @@ export default function FrontApp() {
           panel: the banner is the one thing that must shout. */}
       {visibleNotifications.length > 0 && (
         <div aria-live="polite" role="status" style={{ position: "sticky", top: 0, zIndex: 1000, display: "flex", flexDirection: "column", gap: 10 }}>
-          {visibleNotifications.slice(-2).map((n) => {
+          {latestNotifications.map((n) => {
             const order = orderForNotification(n.customerNumber);
             const ringUp = n.lines.reduce((sum, line) => sum + line.netLb * priceForFeed(line.feedNumber), 0);
             const receivedTime = new Date(n.receivedAt ?? 0).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -283,7 +292,17 @@ export default function FrontApp() {
                       <div key={`${n.id}-${line.feedNumber}`} style={{ display: "flex", alignItems: "baseline", gap: 12, marginBottom: 2 }}>
                         <span style={{ fontSize: 20, color: "var(--color-bone)", minWidth: 150 }}>{feedName(line.feedNumber)}</span>
                         <span className="tnum font-display" style={{ fontSize: 40, fontWeight: 800, lineHeight: 1.05, letterSpacing: "-0.02em", whiteSpace: "nowrap" }}>{line.netLb} lbs</span>
-                        <span className="tnum" style={{ fontSize: 24, fontWeight: 700, color: "var(--color-brass-text)", whiteSpace: "nowrap" }}>{money(line.netLb * priceForFeed(line.feedNumber))}</span>
+                        {/* Pass 17 (§32): per-feed dollars are the
+                            breakdown — they render only when there is
+                            more than one feed to break down. On a
+                            single-feed banner the dollars would repeat
+                            the ring-up hero next to it ("180 lbs
+                            $57.60" + RING UP "$57.60"), the same echo
+                            §26.4 killed on the phone. The ring-up
+                            hero always renders: it is the charge. */}
+                        {n.lines.length > 1 && (
+                          <span className="tnum" style={{ fontSize: 24, fontWeight: 700, color: "var(--color-brass-text)", whiteSpace: "nowrap" }}>{money(line.netLb * priceForFeed(line.feedNumber))}</span>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -531,20 +550,27 @@ export default function FrontApp() {
                     <span style={{ fontSize: 13, fontWeight: 700, color: "var(--color-ink-soft)" }}>Weigh-in ready</span>
                     <span className="tag tag-success">WEIGHED</span>
                   </div>
-                  {visibleNotifications.slice(-2).map((n) => {
+                  {latestNotifications.map((n) => {
                     const ringUp = n.lines.reduce((sum, line) => sum + line.netLb * priceForFeed(line.feedNumber), 0);
                     return (
                       <div key={n.id} style={{ marginTop: 6 }}>
                         <strong>{notificationName(n.customerNumber)}</strong>
                         {/* §26: per-feed pounds and dollars, never a
                             summed poundage. The total dollars are the
-                            only number that sums across feeds. */}
+                            only number that sums across feeds.
+                            Pass 17 (§32): the per-feed dollars render
+                            only when there is more than one feed — on
+                            a single-feed panel they would repeat the
+                            "ring up" line below ("180 lbs Cracked
+                            Corn · $57.60" + "ring up $57.60"). The
+                            ring-up line always renders: it is the
+                            charge. */}
                         {n.lines.map((line) => (
                           <div key={`${n.id}-${line.feedNumber}`} style={{ marginTop: 2 }}>
                             {/* Pass 15 (§30): quantity first, like the TV
                                 tickets — "130 lbs Cracked Corn", not
                                 "Cracked Corn 130 lbs". */}
-                            <span className="tnum">{line.netLb} lbs</span> {feedName(line.feedNumber)} · <span className="tnum">{money(line.netLb * priceForFeed(line.feedNumber))}</span>
+                            <span className="tnum">{line.netLb} lbs</span> {feedName(line.feedNumber)}{n.lines.length > 1 && (<> · <span className="tnum">{money(line.netLb * priceForFeed(line.feedNumber))}</span></>)}
                           </div>
                         ))}
                         <div style={{ marginTop: 2 }}>
@@ -633,8 +659,12 @@ export default function FrontApp() {
               // detail lives in the event, so there is none to show here,
               // and the ring-up is only quoted when the ordered lines add
               // up to the captured total — otherwise it would be a guess.
+              // Pass 17 (§32): done orders are excluded — a done order
+              // with a captured total used to sit here as if it still
+              // awaited ring-up, but it is finished: its record is the
+              // TV Done column and the phone Past tab, not this list.
               const earlier = store.orders.filter(
-                (o) => o.netLb !== undefined && o.netLb > 0 && !weighedCustomers.has(o.customerNumber)
+                (o) => o.status !== "done" && o.netLb !== undefined && o.netLb > 0 && !weighedCustomers.has(o.customerNumber)
               );
               // Waiting: an order with no weigh-in event for its customer
               // and no captured total, and not already done. Compact rows,
@@ -692,7 +722,7 @@ export default function FrontApp() {
                         // so a short or over fill reads at a glance.
                         const order = store.orders.find((o) => o.customerNumber === n.customerNumber && o.status !== "done");
                         return (
-                          <div key={n.id} className="card" style={{ padding: 16 }}>
+                          <div key={n.id} className="card" data-testid={`weighed-card-${n.customerNumber}`} style={{ padding: 16 }}>
                             <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
                               <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
                                 <div style={{ fontWeight: 700, fontSize: 17, color: "var(--color-ink)" }}>
@@ -733,12 +763,21 @@ export default function FrontApp() {
                             )}
                             {/* §26: no "Total net" pounds — pounds across
                                 feeds never add up. Per-feed dollars are on
-                                each line above; only the dollars total. */}
-                            <div className="summary-row" style={{ marginTop: 10 }}>
-                              <span style={{ fontSize: 15 }}>
-                                Ring up: <strong className="tnum">{money(ringUp)}</strong>
-                              </span>
-                            </div>
+                                each line above; only the dollars total.
+                                Pass 17 (§32): the Ring up row renders
+                                only when it is a real sum over more than
+                                one feed — the same rule Pass 15 applied
+                                to the earlier cards and §26.4 to the
+                                phone. A single-feed card printed its
+                                only dollar twice ("Full 390 · Net 180 ·
+                                $57.60" + "Ring up: $57.60"). */}
+                            {n.lines.length > 1 && (
+                              <div className="summary-row" style={{ marginTop: 10 }}>
+                                <span style={{ fontSize: 15 }}>
+                                  Ring up: <strong className="tnum">{money(ringUp)}</strong>
+                                </span>
+                              </div>
+                            )}
                           </div>
                         );
                       })}

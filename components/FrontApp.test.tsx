@@ -269,15 +269,19 @@ describe("Pass 15 (§30): quantity first everywhere, earlier cards say each fact
     // The note was stamped on every earlier card; now it is said once
     // under the section heading.
     expect(screen.getAllByText(/Weighed before today/)).toHaveLength(1);
-    // The seed earlier cards are Patel, Miller, Brooks (single-feed,
-    // matching totals) plus Customer 16 (three feeds). A single-feed
-    // card's Ring up row only repeated the line's dollars, so those
-    // are gone: each single-feed amount appears exactly once, on its
-    // line. Customer 16's row survives — $133.45 is a real sum over
+    // Pass 17 (§32): the seed earlier cards are Patel (single-feed)
+    // and Customer 16 (three feeds) only. Miller and Brooks are done
+    // orders — they used to sit here as if still awaiting ring-up,
+    // but a done order's record is the TV Done column and the phone
+    // Past tab, not this list, so their amounts are gone from the tab
+    // entirely. Patel's single-feed amount appears exactly once, on
+    // its line; Customer 16's row survives — $133.45 is a real sum over
     // three feeds, so it is the one "Ring up" left on the tab.
     expect(screen.getAllByText("$78.00")).toHaveLength(1);
-    expect(screen.getAllByText("$50.40")).toHaveLength(1);
-    expect(screen.getAllByText("$36.90")).toHaveLength(1);
+    expect(screen.queryByText("$50.40")).toBeNull();
+    expect(screen.queryByText("$36.90")).toBeNull();
+    expect(screen.queryByText(/D\. Miller/)).toBeNull();
+    expect(screen.queryByText(/K\. Brooks/)).toBeNull();
     expect(screen.getAllByText(/Ring up:/)).toHaveLength(1);
     expect(screen.getByText("$133.45")).toBeInTheDocument();
   });
@@ -388,5 +392,106 @@ describe("On the board rail: top 3 with status words, no single current order (D
     });
     expect(screen.getByText("ON THE SCALE")).toBeInTheDocument();
     expect(screen.getByText("Customer 16")).toBeInTheDocument();
+  });
+});
+
+describe("Pass 17 (§32): weigh-in surfaces at higher counts — one dollar per surface, newest banner first, done orders out of earlier", () => {
+  const weigh = (cust: number, lines: { feedNumber: number; fullWeightLb: number; netLb: number }[]) =>
+    act(() => captured!.receiveWeighResult(cust, lines));
+
+  it("drops the Ring up row on a single-feed weighed card, keeps it on a multi-feed one", () => {
+    // The weighed event card printed its only dollar twice — on the
+    // feed line ("Full 390 · Net 180 · $57.60") and in a "Ring up:
+    // $57.60" row below. Same echo Pass 15 killed on the earlier
+    // cards and §26.4 on the phone. The row renders only when it is
+    // a real sum over more than one feed; the per-feed dollars stay,
+    // because the card IS the receipt.
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <StoreProvider>
+        <Probe>{children}</Probe>
+      </StoreProvider>
+    );
+    render(<FrontApp />, { wrapper });
+    weigh(22, [{ feedNumber: 7, fullWeightLb: 390, netLb: 180 }]);
+    weigh(16, [
+      { feedNumber: 7, fullWeightLb: 340, netLb: 130 },
+      { feedNumber: 8, fullWeightLb: 485, netLb: 145 },
+      { feedNumber: 9, fullWeightLb: 610, netLb: 125 },
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: /Weigh-ins/ }));
+    const single = screen.getByTestId("weighed-card-22");
+    expect(within(single).getAllByText("$57.60")).toHaveLength(1);
+    expect(within(single).queryByText(/Ring up:/)).toBeNull();
+    const multi = screen.getByTestId("weighed-card-16");
+    expect(within(multi).getByText(/Ring up:/)).toBeInTheDocument();
+    expect(within(multi).getByText("$133.45")).toBeInTheDocument();
+  });
+
+  it("stacks the two visible weigh banners newest first", () => {
+    // slice(-2) in arrival order put the just-chimed weigh-in at the
+    // bottom, under an older one — the clerk reads the wrong customer
+    // first. The newest arrival belongs on top.
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <StoreProvider>
+        <Probe>{children}</Probe>
+      </StoreProvider>
+    );
+    render(<FrontApp />, { wrapper });
+    weigh(16, [
+      { feedNumber: 7, fullWeightLb: 340, netLb: 130 },
+      { feedNumber: 8, fullWeightLb: 485, netLb: 145 },
+      { feedNumber: 9, fullWeightLb: 610, netLb: 125 },
+    ]);
+    act(() => {
+      vi.advanceTimersByTime(60000);
+    });
+    weigh(22, [{ feedNumber: 7, fullWeightLb: 390, netLb: 180 }]);
+    const banners = document.querySelectorAll(".weigh-arrive");
+    expect(banners).toHaveLength(2);
+    expect(within(banners[0] as HTMLElement).getByText("Customer 22")).toBeInTheDocument();
+    expect(within(banners[1] as HTMLElement).getByText("Customer 16")).toBeInTheDocument();
+  });
+
+  it("prints a single-feed amount once on the banner and once in the rail panel, never twice on either", () => {
+    // A single-feed banner printed "$57.60" on the per-feed line and
+    // again as the 48px RING UP hero; the rail panel did the same
+    // ("180 lbs Cracked Corn · $57.60" + "ring up $57.60"). Per-feed
+    // dollars are the breakdown — they render only when there is more
+    // than one feed to break down. The ring-up always renders: it is
+    // the charge, and on the banner it is the co-hero.
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <StoreProvider>
+        <Probe>{children}</Probe>
+      </StoreProvider>
+    );
+    render(<FrontApp />, { wrapper });
+    weigh(22, [{ feedNumber: 7, fullWeightLb: 390, netLb: 180 }]);
+    const banner = document.querySelector(".weigh-arrive") as HTMLElement;
+    expect(within(banner).getAllByText("$57.60")).toHaveLength(1);
+    expect(within(banner).getByText("Cracked Corn")).toBeInTheDocument();
+    expect(within(banner).getByText("180 lbs")).toBeInTheDocument();
+    // One in the banner hero, one in the rail panel's "ring up" line.
+    expect(screen.getAllByText("$57.60")).toHaveLength(2);
+  });
+
+  it("keeps per-feed dollars on a multi-feed banner, where they are a real breakdown", () => {
+    // Guard the other side of the rule: on a multi-feed banner the
+    // per-feed dollars are a real breakdown and must survive.
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <StoreProvider>
+        <Probe>{children}</Probe>
+      </StoreProvider>
+    );
+    render(<FrontApp />, { wrapper });
+    weigh(16, [
+      { feedNumber: 7, fullWeightLb: 340, netLb: 130 },
+      { feedNumber: 8, fullWeightLb: 485, netLb: 145 },
+      { feedNumber: 9, fullWeightLb: 610, netLb: 125 },
+    ]);
+    const banner = document.querySelector(".weigh-arrive") as HTMLElement;
+    expect(within(banner).getByText("$41.60")).toBeInTheDocument();
+    expect(within(banner).getByText("$40.60")).toBeInTheDocument();
+    expect(within(banner).getByText("$51.25")).toBeInTheDocument();
+    expect(within(banner).getByText("$133.45")).toBeInTheDocument();
   });
 });
