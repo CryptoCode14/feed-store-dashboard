@@ -79,11 +79,31 @@ export default function SettingsPanel() {
       setPriceError(feedNumber);
       return;
     }
+    if (value === 0 || raw.endsWith(".")) {
+      // Pass 34 (§49): "0." is half-typed, not a price. parseFloat
+      // reads it as 0, so before this guard the keystroke that starts
+      // "0.45" committed $0.00 — the stored price was gone, the input
+      // snapped back to 0.00 on blur, and the feed rang up free until
+      // someone noticed. A $0 price is never a real price (feed is
+      // never free), so 0 is half-typed like empty: leave the stored
+      // price alone, no error. Same for a trailing dot ("1." while
+      // aiming for "1.25"): the number is not finished yet. A
+      // deliberate $0.00 cannot be stored — that is the trade, and
+      // there is no feed that sells for free.
+      setPriceError((prev) => (prev === feedNumber ? null : prev));
+      return;
+    }
     setPriceError((prev) => (prev === feedNumber ? null : prev));
     updateFeedPrice(feedNumber, value);
   };
 
   const handlePriceBlur = (feedNumber: number) => {
+    // Pass 34 (§49): the error clears with the draft. Before this,
+    // typing -1 then blurring left the input showing the stored price
+    // (0.28) with the red "cannot be below $0.00" still sitting under
+    // it — a stale error on a valid field. Once the draft is gone the
+    // error has nothing to explain anymore.
+    setPriceError((prev) => (prev === feedNumber ? null : prev));
     setPriceDrafts((prev) => {
       const next = { ...prev };
       delete next[feedNumber];
