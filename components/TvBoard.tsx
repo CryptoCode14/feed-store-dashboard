@@ -357,11 +357,19 @@ export default function TvBoard() {
                     </span>
                   )}
                   {o.delivery && (
-                    <span className="tag tag-delivery flex items-center gap-2 shrink-0" style={{ fontSize: tagSize, padding: "6px 14px" }}>
+                    <span className="tag tag-delivery flex items-center gap-2 shrink-0" style={{ fontSize: tagSize, padding: "6px 14px", ...(isNextUp ? { background: "var(--color-bone)", color: "var(--color-brass)" } : {}) }}>
                       <Truck size={16} strokeWidth={2} />
                       DELIVERY
                     </span>
                   )}
+                  {/* Pass 69 (§84): on a NEXT UP ticket the brass pill
+                      is 1.27:1 against the maroon — the shape melts in
+                      and only the white letters carry the delivery
+                      fact (probe69 close-up). The tag inverts like
+                      the NEXT UP pill: bone background (7.98:1 shape
+                      separation from maroon), brass text (6.3:1 on
+                      bone), so the delivery signal pops the same way.
+                      Size and wording unchanged — no lock touched. */}
                   {/* Pass 19 (§34): no MISSED pill here. The ticket
                       already says MISSED once, as the bottom-right status
                       word, on top of the wash tint and the maroon wait

@@ -331,6 +331,48 @@ describe("TvBoard new-order flash", () => {
     expect(patel!.style.backgroundColor).toBe("var(--color-nextup-bg)");
   });
 
+  it("Pass 69: a NEXT UP delivery inverts the DELIVERY tag to bone-on-maroon; other deliveries keep the brass pill", () => {
+    // §83.5, photographed in probe69: on a solid-maroon NEXT UP
+    // ticket the brass pill is 1.27:1 against the maroon — the shape
+    // melts in and only the white letters carry the delivery fact,
+    // while the bone NEXT UP pill next to it pops. The tag inverts
+    // like the NEXT UP pill: bone background (7.98:1 shape
+    // separation from maroon), brass text (6.3:1 on bone). Tag size
+    // and wording are unchanged — no lock touched. Seed Garcia as
+    // the oldest open order so he is NEXT UP and a delivery.
+    const garciaNext = { ...INITIAL_ORDERS[1], ageMin: 40 };
+    const novak = { ...INITIAL_ORDERS[1], id: "ord-novak", customerNumber: 53, customerName: "K. Novak", status: "incoming" as const, delivery: true, ageMin: 12 };
+    localStorage.setItem(
+      LS_KEY,
+      JSON.stringify({
+        orders: INITIAL_ORDERS.map((o) => (o.id === "ord-17" ? garciaNext : o)).concat([novak]),
+        scheduled: [],
+        settings: DEFAULT_SETTINGS,
+        feeds: PLACEHOLDER_FEEDS,
+        lastDone: null,
+        lastDoneStatus: null,
+        notifications: [],
+      })
+    );
+    render(
+      <StoreProvider>
+        <Probe>
+          <TvBoard />
+        </Probe>
+      </StoreProvider>
+    );
+    const garcia = screen.getByText(/Garcia/).closest("article");
+    expect(garcia!.style.backgroundColor).toBe("var(--color-nextup-bg)");
+    const nextTag = within(garcia as HTMLElement).getByText("DELIVERY");
+    expect(nextTag.getAttribute("style")).toContain("var(--color-bone)");
+    expect(nextTag.getAttribute("style")).toContain("var(--color-brass)");
+    // Novak is a delivery but not NEXT UP: brass pill, white text.
+    const novakTicket = screen.getByText(/Novak/).closest("article");
+    expect(novakTicket!.style.backgroundColor).toBe("var(--color-delivery-wash)");
+    const plainTag = within(novakTicket as HTMLElement).getByText("DELIVERY");
+    expect(plainTag.getAttribute("style") ?? "").not.toContain("var(--color-bone)");
+  });
+
   it("Done column spans the full grid height, summary follows the list with a today-by-feed ledger, amount on every done entry", () => {
     // Pass 11 (§24, defect 2): the Done column was a short stub ending
     // halfway down the board while the grid ran to ~850px — a ragged
