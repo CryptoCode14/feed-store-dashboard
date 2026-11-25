@@ -1762,3 +1762,5 @@ Job 1 — audit README.md end to end against the shipped code (Pass 43 audited D
 ### 62.5 Open items carried forward, unchanged
 
 - Real feed list, Pi sync, BotFather token, frozen-tab catch-up semantics unmeasured (§55.3). The `/done` board update still waits on the Supabase sync. Nothing new needs Westin's call. README.md now matches the shipped code at the Pass 47 tree.
+
+- PUSHED TO MAIN: save point at this pass. dashboard-v2 `4ad99a2` ("Pass 47: README audit vs shipped code + fresh-eyes sweep, no defects"), merged to main as `ba16b1b` ("Merge dashboard-v2 into main (save point, Pass 47)"), pushed 2026-11-25 ~14:05 UTC via gh HTTPS as CryptoCode14. Verified on origin: main `ba16b1b`, dashboard-v2 `4ad99a2`. Work continues on dashboard-v2; push again at the next green checkpoint.
