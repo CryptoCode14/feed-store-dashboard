@@ -2475,3 +2475,43 @@ Re-read `pi/local_api.py`, `telegram/parser.py`, `telegram/bot.py`, `pi/kiosk.sh
 
 
 - PUSHED TO MAIN: save point at this pass. dashboard-v2 `532048c` ("Pass 60: Pi + Telegram re-review — fix /api/capture asking the slot question before the ambiguity flag (4 regression tests); differential parser test 30/30; fresh-eyes sweep clean"), merged to main as `62b8be6` ("Merge dashboard-v2 into main (save point, Pass 60)"), pushed 2026-11-25 ~16:51 UTC via gh HTTPS as CryptoCode14. Verified on origin: main `62b8be6`, dashboard-v2 `532048c`. The push carries the §75 record, the Pi API ambiguity-first fix with 4 regression tests, and the previously uncommitted §74.1 RESOLVED paragraph (clean-room verification of main cf13340). Work continues on dashboard-v2; push again at the next green checkpoint. The :4173 server is the plain `python3 -m http.server 4173 -d out` (PID 1793), still alive at pass end, serving the rebuilt `out/`.
+
+## 76. Pass 61 — Telegram bot multi-turn flow test coverage + fresh-eyes sweep (2026-11-25, overnight)
+
+### 76.1 Job 1 — `run_parse_flow` test coverage: 1 real defect found and fixed (§76.1.1)
+
+New file `tests/test_bot_flow.py`: 14 tests driving `run_parse_flow` directly with minimal fakes (a `_FakeUpdate` carrying a `reply_text` recorder and a `_FakeContext` carrying `user_data`, the same shape `test_parser.py` already uses for its `TestAmbiguousFlow`), no token, no Telegram network, no services started. Scale via `SIMULATED_WEIGHT`, DB a temp file per test. Coverage: ambiguous-first word/digit answers, missing-customer (bare number + fresh statement), missing-feed (bare number + ambiguous feed), missing-action (garbage re-ask, then tare/full complete), the `/cancel` dismiss path (clears pending, nothing sent; nothing-pending says so), and merge semantics (a new explicit feed overwrites the pending feed, an omitted feed is kept).
+
+**Defect fixed — word answers to the ambiguity question looped forever (§76.1.1).** `"customer sixteen"` → `"Did you say sixteen or sixty?"` → answering `"sixty"` (or `"sixteen"`) re-asked forever; only digits `"60"`/`"16"` resolved. Two causes, both in `telegram/bot.py` `run_parse_flow`: (a) step 1 checked `parse_command(text).get("ambiguous")` BEFORE `_number_from_text`, and `parse_command` flags the bare word `"sixty"` ambiguous again (the parser's bare-answer rule); (b) even after a choice was applied, step 2 re-parsed the same message and re-flagged the word. Reproduced with a scratch probe before fixing (word answers looped, digits resolved). This bites hardest on the bot's voice path: `handle_voice` transcribes speech, so a spoken answer arrives as the WORD `"sixty"`, never digits — a voice user could never answer the bot's own question. Fix: check the numeric choice first (accept iff it is one of the pending `ambiguous_options`, else re-ask) and skip step 2 with a `just_resolved` flag. Wrong numbers (`"17"`), compounds (`"sixty seven"` = 67, not an option), and garbage (`"banana"`) still re-ask, never taken. Front parity: no equivalent loop on the front — `VoiceEntry` resolves ambiguity by tap (the choice is a digit string via `parseInt`), not by typed word. GLM 5.3 review (one short prompt): ordering sound; caveat was that `_number_from_text("sixty seven")` returning 60 would wrongly accept — checked, it sums to 67, and the re-ask test for `"sixty seven"` passes, so the hole does not exist; options and choice are both ints, digit tests pass.
+
+**Verified by probe and locked by tests (bot-side contract; front parity holds).** A fresh `"customer 16"` does NOT clobber a pending order's feed 7 — the merge fills, never wipes, the Pass 50 front fix's bot equivalent in the merge loop. Bare `"16"` answers `"Which customer?"` and completes (Net 130 lb); bare `"7"` answers `"Which feed?"`; a garbage action answer re-asks `"Tare or full weight?"`; an ambiguous feed resolves then rejects (`"Feed 60 is not on the list"` — every ambiguous feed option is outside the known feeds 7–11, so resolution-then-reject is the correct path); `/cancel` is the bot's dismiss path (clears pending/awaiting, nothing saved; after cancel a bare `"16"` starts fresh with `"Which customer?"` instead of completing the cancelled order).
+
+### 76.2 Job 2 — fresh-eyes sweep: 7 standard shots, stamp 202611251653, read by eye
+
+- `tv-202611251653.png` (1920x1080), `front-202611251653.png` (1180x820), `front-weigh-202611251653.png` (1180x820), `phone-202611251653.png` (390x844), `front-weighins-202611251653.png` (1180x820), `front-settings-202611251653.png` (1180x820), `phone-past-202611251653.png` (390x844). Pixel sizes verified with `file` before reading. Shot files KEPT.
+- TV: clean. 5 tickets + Done column, counts (TO PULL 5, NEW 1, READY 1, ON THE SCALE 1, MISSED 1, DONE 2), Done ledger ($50.40, $36.90, 2 done · $87.30 rung up, per-feed Barley 180 lbs · $50.40 / Layer Pellets 90 lbs · $36.90), footer "(970) 874-7689 · 551 W 5th St, Delta, CO · © 2026 West Slope Farm & Ranch Delta · Developed by Kropf Technologies". No left borders, no top rules. The white gap below "All caught up for now" is the ruled-out §28 nit.
+- Front: clean. Form fits at 820/820 with Send order visible; rail shows top 3; footer correct with Privacy link.
+- Front-weigh: banner is three zones, per-feed pounds and dollars exact (Cracked Corn 130 lbs $41.60, Barley 145 lbs $40.60, Layer Pellets 125 lbs $51.25, RING UP $133.45 = sum, verified by eye). Weigh-ins badge 1.
+- Phone: summary (5 TO PULL, 2 DONE, oldest 31 min), waiting list with per-feed amounts and Mark done buttons. Customer 16's card starts below the fold — normal scroll, not missing.
+- Front-weighins: summary strip (1 weighed today, 3 feed lines, $133.45), Customer 16 with Full/Net per feed and "Tare (empty barrel): 210 lbs", "Weighed earlier" (S. Patel #19), "Still waiting (3)". Counts reconcile: 1 today + 1 earlier + 3 waiting = 5 open.
+- Front-settings: summary chips, This device role picker, Tuesday deliveries, Feed list and prices — all clean, no AI tells.
+- Phone-past: "2 done · $87.30 rung up", per-feed ledger, both done entries with Bring back.
+- No app defects found in the sweep; no front code changed this pass. The only code change is the bot.py ambiguity fix (§76.1.1) plus the new test file.
+
+### 76.3 Gates (dashboard-v2, all green)
+
+| Gate | Result |
+|---|---|
+| Build (routes /, /_not-found, /privacy) | pass, First Load 151 kB |
+| vitest (10 files) | 171/171 |
+| tsc | exit 0 |
+| voice-parser (`node --test`) | 18/18 |
+| Python (`unittest discover -s tests`) | 60/60 (46 + 14 new, §76.1.1) |
+| Playwright | 19/19 (55.3s) |
+
+`:4173` verified 200 before shooting (plain `python3 -m http.server 4173 -d out`, PID 1793, still alive from Pass 60, serving the rebuilt `out/`). Rebuild was fresh (`npm run build`, routes /, /_not-found, /privacy, First Load 151 kB). Scratch probe script (`/tmp/probe61.py`, never in the repo) deleted before committing; shots kept.
+
+### 76.4 Open items carried forward, unchanged
+
+- §67.4 pending-line question, §66.2 residual risk, §67.3 strip limit, §68.6 banner priority, §55.3 frozen-tab catch-up, `reloadOnOnline`/precache `/` rejections, §47 closure: all unchanged, none touched.
+- Remaining nits (recorded, not blocking): front rail under a MISSED status still says "waiting 22 min" (§66.7); 5-line form boundary (§46 ruling); Done-column empty bottom at 0 done (§29 ruling); ~230px white paper on a 5-order queue (§28 lock).

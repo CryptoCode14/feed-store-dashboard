@@ -1,0 +1,248 @@
+"""Multi-turn run_parse_flow tests for the Telegram bot (stdlib only —
+no token, no Telegram network, no services started).
+
+Run:  .venv/bin/python -m unittest discover -s tests -v
+Covers the turn-by-turn flow in telegram/bot.py run_parse_flow, which the
+parser tests (test_parser.py) and the Pi API tests (test_local_api.py) do
+not reach: the bot keeps the partial order in context.user_data["pending"]
+and the pending question in ["awaiting"], so each message either completes
+the order, answers the pending question, or starts a new one.
+
+The flow is driven directly with minimal fakes (a _FakeUpdate carrying a
+reply_text recorder and a _FakeContext carrying user_data), the same shape
+test_parser.py already uses for its TestAmbiguousFlow. The scale is the
+SIMULATED_WEIGHT env var; the DB is a temp file per test.
+"""
+
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO / "telegram"))
+
+import bot as bot_module  # noqa: E402
+
+
+class _FakeMessage:
+    def __init__(self):
+        self.replies = []
+        self.text = ""
+
+    async def reply_text(self, text):
+        self.replies.append(text)
+
+
+class _FakeUpdate:
+    def __init__(self, text):
+        self.message = _FakeMessage()
+        self.message.text = text
+        self.effective_chat = type("C", (), {"id": 1})()
+
+
+class _FakeContext:
+    def __init__(self):
+        self.user_data = {}
+        self.bot_data = {"allowed_ids": None}
+        self.args = []
+
+
+class TestBotParseFlow(unittest.IsolatedAsyncioTestCase):
+    """run_parse_flow, turn by turn."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        os.environ["FEEDSTORE_DB"] = str(Path(self.tmp.name) / "flow.db")
+        os.environ["SIMULATED_WEIGHT"] = "340"
+        self.bot = bot_module
+        self.bot.init_db(os.environ["FEEDSTORE_DB"])
+
+    def tearDown(self):
+        self.tmp.cleanup()
+        os.environ.pop("FEEDSTORE_DB", None)
+        os.environ.pop("SIMULATED_WEIGHT", None)
+
+    async def _send(self, ctx, text):
+        upd = _FakeUpdate(text)
+        await self.bot.run_parse_flow(upd, ctx, text)
+        return upd.message.replies
+
+    def _set_weight(self, weight):
+        os.environ["SIMULATED_WEIGHT"] = str(weight)
+
+    async def _save_tare(self, ctx, customer=16, weight=210):
+        self._set_weight(weight)
+        replies = await self._send(ctx, f"{customer} 7 tare")
+        self.assertTrue(
+            any(f"Tare saved for Customer {customer}" in r for r in replies),
+            f"tare setup failed: {replies}",
+        )
+        self._set_weight(340)
+
+    # --- Ambiguous first: word answers must resolve, not loop (§76.1.1) ---
+
+    async def test_word_sixty_resolves_to_customer_60(self):
+        ctx = _FakeContext()
+        replies = await self._send(ctx, "customer sixteen")
+        self.assertTrue(any("sixteen or sixty" in r for r in replies))
+        # The word answer, not just the digits: a voice transcript says
+        # "sixty", and the bot must take it as 60 and move on.
+        replies = await self._send(ctx, "sixty")
+        self.assertFalse(any("sixteen or sixty" in r for r in replies))
+        self.assertTrue(any("Tare or full weight?" in r for r in replies))
+        replies = await self._send(ctx, "tare")
+        self.assertTrue(any("Tare saved for Customer 60" in r for r in replies))
+
+    async def test_word_sixteen_resolves_to_customer_16(self):
+        ctx = _FakeContext()
+        await self._send(ctx, "customer sixteen")
+        replies = await self._send(ctx, "sixteen")
+        self.assertFalse(any("sixteen or sixty" in r for r in replies))
+        self.assertTrue(any("Tare or full weight?" in r for r in replies))
+        replies = await self._send(ctx, "tare")
+        self.assertTrue(any("Tare saved for Customer 16" in r for r in replies))
+
+    async def test_digit_sixty_still_resolves(self):
+        ctx = _FakeContext()
+        await self._send(ctx, "customer sixteen")
+        replies = await self._send(ctx, "60")
+        self.assertTrue(any("Tare or full weight?" in r for r in replies))
+        replies = await self._send(ctx, "tare")
+        self.assertTrue(any("Tare saved for Customer 60" in r for r in replies))
+
+    async def test_wrong_number_and_garbage_are_reasked_not_taken(self):
+        ctx = _FakeContext()
+        await self._send(ctx, "customer sixteen feed 7 capture")
+        replies = await self._send(ctx, "17")
+        self.assertTrue(any("sixteen or sixty" in r for r in replies))
+        self.assertEqual(ctx.user_data.get("awaiting"), "ambiguous")
+        replies = await self._send(ctx, "sixty seven")
+        self.assertTrue(any("sixteen or sixty" in r for r in replies))
+        self.assertEqual(ctx.user_data.get("awaiting"), "ambiguous")
+        replies = await self._send(ctx, "banana")
+        self.assertTrue(any("sixteen or sixty" in r for r in replies))
+        self.assertEqual(ctx.user_data.get("awaiting"), "ambiguous")
+
+    # --- Missing customer ---
+
+    async def test_missing_customer_bare_number_completes(self):
+        ctx = _FakeContext()
+        await self._save_tare(ctx)
+        replies = await self._send(ctx, "feed 7 capture")
+        self.assertTrue(any("Which customer?" in r for r in replies))
+        replies = await self._send(ctx, "16")
+        self.assertTrue(any("Net 130 lb" in r for r in replies))
+        self.assertTrue(any("Feed 7" in r for r in replies))
+        self.assertNotIn("pending", ctx.user_data)
+
+    async def test_fresh_customer_statement_keeps_pending_feed(self):
+        # Front parity (Pass 50): a fresh "customer 16" fills the missing
+        # slot, it does not clobber the pending order's feed.
+        ctx = _FakeContext()
+        await self._save_tare(ctx)
+        await self._send(ctx, "feed 7 capture")
+        replies = await self._send(ctx, "customer 16")
+        self.assertTrue(any("Feed 7" in r for r in replies))
+        self.assertTrue(any("Net 130 lb" in r for r in replies))
+        self.assertNotIn("pending", ctx.user_data)
+
+    async def test_word_answer_to_which_customer_routes_through_ambiguity(self):
+        ctx = _FakeContext()
+        await self._save_tare(ctx)
+        await self._send(ctx, "feed 7 capture")
+        replies = await self._send(ctx, "sixteen")
+        # The bare word is ambiguous, so the bot asks — it must not take
+        # the parser's first guess (16) silently.
+        self.assertTrue(any("sixteen or sixty" in r for r in replies))
+        replies = await self._send(ctx, "sixty")
+        # Customer 60 has no tare saved: the reply proves the choice
+        # (60), not the guess (16), is the customer on the order.
+        self.assertTrue(any("tare first" in r for r in replies))
+        self.assertNotIn("pending", ctx.user_data)
+
+    # --- Missing feed ---
+
+    async def test_missing_feed_bare_number_completes(self):
+        ctx = _FakeContext()
+        await self._save_tare(ctx)
+        replies = await self._send(ctx, "customer 16 capture")
+        self.assertTrue(any("Which feed?" in r for r in replies))
+        replies = await self._send(ctx, "7")
+        self.assertTrue(any("Net 130 lb" in r for r in replies))
+        self.assertTrue(any("Feed 7" in r for r in replies))
+        self.assertNotIn("pending", ctx.user_data)
+
+    async def test_ambiguous_feed_word_answer_resolves_then_rejects(self):
+        # Every ambiguous feed option (16/60, 17/70, ...) is outside the
+        # known feeds 7-11, so resolution ends in "not on the list" — the
+        # test proves the choice was applied (60, not the guess 16).
+        ctx = _FakeContext()
+        replies = await self._send(ctx, "customer 16 feed sixteen capture")
+        self.assertTrue(any("sixteen or sixty" in r for r in replies))
+        replies = await self._send(ctx, "sixty")
+        self.assertTrue(any("Feed 60 is not on the list" in r for r in replies))
+        self.assertNotIn("pending", ctx.user_data)
+        ctx = _FakeContext()
+        await self._send(ctx, "customer 16 feed sixteen capture")
+        replies = await self._send(ctx, "16")
+        self.assertTrue(any("Feed 16 is not on the list" in r for r in replies))
+
+    async def test_new_feed_value_overwrites_pending_feed(self):
+        # Merge rule: a NEW explicit value fills the pending order — so a
+        # restated feed replaces the old one, while a statement that
+        # omits the feed (test_fresh_customer_statement_...) keeps it.
+        ctx = _FakeContext()
+        await self._save_tare(ctx)
+        await self._send(ctx, "feed 7 capture")
+        replies = await self._send(ctx, "customer 16 feed 8 capture")
+        self.assertTrue(any("Feed 8" in r for r in replies))
+        self.assertTrue(any("Net 130 lb" in r for r in replies))
+
+    # --- Missing action ---
+
+    async def test_missing_action_garbage_reasks_then_tare_completes(self):
+        ctx = _FakeContext()
+        replies = await self._send(ctx, "16 7")
+        self.assertTrue(any("Tare or full weight?" in r for r in replies))
+        replies = await self._send(ctx, "banana")
+        self.assertTrue(any("Tare or full weight?" in r for r in replies))
+        self.assertEqual(ctx.user_data.get("awaiting"), "action")
+        replies = await self._send(ctx, "tare")
+        self.assertTrue(any("Tare saved for Customer 16" in r for r in replies))
+        self.assertNotIn("pending", ctx.user_data)
+
+    async def test_missing_action_full_completes_capture(self):
+        ctx = _FakeContext()
+        await self._save_tare(ctx)
+        await self._send(ctx, "16 7")
+        replies = await self._send(ctx, "full")
+        self.assertTrue(any("Net 130 lb" in r for r in replies))
+        self.assertNotIn("pending", ctx.user_data)
+
+    # --- Reject / dismiss: /cancel is the bot's dismiss path ---
+
+    async def test_cancel_clears_pending_and_nothing_is_sent(self):
+        ctx = _FakeContext()
+        await self._send(ctx, "feed 7 capture")
+        self.assertIn("pending", ctx.user_data)
+        upd = _FakeUpdate("/cancel")
+        await self.bot.cancel_cmd(upd, ctx)
+        self.assertNotIn("pending", ctx.user_data)
+        self.assertNotIn("awaiting", ctx.user_data)
+        self.assertTrue(any("Cancelled" in r for r in upd.message.replies))
+        # After cancel the next message starts fresh: a bare "16" asks
+        # "Which customer?" instead of completing the cancelled order.
+        replies = await self._send(ctx, "16")
+        self.assertTrue(any("Which customer?" in r for r in replies))
+
+    async def test_cancel_with_nothing_pending_says_so(self):
+        ctx = _FakeContext()
+        upd = _FakeUpdate("/cancel")
+        await self.bot.cancel_cmd(upd, ctx)
+        self.assertTrue(any("Nothing to cancel" in r for r in upd.message.replies))
+
+
+if __name__ == "__main__":
+    unittest.main()

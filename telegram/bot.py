@@ -311,26 +311,20 @@ async def run_parse_flow(update: Update, context: ContextTypes.DEFAULT_TYPE, tex
     user_data = context.user_data
     pending: dict = user_data.get("pending") or {}
     awaiting = user_data.get("awaiting")
+    just_resolved = False
 
     # 1. Waiting on an ambiguous choice ("sixteen or sixty?") — the reply
-    #    IS the choice. Apply it to the field it came from. Answering with
-    #    the word again ("sixteen") does not disambiguate — ask again.
+    #    IS the choice. Apply it to the field it came from. The numeric
+    #    choice is checked FIRST: a spoken answer arrives as the word
+    #    ("sixty"), and parse_command flags that bare word ambiguous
+    #    again — checking the flag first looped forever on word answers
+    #    (only digits resolved), and step 2 re-flagged the same word even
+    #    after the choice was applied. A word that is not one of the two
+    #    on offer ("seventeen", "sixty seven", "banana") is re-asked.
     if awaiting == "ambiguous" and pending.get("ambiguous_field"):
-        if parse_command(text).get("ambiguous"):
-            await update.message.reply_text(
-                pending.get("ambiguous") or "Did you say sixteen or sixty?"
-            )
-            return
         choice = _number_from_text(text)
-        if choice is None:
-            await update.message.reply_text(
-                pending.get("ambiguous") or "Did you say sixteen or sixty?"
-            )
-            return
-        # The choice must be one of the two numbers on offer — any other
-        # number ("17" to "sixteen or sixty?") is re-asked, never taken.
         options = pending.get("ambiguous_options")
-        if options is not None and choice not in options:
+        if choice is None or (options is not None and choice not in options):
             await update.message.reply_text(
                 pending.get("ambiguous") or "Did you say sixteen or sixty?"
             )
@@ -341,6 +335,7 @@ async def run_parse_flow(update: Update, context: ContextTypes.DEFAULT_TYPE, tex
         pending.pop("ambiguous_options", None)
         user_data.pop("awaiting", None)
         awaiting = None
+        just_resolved = True
         # Fall through with the resolved pending order.
         parsed = {
             "customer_number": pending.get("customer_number"),
@@ -392,7 +387,7 @@ async def run_parse_flow(update: Update, context: ContextTypes.DEFAULT_TYPE, tex
     #    parse of this message is what can be ambiguous; a choice just
     #    resolved above has no "ambiguous" key, so it sails through.
     fresh = parse_command(text) if awaiting != "ambiguous" else parsed
-    if awaiting is None and fresh.get("ambiguous"):
+    if awaiting is None and not just_resolved and fresh.get("ambiguous"):
         pending["ambiguous"] = fresh["ambiguous"]
         pending["ambiguous_field"] = fresh.get("ambiguous_field") or "customer"
         pending["ambiguous_options"] = fresh.get("ambiguous_options")
