@@ -156,8 +156,13 @@ body {
   animation: ticketEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-/* --- weigh banner arrival: 3s gold edge pulse, then solid (DESIGN.md §2) --- */
-
+/* --- weigh banner arrival: 3s gold edge pulse, then solid (DESIGN.md §2) ---
+   Pass 35 (§50): the pulse class is .weigh-pulse-live, NOT .weigh-arrive.
+   .weigh-arrive is the banner's permanent identity class (tests select
+   banners by it); the animation used to live on it, so it ran on every
+   mount — including banners restored from localStorage on load, where it
+   falsely said "just landed". Only a notification that arrived live
+   after hydration carries .weigh-pulse-live, for exactly 3s. */
 @keyframes weighPulse {
   0% {
     box-shadow: 0 0 0 0 rgba(217, 164, 65, 0.55);
@@ -167,7 +172,7 @@ body {
   }
 }
 
-.weigh-arrive {
+.weigh-arrive.weigh-pulse-live {
   animation: weighPulse 3s ease-out 1;
 }
 

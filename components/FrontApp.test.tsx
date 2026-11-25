@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, act, within } from "@testing-library/react";
 import FrontApp from "./FrontApp";
-import { StoreProvider, useStore, type Store } from "../lib/store";
-import { PLACEHOLDER_FEEDS } from "../lib/data";
+import { StoreProvider, useStore, LS_KEY, type Store } from "../lib/store";
+import { DEFAULT_SETTINGS, PLACEHOLDER_FEEDS } from "../lib/data";
 
 let captured: Store | null = null;
 function Probe({ children }: { children: React.ReactNode }) {
@@ -84,6 +84,69 @@ describe("Weigh banner: per-feed pounds and dollars, never a summed poundage (DE
     expect(perFeed.style.flexDirection).toBe("column");
     const row = screen.getByTestId("weigh-row");
     expect(row.style.justifyContent).toBe("center");
+  });
+});
+
+describe("Pass 35 (§50): the weigh pulse fires only for live arrivals", () => {
+  it("a weigh-in restored from a previous session shows its banner but never pulses", () => {
+    // The pulse used to live on .weigh-arrive itself, so it ran on
+    // every mount — including banners restored from localStorage on
+    // load, where it falsely said "just landed". The chime already
+    // refused to fire on load; the pulse told the opposite story.
+    // .weigh-arrive is the banner's permanent identity class; the
+    // pulse is the separate .weigh-pulse-live, added only for live
+    // arrivals. Probe35 proved the load case in a real browser: the
+    // seeded stack pulsed on load (both banners, weighPulse running).
+    localStorage.setItem(
+      LS_KEY,
+      JSON.stringify({
+        scheduled: [],
+        settings: DEFAULT_SETTINGS,
+        feeds: PLACEHOLDER_FEEDS,
+        lastDone: null,
+        lastDoneStatus: null,
+        notifications: [
+          {
+            id: "notif-old",
+            customerNumber: 22,
+            lines: [{ feedNumber: 7, fullWeightLb: 390, netLb: 180 }],
+            receivedAt: Date.now(),
+          },
+        ],
+      })
+    );
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <StoreProvider>
+        <Probe>{children}</Probe>
+      </StoreProvider>
+    );
+    render(<FrontApp />, { wrapper });
+    expect(screen.getByText("WEIGH-IN READY")).toBeInTheDocument();
+    expect(document.querySelectorAll(".weigh-arrive")).toHaveLength(1);
+    expect(document.querySelectorAll(".weigh-pulse-live")).toHaveLength(0);
+  });
+
+  it("a live weigh-in pulses for 3s, then the pulse clears while the banner stays", () => {
+    // Per-id timers, same shape as the TV's flashIds: after 3s (the
+    // animation length) the id leaves the live set, so a later remount
+    // (tab switch) never re-pulses an old banner.
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <StoreProvider>
+        <Probe>{children}</Probe>
+      </StoreProvider>
+    );
+    render(<FrontApp />, { wrapper });
+    act(() =>
+      captured!.receiveWeighResult(22, [{ feedNumber: 7, fullWeightLb: 390, netLb: 180 }])
+    );
+    expect(document.querySelectorAll(".weigh-arrive")).toHaveLength(1);
+    expect(document.querySelectorAll(".weigh-pulse-live")).toHaveLength(1);
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(document.querySelectorAll(".weigh-pulse-live")).toHaveLength(0);
+    expect(document.querySelectorAll(".weigh-arrive")).toHaveLength(1);
+    expect(screen.getByText("WEIGH-IN READY")).toBeInTheDocument();
   });
 });
 
