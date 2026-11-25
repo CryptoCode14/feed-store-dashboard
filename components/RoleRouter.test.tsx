@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, fireEvent } from "@testing-library/react";
 import Home from "../app/page";
 import { StoreProvider } from "../lib/store";
 
@@ -43,5 +43,27 @@ describe("?role= deep links (DESIGN.md §39)", () => {
     mockRole.value = "tablet";
     renderHome();
     expect(screen.getByText("Talk to take an order")).toBeInTheDocument();
+  });
+});
+
+describe("role switch: the saved notice survives the switch (Pass 27, §42)", () => {
+  it("shows 'Saved — this device is now the TV board.' on the TV screen after the two-tap switch", () => {
+    // The notice used to live in SettingsPanel state. Switching the
+    // role unmounts that panel in the same commit, so the message
+    // could never paint — the unit test in FrontApp.test.tsx proved
+    // it in isolation (panel stays mounted there) while the real app
+    // never showed it. This test renders through the router, so the
+    // panel really unmounts and the notice must still be visible.
+    mockRole.value = "front";
+    renderHome();
+    fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
+    fireEvent.click(screen.getByRole("button", { name: /TV board/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Tap again to confirm/i }));
+    // The new screen is up (TV board), and the notice is on it. The
+    // notice text itself is the assertion — getByRole("status") would
+    // match the TV's own status regions too (Online indicator, header
+    // strip), so it cannot single the toast out.
+    expect(screen.getByText("ORDERS TODAY")).toBeInTheDocument();
+    expect(screen.getByText(/Saved — this device is now the TV board\./)).toBeInTheDocument();
   });
 });

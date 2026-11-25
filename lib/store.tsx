@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   DEFAULT_SETTINGS,
   INITIAL_ORDERS,
@@ -47,6 +47,16 @@ export interface Store {
   cancelScheduled: (id: string) => void;
   lastDoneStatus: Order["status"] | null;
   updateSettings: (patch: Partial<Settings>) => void;
+  /** Ephemeral role-switch notice ("Saved — this device is now the …").
+   * It lives here, not in SettingsPanel: switching the role unmounts
+   * the panel in the same commit, so panel-local state could never
+   * paint (Pass 27, §42 — the dead-feedback class of the Pass 24
+   * flash). The role router (app/page.tsx) renders it as a toast on
+   * whichever screen the device becomes, and clears it after 2s.
+   * Deliberately NOT persisted: a transient confirmation, not state. */
+  roleNotice: string | null;
+  /** Sets (or clears, with null) the role-switch notice. */
+  setRoleNotice: (msg: string | null) => void;
   updateFeedPrice: (feedNumber: number, pricePerLb: number) => void;
   feeds: { feedNumber: number; feedName: string; pricePerLb: number }[];
   notifications: WeighNotification[];
@@ -90,6 +100,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   // while receivedAt is after this. Default 0: notifications saved before
   // this field existed count as unread until the tab is opened once.
   const [lastWeighInsReadAt, setLastWeighInsReadAt] = useState(0);
+  // Role-switch notice (see the Store interface note): ephemeral,
+  // never persisted — the persistence effect below only writes the
+  // listed fields, so this one stays in memory by construction.
+  const [roleNotice, setRoleNoticeState] = useState<string | null>(null);
+  const setRoleNotice = useCallback((msg: string | null) => setRoleNoticeState(msg), []);
   const lastDoneRef = useRef<Order | null>(null);
   const lastDoneStatusRef = useRef<Order["status"] | null>(null);
   // Latest orders, for handlers captured before a re-render: looking the
@@ -136,6 +151,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       settings,
       hydrated,
       feeds,
+      roleNotice,
+      setRoleNotice,
       lastDone,
       lastDoneStatus,
       notifications,
@@ -263,7 +280,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       dismissNotification: (id) =>
         setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, dismissed: true } : n))),
     }),
-    [orders, scheduled, settings, hydrated, feeds, lastDone, lastDoneStatus, notifications, lastWeighInsReadAt]
+    [orders, scheduled, settings, hydrated, feeds, lastDone, lastDoneStatus, notifications, lastWeighInsReadAt, roleNotice, setRoleNotice]
   );
 
   useEffect(() => {

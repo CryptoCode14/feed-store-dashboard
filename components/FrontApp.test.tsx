@@ -205,15 +205,29 @@ describe("Settings: negative prices never save", () => {
 
 describe("Settings: role change needs two taps", () => {
   it("arms on the first tap and only switches on the second", () => {
-    renderApp();
+    // Pass 27 (§42): the "Saved — …" notice is emitted to the store
+    // (captured.roleNotice), not rendered by this panel — the panel
+    // unmounts on the switch in the real app, so a panel-local message
+    // could never paint. Rendering the notice on the new screen is the
+    // role router's job, covered in RoleRouter.test.tsx and e2e.
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <StoreProvider>
+        <Probe>{children}</Probe>
+      </StoreProvider>
+    );
+    render(<FrontApp />, { wrapper });
     fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
     const tvButton = screen.getByRole("button", { name: /TV board/i });
     fireEvent.click(tvButton);
-    // First tap only arms: no saved message, button asks to confirm.
-    expect(screen.queryByText(/now the TV board/)).not.toBeInTheDocument();
+    // First tap only arms: no notice emitted, button asks to confirm.
+    expect(captured!.roleNotice).toBeNull();
     expect(screen.getByRole("button", { name: /Tap again to confirm/i })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Tap again to confirm/i }));
-    expect(screen.getByText(/now the TV board/)).toBeInTheDocument();
+    expect(captured!.settings.role).toBe("tv");
+    expect(captured!.roleNotice).toMatch(/now the TV board/);
+    // The panel itself renders no saved-message region at all — the
+    // notice is the router toast's job, not this panel's.
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
   it("disarms an unconfirmed role change after 10 seconds", () => {
@@ -334,19 +348,30 @@ describe("Pass 15 (§30): quantity first everywhere, earlier cards say each fact
   });
 });
 
-describe("Settings: saved message takes no space until it exists (Pass 15, §30)", () => {
-  it("renders no saved-message region at all until a save happens, then shows it", () => {
-    renderApp();
+describe("Settings: saved notice lives in the store, not the panel (Pass 27, §42)", () => {
+  it("renders no saved-message region in the panel at all; the switch emits the notice to the store", () => {
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <StoreProvider>
+        <Probe>{children}</Probe>
+      </StoreProvider>
+    );
+    render(<FrontApp />, { wrapper });
     fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
     // Pass 15: the message used to reserve a permanent 44px empty
     // slot — a ghost band above "This device" on every Settings
     // visit, the same class as the Pass 14 totals ghost line.
-    // Nothing renders until a save produces a message.
+    // Pass 27: the panel renders no saved region at all now, before
+    // or after a switch — the notice moved to the store, and the role
+    // router renders it as a toast on the screen the device becomes.
+    // A panel-local message could never paint: the switch unmounts
+    // the panel in the same commit, so the old test asserting the
+    // message here was proving the feedback in isolation while the
+    // real app never showed it (the Pass 24 flash trap).
     expect(screen.queryByRole("status")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /TV board/i }));
     fireEvent.click(screen.getByRole("button", { name: /Tap again to confirm/i }));
-    expect(screen.getByRole("status")).toBeInTheDocument();
-    expect(screen.getByText(/now the TV board/)).toBeInTheDocument();
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(captured!.roleNotice).toMatch(/now the TV board/);
   });
 });
 
