@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
 import { renderHook, act, type RenderHookResult } from "@testing-library/react";
 import { StoreProvider, useStore, LS_KEY, ROLE_KEY, type Store } from "./store";
-import { INITIAL_ORDERS } from "./data";
+import { INITIAL_ORDERS, orderCost, perFeedAmounts } from "./data";
 
 const wrapper = ({ children }: { children: React.ReactNode }) => <StoreProvider>{children}</StoreProvider>;
 
@@ -91,6 +91,109 @@ describe("receiveWeighResult: ordered lines survive, one order only", () => {
     expect(getStore().notifications).toHaveLength(1);
     expect(getStore().notifications[0].customerNumber).toBe(99);
     expect(getStore().unreadWeighCount).toBe(1);
+  });
+
+  // Pass 51 (§66, Westin's decision): a capture flips the order from
+  // ordered to captured lines — Garcia ordered 200 lbs Cracked Corn
+  // ($64.00), the back weighed 180 lbs, so the order now displays
+  // 180 lbs / $57.60 on every surface that reads displayLines, while
+  // the ordered lines survive untouched for the Weigh-ins comparison.
+  it("attaches captured lines: Garcia 200 lbs / $64.00 becomes 180 lbs / $57.60", () => {
+    const store = getStore();
+    act(() =>
+      store.receiveWeighResult(17, [{ feedNumber: 7, fullWeightLb: 390, netLb: 180 }])
+    );
+    const after = getStore().orders.find((o) => o.id === "ord-17")!;
+    expect(after.lines[0].qtyLb).toBe(200);
+    expect(after.capturedLines).toEqual([
+      { feedNumber: 7, feedName: "Cracked Corn", qtyLb: 180, pricePerLb: 0.32 },
+    ]);
+    expect(perFeedAmounts(after)).toEqual([{ feedName: "Cracked Corn", qtyLb: 180, amount: 57.6 }]);
+    expect(orderCost(after)).toBeCloseTo(57.6, 2);
+  });
+
+  // Pass 51 (§66): the match is feed-overlap first, most-recent
+  // second. Two open orders for one customer — the NEWER one is
+  // Cracked Corn, the OLDER one Barley — and the Barley capture must
+  // land on the older Barley order, not the most recent one.
+  it("a capture lands on the order whose feed was weighed, not just the most recent", () => {
+    const store = getStore();
+    act(() =>
+      store.addOrder({
+        id: "ord-42a",
+        customerNumber: 42,
+        customerName: "Customer 42",
+        lines: [{ feedNumber: 8, feedName: "Barley", qtyLb: 100, pricePerLb: 0.28 }],
+        status: "incoming",
+        delivery: false,
+        scheduled: false,
+        ageMin: 20,
+        acknowledged: true,
+      })
+    );
+    act(() =>
+      store.addOrder({
+        id: "ord-42b",
+        customerNumber: 42,
+        customerName: "Customer 42",
+        lines: [{ feedNumber: 7, feedName: "Cracked Corn", qtyLb: 200, pricePerLb: 0.32 }],
+        status: "incoming",
+        delivery: false,
+        scheduled: false,
+        ageMin: 2,
+        acknowledged: true,
+      })
+    );
+    act(() =>
+      store.receiveWeighResult(42, [{ feedNumber: 8, fullWeightLb: 300, netLb: 90 }])
+    );
+    const older = getStore().orders.find((o) => o.id === "ord-42a")!;
+    const newer = getStore().orders.find((o) => o.id === "ord-42b")!;
+    expect(older.capturedLines).toEqual([
+      { feedNumber: 8, feedName: "Barley", qtyLb: 90, pricePerLb: 0.28 },
+    ]);
+    expect(older.status).toBe("weighing");
+    expect(newer.capturedLines).toBeUndefined();
+    expect(newer.status).toBe("incoming");
+    expect(orderCost(older)).toBeCloseTo(25.2, 2);
+  });
+
+  // Pass 51 (§66): a second capture REPLACES the first — a re-weigh
+  // corrects the last weigh; merging would double-count the feed.
+  // Both notifications stay: the front record keeps every weigh.
+  it("a second capture for the same order replaces the captured lines", () => {
+    const store = getStore();
+    act(() =>
+      store.receiveWeighResult(17, [{ feedNumber: 7, fullWeightLb: 390, netLb: 180 }])
+    );
+    act(() =>
+      store.receiveWeighResult(17, [{ feedNumber: 7, fullWeightLb: 385, netLb: 175 }])
+    );
+    const after = getStore().orders.find((o) => o.id === "ord-17")!;
+    expect(after.capturedLines).toEqual([
+      { feedNumber: 7, feedName: "Cracked Corn", qtyLb: 175, pricePerLb: 0.32 },
+    ]);
+    expect(orderCost(after)).toBeCloseTo(56, 2);
+    expect(getStore().notifications).toHaveLength(2);
+  });
+
+  // Pass 51 (§66, GLM 5.3 dissent adopted): a feed weighed that is on
+  // NO open order for the customer attaches to NO order. The first
+  // version fell back to the most recent open order; GLM pointed out
+  // that puts a feed the customer never ordered onto a real order's
+  // ticket and ring-up. The capture is not lost — the notification
+  // is still recorded, and the front banner still rings it up.
+  it("a capture for a feed on no order attaches to no order", () => {
+    const store = getStore();
+    act(() =>
+      store.receiveWeighResult(17, [{ feedNumber: 10, fullWeightLb: 260, netLb: 50 }])
+    );
+    const after = getStore().orders.find((o) => o.id === "ord-17")!;
+    expect(after.capturedLines).toBeUndefined();
+    expect(after.status).toBe("incoming");
+    expect(orderCost(after)).toBeCloseTo(64, 2);
+    expect(getStore().notifications).toHaveLength(1);
+    expect(getStore().notifications[0].lines[0].netLb).toBe(50);
   });
 
   // Pass 38 (§53): the capture is the on-the-scale signal — an

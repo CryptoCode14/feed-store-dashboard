@@ -322,22 +322,29 @@ describe("Phone Past tab: Today so far summary (Pass 18, §33)", () => {
   });
 });
 
-describe("Phone shows the order, not the capture (Pass 32, §47)", () => {
-  it("a weighed order's card still shows ordered lines — no banner, no captured dollars", () => {
-    // Pass 32 probe: Garcia ordered 200 lbs Cracked Corn ($64.00) and
-    // the back weighed 180 lbs ($57.60). The front banner is the
-    // ring-up surface and says $57.60; the phone card is the pick
-    // ticket and must keep saying the ordered 200 lbs / $64.00.
-    // Ordered lines are NEVER replaced by captures (store rule), the
-    // notification is the record of truth for what was weighed, and
-    // the phone worker never rings up — so the phone carries no weigh
-    // banner at all (banners are front-only by design, §21.3). This
-    // locks the distinction so a future pass does not "fix" the card
-    // by swapping in the captured lines, which would also need the
-    // customerNumber match — a heuristic that can hit the wrong
-    // order when a customer has two open.
+describe("Phone shows the capture once weighed (Pass 51, §66 — Westin's decision, supersedes §47)", () => {
+  it("a weighed order's card shows the captured lines — 180 lbs · $57.60, not the ordered $64.00", () => {
+    // Pass 51: Westin decided the open §47 question — show what was
+    // ORDERED until the final weight comes in, then switch to what
+    // was actually WEIGHED, and the rung-up amount follows the
+    // captured amount. Garcia ordered 200 lbs Cracked Corn ($64.00)
+    // and the back weighed 180 lbs ($57.60): the phone card is no
+    // longer the ordered pick ticket once the capture lands. The old
+    // §47 test locked the opposite behavior; it is replaced here,
+    // not deleted silently — the decision changed, the test follows
+    // the decision. The card still carries no weigh banner: banners
+    // are front-only by design (§21.3).
     const weighed = INITIAL_ORDERS.map((o) =>
-      o.id === "ord-17" ? { ...o, status: "weighing" as const, netLb: 180, tareLb: 210, fullWeightLb: 390 } : o
+      o.id === "ord-17"
+        ? {
+            ...o,
+            status: "weighing" as const,
+            netLb: 180,
+            tareLb: 210,
+            fullWeightLb: 390,
+            capturedLines: [{ feedNumber: 7, feedName: "Cracked Corn", qtyLb: 180, pricePerLb: 0.32 }],
+          }
+        : o
     );
     localStorage.setItem(
       LS_KEY,
@@ -357,12 +364,41 @@ describe("Phone shows the order, not the capture (Pass 32, §47)", () => {
       </StoreProvider>
     );
     const card = screen.getByText("A. Garcia #17").closest("article")!;
-    expect(within(card).getByText(/200 lbs Cracked Corn · \$64\.00/)).toBeInTheDocument();
-    // The captured dollars appear nowhere on the phone: no banner,
-    // no per-feed capture line, no ring-up.
-    expect(screen.queryByText(/\$57\.60/)).toBeNull();
+    expect(within(card).getByText(/180 lbs Cracked Corn · \$57\.60/)).toBeInTheDocument();
+    expect(within(card).queryByText(/200 lbs Cracked Corn/)).toBeNull();
+    expect(screen.queryByText(/\$64\.00/)).toBeNull();
+    // Still no banner on the phone: no WEIGH-IN text anywhere.
     expect(screen.queryByText("WEIGH-IN READY")).toBeNull();
     expect(screen.queryByText(/Weigh-in/)).toBeNull();
+  });
+
+  it("an order with only a capture total (no captured lines) still shows the ordered lines", () => {
+    // Legacy shape: netLb without per-feed captured lines (old
+    // persisted state, or a totals-only seed). A total is not a
+    // per-feed split, so the card keeps the ordered lines — see the
+    // displayLines rule in lib/data.ts.
+    const legacy = INITIAL_ORDERS.map((o) =>
+      o.id === "ord-17" ? { ...o, status: "weighing" as const, netLb: 180, tareLb: 210, fullWeightLb: 390 } : o
+    );
+    localStorage.setItem(
+      LS_KEY,
+      JSON.stringify({
+        orders: legacy,
+        scheduled: [],
+        settings: DEFAULT_SETTINGS,
+        feeds: PLACEHOLDER_FEEDS,
+        lastDone: null,
+        lastDoneStatus: null,
+        notifications: [{ id: "test-garcia", customerNumber: 17, lines: [{ feedNumber: 7, fullWeightLb: 390, netLb: 180 }], receivedAt: Date.now() }],
+      })
+    );
+    render(
+      <StoreProvider>
+        <PhoneRemote />
+      </StoreProvider>
+    );
+    const card = screen.getByText("A. Garcia #17").closest("article")!;
+    expect(within(card).getByText(/200 lbs Cracked Corn · \$64\.00/)).toBeInTheDocument();
   });
 });
 
