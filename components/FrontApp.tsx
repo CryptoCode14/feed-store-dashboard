@@ -83,6 +83,14 @@ export default function FrontApp() {
 
   const [form, setForm] = useState({ customerNumber: "", customerName: "", delivery: false as boolean, lines: [{ feed: "", qty: "" }] });
   const [formError, setFormError] = useState<string | null>(null);
+  // Pass 30 (§45): a half-filled feed line used to send anyway — a feed
+  // with no weight sent "Cracked Corn 0 lbs", a weight with no feed was
+  // silently dropped, a negative weight sent "-50 lbs", and a customer
+  // number alone sent an order with no lines at all ("Order sent —
+  // Customer 42: ."), all with the green success message. A line that
+  // is entirely blank is ignored (it is the "add another" affordance);
+  // a half-filled line is an error that names its line.
+  const [lineError, setLineError] = useState<string | null>(null);
   const [sentCard, setSentCard] = useState<string | null>(null);
 
   const priceForFeed = (feedNumber: number): number => {
@@ -99,8 +107,37 @@ export default function FrontApp() {
       return;
     }
     setFormError(null);
-    const lines = form.lines
-      .filter((line) => line.feed !== "")
+    // Pass 30 (§45): validate the lines before anything sends. A line
+    // is complete only when it has a feed AND a weight over 0 lbs.
+    // Untouched lines are ignored; the first half-filled line stops
+    // the send with an error that names it, so the clerk fixes the
+    // line instead of the board getting a 0-lb, negative, or missing
+    // line. An order with no complete line does not send at all.
+    for (let i = 0; i < form.lines.length; i++) {
+      const line = form.lines[i];
+      const qty = parseFloat(line.qty);
+      const qtyTyped = !Number.isNaN(qty);
+      if (line.feed !== "") {
+        if (!qtyTyped || qty <= 0) {
+          setLineError(`Line ${i + 1}: ${feedName(parseInt(line.feed, 10))} needs a weight over 0 lbs.`);
+          return;
+        }
+      } else if (qtyTyped) {
+        if (qty > 0) {
+          setLineError(`Line ${i + 1}: pick a feed for the ${qty} lbs.`);
+        } else {
+          setLineError(`Line ${i + 1}: pick a feed, and enter a weight over 0 lbs.`);
+        }
+        return;
+      }
+    }
+    const complete = form.lines.filter((line) => line.feed !== "" && (parseFloat(line.qty) || 0) > 0);
+    if (complete.length === 0) {
+      setLineError("Add at least one feed with a weight.");
+      return;
+    }
+    setLineError(null);
+    const lines = complete
       .map((line) => {
         const feedNumber = parseInt(line.feed, 10);
         return { feedNumber, feedName: feedName(feedNumber), qtyLb: parseFloat(line.qty) || 0, pricePerLb: priceForFeed(feedNumber) };
@@ -229,7 +266,7 @@ export default function FrontApp() {
       onPointerDown={unlockChime}
       onKeyDown={unlockChime}
     >
-      <header style={{ padding: "10px 24px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "16px", background: "var(--color-paper)" }}>
+      <header style={{ padding: "8px 24px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "16px", background: "var(--color-paper)" }}>
         <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
           <img src="/brand-logo.png" alt="West Slope Farm & Ranch" style={{ height: 44, width: "auto", display: "block" }} />
           <span className="tag" style={{ background: "var(--color-maroon)", color: "var(--color-white)", fontSize: "13px", padding: "4px 12px" }}>FRONT COUNTER</span>
@@ -357,7 +394,7 @@ export default function FrontApp() {
         </div>
       )}
 
-      <main className="max-w-[1180px] mx-auto" style={{ padding: 12 }}>
+      <main className="max-w-[1180px] mx-auto" style={{ padding: "8px 12px 12px" }}>
         {/* Pass 26 (§41): the tab row is position:sticky, top 0. It used
             to be in-flow below the banners, and that broke the Pass 25
             remembered-offset fix on a long list: to tap a tab from the
@@ -373,7 +410,7 @@ export default function FrontApp() {
             so nothing is overlaid. Opaque paper background so list text
             never shows through while it is stuck; at rest it sits on the
             same paper, so it looks unchanged. */}
-        <nav className="seg" aria-label="Front counter sections" style={{ display: "flex", gap: 4, flexWrap: "wrap", background: "var(--color-paper)", border: "none", padding: 0, marginBottom: 12, position: "sticky", top: 0, zIndex: 10 }}>
+        <nav className="seg" aria-label="Front counter sections" style={{ display: "flex", gap: 4, flexWrap: "wrap", background: "var(--color-paper)", border: "none", padding: 0, marginBottom: 8, position: "sticky", top: 0, zIndex: 10 }}>
           {["orders", "scheduled", "weighins", "settings"].map((key) => {
             const active = activeSection === key;
             const labels: Record<string, string> = { orders: "New order", scheduled: "Scheduled", weighins: "Weigh-ins", settings: "Settings" };
@@ -398,16 +435,19 @@ export default function FrontApp() {
 
         {activeSection === "orders" && (
           <div className="front-layout">
-            <section className="card" style={{ padding: 12 }}>
+            {/* Pass 30 (§45): the voice panel cost 12px of bottom margin
+                on top of its own padding; at 4 feed lines those 4px are
+                part of the 47px Send order needed to fit at 820px. */}
+            <section className="card" style={{ padding: 10 }}>
               {/* Pass 10: no "New order" h2 — the active tab already says
                   it, and the heading cost ~40px the 820px form needs. */}
               {/* Voice first: the brief's flow is speak, double-check, send.
                   VoiceEntry carries its own "Talk to take an order" heading;
                   the bone panel marks it as the way in. */}
-              <div style={{ background: "var(--color-cream)", borderRadius: 8, padding: 12, marginBottom: 12 }}>
+              <div style={{ background: "var(--color-cream)", borderRadius: 8, padding: "10px 12px", marginBottom: 8 }}>
                 <VoiceEntry onOrderReady={handleVoiceReady} />
               </div>
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 8 }}>
                 <div>
                   <label className="field-label">Customer number</label>
                   <input
@@ -428,13 +468,13 @@ export default function FrontApp() {
                   />
                 </div>
               </div>
-              <div style={{ marginBottom: 12 }}>
+              <div style={{ marginBottom: 8 }}>
                 <label className="field-label">Feed lines</label>
                 {form.lines.map((line, index) => (
-                  <div key={index} style={{ display: "flex", gap: 8, alignItems: "flex-end", marginBottom: 8 }}>
+                  <div key={index} style={{ display: "flex", gap: 8, alignItems: "flex-end", marginBottom: 5 }}>
                     <select className="select" style={{ flex: 1 }}
                       value={line.feed}
-                      onChange={(e) => setForm((prev) => { const next = [...prev.lines]; next[index].feed = e.target.value; return { ...prev, lines: next }; })}
+                      onChange={(e) => { setLineError(null); setForm((prev) => { const next = [...prev.lines]; next[index].feed = e.target.value; return { ...prev, lines: next }; }); }}
                     >
                       <option value="">Pick a feed</option>
                       {store.feeds.map((f) => (
@@ -443,8 +483,9 @@ export default function FrontApp() {
                     </select>
                     <input className="input"
                       type="number"
+                      min="0"
                       value={line.qty}
-                      onChange={(e) => setForm((prev) => { const next = [...prev.lines]; next[index].qty = e.target.value; return { ...prev, lines: next }; })}
+                      onChange={(e) => { setLineError(null); setForm((prev) => { const next = [...prev.lines]; next[index].qty = e.target.value; return { ...prev, lines: next }; }); }}
                       placeholder="lbs"
                       style={{ width: 90 }}
                     />
@@ -459,11 +500,12 @@ export default function FrontApp() {
                     </button>
                   </div>
                 ))}
-                <button className="btn btn-secondary" type="button" onClick={addLine} style={{ height: 48, marginTop: 6 }}>
+                {lineError && <p className="text-danger" style={{ fontSize: 13, marginTop: 6, marginBottom: 6 }}>{lineError}</p>}
+                <button className="btn btn-secondary" type="button" onClick={addLine} style={{ height: 48, marginTop: 4 }}>
                   <Plus size={16} strokeWidth={2} /> Add another feed
                 </button>
               </div>
-              <div style={{ marginBottom: 12, display: "flex", alignItems: "center", gap: 12 }}>
+              <div style={{ marginBottom: 8, display: "flex", alignItems: "center", gap: 12 }}>
                 <label className="switch">
                   <input type="checkbox" checked={form.delivery} onChange={() => setForm((prev) => ({ ...prev, delivery: !prev.delivery }))} />
                   <span className="switch-track"><span className="switch-knob" /></span>
