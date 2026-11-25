@@ -306,10 +306,20 @@ export default function FrontApp() {
           like any announcement. GLM 5.3 picked this over collapsing
           the stack to a slim strip (a strip still taxes height and
           adds a scroll-state transition to get wrong). */}
-      {visibleNotifications.length > 0 && (
+      {/* Pass 31 (§46): the stack hides on the Weigh-ins tab. The tab
+          IS the destination the banners point at — opening it clears
+          the unread badge — and with the stack up, the two banners
+          duplicated the top two cards of the list below (same customer,
+          same weights, same dollars, twice on one screen), while the
+          "+N more weigh-ins — see them on the Weigh-ins tab" line
+          pointed at the tab already open. The stack still shows on
+          New order, Scheduled, and Settings, where it is the only
+          place the weigh-in is named. A weigh-in that arrives while
+          the tab is open needs no banner: its card appears at the top
+          of the list the clerk is already reading. */}
+      {visibleNotifications.length > 0 && activeSection !== "weighins" && (
         <div aria-live="polite" role="status" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           {latestNotifications.map((n) => {
-            const order = orderForNotification(n.customerNumber);
             const ringUp = n.lines.reduce((sum, line) => sum + line.netLb * priceForFeed(line.feedNumber), 0);
             const receivedTime = new Date(n.receivedAt ?? 0).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
             return (
@@ -378,11 +388,6 @@ export default function FrontApp() {
                     <div className="tnum font-display" style={{ fontSize: 48, fontWeight: 800, lineHeight: 1.05, letterSpacing: "-0.02em" }}>{money(ringUp)}</div>
                   </div>
                 </div>
-                {order && (
-                  <div style={{ marginTop: 8, fontSize: 13, color: "var(--color-bone-dim)" }}>
-                    Captured lines are also on the Weigh-ins tab.
-                  </div>
-                )}
               </div>
             );
           })}
@@ -391,6 +396,16 @@ export default function FrontApp() {
               +{visibleNotifications.length - 2} more weigh-ins — see them on the Weigh-ins tab.
             </div>
           )}
+          {/* Pass 31 (§46): the footnote used to print inside every
+              banner — twice with two banners up. One line, once, under
+              the stack: it is a property of the stack, not of any one
+              notification. The old per-banner {order &&} guard was
+              incidental placement (UI pass v2); the statement is true
+              for every notification, since the tab lists notifications,
+              not orders. */}
+          <div style={{ margin: "0 16px", fontSize: 13, color: "var(--color-ink-soft)", textAlign: "center" }}>
+            Captured lines are also on the Weigh-ins tab.
+          </div>
         </div>
       )}
 

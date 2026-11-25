@@ -202,10 +202,14 @@ test("front Weigh-ins at the 20 cap: 20 cards, exact summary, sticky tabs return
   // Scroll to the bottom: the tab row pins at the viewport top, so the
   // switch back needs no scroll-up and the remembered offset is the
   // reading position — before the fix the return landed at 167.
+  // Pass 31 (§46): the guard was > 3000 when the banner stack still
+  // rendered above this tab; the stack hides here now, so the page is
+  // ~2 banners shorter and the bottom sits at 2912 for this seed.
+  // The return-to-bottom assertion below is the real check.
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   await page.waitForTimeout(300);
   const bottomY = await page.evaluate(() => window.scrollY);
-  expect(bottomY).toBeGreaterThan(3000);
+  expect(bottomY).toBeGreaterThan(2800);
   const navBox = await page.getByRole("navigation", { name: "Front counter sections" }).boundingBox();
   expect(navBox?.y).toBe(0);
   await page.getByRole("button", { name: "New order" }).click();

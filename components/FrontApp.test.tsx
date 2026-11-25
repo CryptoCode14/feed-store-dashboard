@@ -87,6 +87,50 @@ describe("Weigh banner: per-feed pounds and dollars, never a summed poundage (DE
   });
 });
 
+describe("Weigh banner stack: hidden on the Weigh-ins tab, footnote said once (DESIGN.md §46)", () => {
+  it("hides the banner stack on the Weigh-ins tab and says the footnote once on other tabs", () => {
+    // Pass 31 (§46): with two weigh-ins up, the banners duplicated the
+    // top two cards of the Weigh-ins list below (same customer, same
+    // weights, same dollars, twice on one screen), and the "+N more"
+    // line pointed at the tab already open. The footnote used to print
+    // inside every banner — twice with two up.
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <StoreProvider>
+        <Probe>{children}</Probe>
+      </StoreProvider>
+    );
+    render(<FrontApp />, { wrapper });
+    act(() =>
+      captured!.receiveWeighResult(16, [
+        { feedNumber: 7, fullWeightLb: 340, netLb: 130 },
+        { feedNumber: 8, fullWeightLb: 485, netLb: 145 },
+        { feedNumber: 9, fullWeightLb: 610, netLb: 125 },
+      ])
+    );
+    act(() =>
+      captured!.receiveWeighResult(24, [
+        { feedNumber: 7, fullWeightLb: 340, netLb: 130 },
+        { feedNumber: 8, fullWeightLb: 485, netLb: 145 },
+      ])
+    );
+    // Two banners on New order, footnote exactly once for the stack.
+    expect(screen.getAllByText("WEIGH-IN READY")).toHaveLength(2);
+    expect(screen.getAllByText("Captured lines are also on the Weigh-ins tab.")).toHaveLength(1);
+    // Open the Weigh-ins tab: the stack is gone, the records remain.
+    fireEvent.click(screen.getByRole("button", { name: /Weigh-ins/ }));
+    expect(screen.queryByText("WEIGH-IN READY")).toBeNull();
+    expect(screen.queryByText("Captured lines are also on the Weigh-ins tab.")).toBeNull();
+    // Per-card testids, not the name text: "Customer 16" also appears
+    // on the Weighed-earlier card below, so a bare name match is ambiguous.
+    expect(screen.getByTestId("weighed-card-16")).toBeInTheDocument();
+    expect(screen.getByTestId("weighed-card-24")).toBeInTheDocument();
+    // Back to New order: nothing was dismissed, so both banners return.
+    fireEvent.click(screen.getByRole("button", { name: "New order" }));
+    expect(screen.getAllByText("WEIGH-IN READY")).toHaveLength(2);
+    expect(screen.getAllByText("Captured lines are also on the Weigh-ins tab.")).toHaveLength(1);
+  });
+});
+
 describe("Next-up rail: waiting time never wraps mid-phrase", () => {
   it("puts 'waiting N min' on its own nowrap line in the 340px rail", () => {
     // Pass 15 (§30): this used to assert "waiting 31 min" — but 31 min
