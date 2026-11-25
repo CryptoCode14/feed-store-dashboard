@@ -4175,3 +4175,7 @@ Westin's 15:30 MST course correction governs this pass: every pass must make a V
 - The offline page is the last screen to get its identity pass; every screen in the app now carries the logo + footer (TV, front, phone, /privacy, offline).
 - Standing nits, re-measured this pass and still open: white below the TV clear band ~231.5px (DO NOT TOUCH); Done-column empty bottom at 0 done (§29); settings role labels two-line (§86.3); front rail "waiting 22 min" under MISSED (§66.7); 5-line form boundary (§46); DONE column "2" count; phone header name. None of these is a defect this pass could fix clearly better — the next polish pass should start from a fresh by-eye sweep of the same places, not from this list.
 - The Pass 83 probe-run (c) transient (§97.2 point 2) is still an open watch item for the next sync re-drive; this pass ran no sync probe.
+
+### 102.8 Push record
+
+- PUSHED TO MAIN: save point at this pass. dashboard-v2 `6632f9f` ("Pass 88: TV ticket overflow fix (3-feed/4-feed/triple-tag) + offline.html identity; +4 e2e tests, §102"), merged to main as `12576f3` ("Merge dashboard-v2 into main (save point, Pass 88)"), pushed 2026-11-25 ~23:30 UTC via gh HTTPS as CryptoCode14. Verified on origin: main `12576f3`, dashboard-v2 is this record commit. Work continues on dashboard-v2; push again at the next green checkpoint. The :4173 server is the plain `python3 -m http.server 4173 -d out` (npm 40275 → sh 40287 → python 40288), still alive at pass end, serving the rebuilt `out/` (real build `JyuXU83z7-bTMmhw4hgPR`).
