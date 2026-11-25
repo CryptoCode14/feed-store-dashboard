@@ -214,7 +214,14 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     if not allowed(update.effective_chat.id, context.bot_data.get("allowed_ids")):
         log.info("Ignoring update from unauthorized chat %s", update.effective_chat.id)
         return
-    await context.bot.send_chat_action(chat_id=update.effective_chat.id, action="typing")
+    # The typing indicator is best-effort: if the Telegram call fails
+    # (network down) the voice flow must still run — a failed indicator
+    # used to raise out of the handler before any reply at all, the same
+    # class as the Pass 42 download bug (§77.1.1).
+    try:
+        await context.bot.send_chat_action(chat_id=update.effective_chat.id, action="typing")
+    except Exception:
+        log.exception("send_chat_action failed; continuing with the voice flow")
     voice = update.message.voice
     if voice is None:
         return
@@ -276,7 +283,18 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             )
             return
     if transcript:
-        await run_parse_flow(update, context, transcript)
+        # A failure inside the flow (a dead DB path, a scale read that
+        # blows up outside its own guard) must still answer in plain
+        # words instead of raising out of the handler with no reply —
+        # the same Pass 42 contract as every voice step above (§77.1.2).
+        try:
+            await run_parse_flow(update, context, transcript)
+        except Exception:
+            log.exception("run_parse_flow failed for voice transcript")
+            await update.message.reply_text(
+                "Something went wrong saving that order. "
+                "Type it instead — it works the same way."
+            )
     else:
         await update.message.reply_text(
             "I didn't catch anything in that voice note. Type the order instead — it works the same way."

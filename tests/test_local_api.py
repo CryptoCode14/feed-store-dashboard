@@ -70,6 +70,52 @@ class LocalApiAuthTests(unittest.TestCase):
         finally:
             conn.close()
 
+    def _request_bytes(self, method, path, body, headers=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            conn.request(method, path, body=body, headers=headers or {})
+            resp = conn.getresponse()
+            return resp.status, resp.read()
+        finally:
+            conn.close()
+
+    def test_voice_garbage_clip_is_503_in_plain_words(self):
+        # Pass 62 (§77.1.3): the /api/voice failure mode named in the
+        # task — the endpoint unreachable in effect (ffmpeg chokes on
+        # the clip / faster-whisper missing) must answer 503 with plain
+        # words, never a dropped connection or a traceback. Garbage
+        # bytes make ffmpeg fail before whisper is ever reached, so the
+        # 503 holds whether or not faster-whisper is installed.
+        boundary = "BOUNDARY"
+        body = (
+            b"--" + boundary.encode() + b"\r\n"
+            b'Content-Disposition: form-data; name="audio"; filename="order.webm"\r\n'
+            b"Content-Type: audio/webm\r\n\r\n"
+            b"not real audio bytes"
+            b"\r\n--" + boundary.encode() + b"--\r\n"
+        )
+        status, raw = self._request_bytes(
+            "POST", "/api/voice", body,
+            {"Content-Type": f"multipart/form-data; boundary={boundary}",
+             "X-Feedstore-Token": "test-token"})
+        self.assertEqual(status, 503)
+        err = json.loads(raw).get("error", "")
+        self.assertIn("Type the order instead", err)
+        self.assertNotIn("Traceback", raw.decode("utf-8", "ignore"))
+
+    def test_voice_non_multipart_is_400(self):
+        status, _ = self._request_bytes(
+            "POST", "/api/voice", b"{}",
+            {"Content-Type": "application/json",
+             "X-Feedstore-Token": "test-token"})
+        self.assertEqual(status, 400)
+
+    def test_voice_without_token_is_401(self):
+        status, _ = self._request_bytes(
+            "POST", "/api/voice", b"{}",
+            {"Content-Type": "application/json"})
+        self.assertEqual(status, 401)
+
     def test_capture_without_token_is_401_and_writes_nothing(self):
         status, _ = self._request("POST", "/api/capture", {"text": "16 7 capture"})
         self.assertEqual(status, 401)
