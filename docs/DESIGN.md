@@ -13,6 +13,8 @@
 
 ## 0. What this app is
 
+> Pass 57 audit (2026-11-25): the three bullets below are stale as a current description — the front is paper `#FFFFFF` with maroon `#7A1F2B` (cream dead, Pass 7/9/10), the TV is a LIGHT board with a Done column, not dark with a Done strip (Pass 7 redirect, §17/§18). Shipped spec is §20/§22 + `app/globals.css`. The bullets are the v2-handoff description, kept as history; see §72.
+
 Three roles, one codebase, one store (`lib/store.tsx` is the single source of truth; every screen reads through it):
 
 - **Front tablet** (`?role=front`, light, cream `#FAF7F2`, maroon `#862835`): takes orders, never weighs. Voice order entry, typed fallback, scheduled Tuesday deliveries, Settings, sticky weigh banner, read-only Weigh-ins tab.
@@ -51,6 +53,8 @@ Decision, after review: **do not build a third channel.** The front already has 
 
 ## 3. TV glanceability (1920x1080, read from 3-4 m) — overhauled Pass 3
 
+> Pass 57 audit (2026-11-25): this section is the Pass 3/5 dark-TV record — superseded by the Pass 7 light redirect (§17/§18). Shipped TV is light (White Marble / Oxblood A2, §20/§22); the dark palette, hero band, and Done strip described below do not ship. Kept as history; see §72.
+
 - Read-only, no glass/blur, no hover. Minimum text 20px.
 - Layout (Pass 4, replaces the Pass 3 span-2 featured card): the oldest open order is a full-width NEXT UP hero band across the whole board (72px name, 36px feed lines, waiting time at the right), and the rest of the queue sits in a uniform 3-column grid of equal cards below it (44px name / 28px feed lines). The hero IS the first item of the one list, not a duplicate. The Pass 3 layout was technically 3 columns (first card spanning 2), but the top row read as 2 cards and the board still looked like the old one — Westin flagged it 2026-11-24 22:38 MST, asking if the screenshots were even updated. A hero band + 3 equal columns cannot read as 2.
 - **TV palette (Pass 5, Westin 22:41 MST: "the colors are bad on the TV screen").** The old dark TV palette reads cheap: taupe `#B3ABA9` is retired on TV (reads as faded plastic at distance), replaced by bone `#EDE7E0` for secondary text and `#D8CFC2` for meta; the mustard gold `#D9A441` is replaced by deeper brass `#C9912F` for fills and `#E8BC63` for text on dark. Maroon does structural work now: the NEXT UP hero is a solid maroon `#862835` band with bone type and an inverted bone NEXT UP tag. Background deepened to `#100E0D`, cards to `#241E1A` so cards actually lift off the board. TO PULL count pill is maroon with white type. This is a deliberate departure from the old dark TV palette, per Westin's verdict, not a token drift — the site maroon is the starting point and the TV now uses it as the loudest color.
@@ -74,6 +78,8 @@ Decision, after review: **do not build a third channel.** The front already has 
 
 ## 5. Voice entry
 
+> Pass 57 audit (2026-11-25): the "endpoint does not exist yet" bullet below is stale — `POST /api/voice` exists in `pi/local_api.py` (faster-whisper tiny, lazy import, 503 without ffmpeg/whisper), untested on hardware, and the app is not pointed at it (`NEXT_PUBLIC_VOICE_ENDPOINT` unset), so the UI stays an honest stub. See §58.5 and §72.
+
 - Tap to talk, transcript streams in, review the parsed order on an approval card, then send. The "Review order" button stays disabled while streaming.
 - Real path: MediaRecorder clip to the Pi Whisper endpoint (`NEXT_PUBLIC_VOICE_ENDPOINT`, `lib/voice.ts`). Web Speech API is not the primary path on iOS (fails silently in an installed PWA).
 - The voice endpoint does not exist yet, so the UI is an honest stub ("voice service not connected yet") and the typed path works end to end with the same deterministic parser. Do **not** add a Next.js `/api/voice` route as a shadow stub; the contract is Pi-side, and a 501 Next route could be hit in production by mistake. Keep the client-side guard and document the contract.
@@ -82,6 +88,8 @@ Decision, after review: **do not build a third channel.** The front already has 
 ## 6. What is NOT done yet (do not claim otherwise)
 
 > Pass 43 audit (2026-11-25): two items below are stale — the tree is 63 files, and POST /api/voice exists in pi/local_api.py (untested on hardware). See §58.5.
+>
+> Pass 57 audit (2026-11-25): the Pass 43 tree count is stale again — `git ls-files` now counts 67 tracked files. The voice-endpoint half of the Pass 43 note still holds. See §72.
 
 - Vercel deploy, Supabase project (schema ready in `supabase/migrations/001_init.sql`, project does not exist), real feed list / real prices (placeholders, editable in Settings), Telegram bot token (Westin creates it in BotFather), Pi deployment + live scale (scripts syntax-checked, untested on hardware), HTTPS on the LAN for PWA install + mic.
 - 7 PNG assets complete, verified 2026-11-24 21:35 MST: `public/brand-logo.png` (640x352) + 6 icons (152/167/180/192/512/512-maskable), fetched via the connector's base64 blob field. Tree is 51 files.
@@ -91,6 +99,8 @@ Decision, after review: **do not build a third channel.** The front already has 
 ## 7. Verification hooks
 
 > Pass 43 audit (2026-11-25): the counts below are stale — voice-parser 17/17, Playwright 10/10, Python 42/42. The commands are still right. See §58.5.
+>
+> Pass 57 audit (2026-11-25): the Pass 43 counts are stale again — current gates are vitest 171/171 (10 files), voice-parser 18/18, Playwright 17/17, Python 42/42. The commands are still right. See §72.
 
 Every rule names its test. Gates: `npm run build` must pass, `npx tsc --noEmit` must pass (see §8 for the current failure), voice-parser tests 13/13 (`node --test tests/voice-parser.test.ts`), Python tests (`python3 -m unittest discover` — pytest is not installed), Playwright weigh spec 2/2 (`npm run test:e2e`).
 
@@ -2252,6 +2262,57 @@ Probe method: Playwright Chromium against :4173, fresh contexts per case (fresh 
 - §23 verdict: the only defect found was the missing offline indicator (§71.2) plus the phone-header crowding it first caused, both fixed and re-verified by eye. Nothing else reads cheap on any screen. Scope, stated plainly: the verdict covers the 7 standard screens at the standard seed; edge/empty/loading states are covered functionally by the e2e + unit suites and visually by the Job 1 probes. The ruled-acceptable nits stand unchanged: ~230px white paper below the clear band on a 5-order queue (§28 lock); 5-line form boundary (§46 ruling); Done-column empty bottom at 0 done (§29 ruling); front rail under a MISSED status still says "waiting 22 min" (§66.7 wording judgment, not a wrong number). The §67.4 pending-line question is NOT redesigned and NOT re-litigated here — no new evidence bearing on it turned up this pass.
 
 ### 71.7 Open items carried forward, unchanged
+
+- Real feed list, Pi sync, BotFather token, frozen-tab catch-up semantics unmeasured (§55.3). The `/done` board update still waits on the Supabase sync. Nothing new needs Westin's call except the §67.4 question (does the back ever split a weigh across barrels / short a feed?).
+- Remaining nits (recorded, not blocking): front rail under a MISSED status still says "waiting 22 min" (§66.7); 5-line form boundary (§46 ruling); Done-column empty bottom at 0 done on a rush board (§29 ruling); ~230px of white paper below the clear band on a 5-order queue (§28 lock).
+- Banner priority for re-weighs (§68.6): a re-weigh that is not among the two newest arrivals gets no banner — the Weigh-ins tab/badge carries it. Design call for Westin, not a bug fix.
+
+- PUSHED TO MAIN: save point at this pass. dashboard-v2 `2f5bc89` ("Pass 56: offline re-verification; shared OnlineStatus dot on all three screens (fix front/phone having none) + phone header fit"), merged to main as `8971711` ("Merge dashboard-v2 into main (save point, Pass 56)"), pushed 2026-11-25 ~16:05 UTC via gh HTTPS as CryptoCode14. Verified on origin: main `8971711`, dashboard-v2 `2f5bc89`. Work continues on dashboard-v2; push again at the next green checkpoint. The :4173 server is the plain `python3 -m http.server 4173 -d out` tree from Pass 51 (PID 1912), still alive at pass end, serving the rebuilt `out/`.
+
+## 72. Pass 57 — README + DESIGN.md consistency audit + TV rush re-check with captured lines (2026-11-25, overnight)
+
+Job 1: documentation audit (read-only first, then fix in place with dated notes; no history rewritten). Job 2: TV rush re-check with captured lines (probe `probe57.mjs`, deleted before committing) + rebuild fresh, shoot all 7 standard shots, read every one by eye under §23. No app defect found in either job — the only changes this pass are documentation. Probe stamp 202611251613 (28/28 on the first run); standard shots stamp 202611251613, all 7 read by eye.
+
+### 72.1 Job 1 — the audit: 6 drift items found, all fixed in place
+
+Every README claim was checked against the file it names, and the DESIGN.md current-state sections (§0, §1, §2, §3, §5, §6, §7) the same way. Gate counts, server description, test-file counts, e2e count, tokens, pricing rules, sync story, offline story, voice flow, captured-lines switch, strip rule, and footer rule were all verified against code. What drifted:
+
+- **README gate counts — stale.** Still said vitest 136/136 (9 files), Playwright 13/13, voice-parser 17/17. Current, verified by running them: vitest 171/171 (10 files), Playwright 17/17, Python 42/42, voice-parser 18/18. Fixed in the Test section and in the top current-state note (re-dated Pass 57; the Pass 47 note is preserved in git history).
+- **README sync story — wrong, not just stale.** Said the role lives in its own localStorage key (`ROLE_KEY`) so one tab never flips another tab's screen. Pass 55 changed that: the role is per-tab in sessionStorage (`TAB_ROLE_KEY`, `lib/store.tsx:95`), and `ROLE_KEY` survives only as a legacy fallback on a reload of a pre-Pass-55 tab (`lib/store.tsx:165-187`). Fixed in place; the stack paragraph now says exactly that.
+- **README component list — incomplete.** Listed TvBoard, FrontApp, VoiceEntry, PhoneRemote, SettingsPanel. Now also `OnlineStatus` and `RoleRouter` (each with colocated tests). Fixed.
+- **DESIGN.md §7 pointer — stale in its own numbers.** The Pass 43 pointer said counts were voice-parser 17/17, Playwright 10/10. Current: 18/18 and 17/17 (vitest 171/171, 10 files). Added a Pass 57 pointer line under the Pass 43 line; the Pass 43 line itself is left untouched as history.
+- **DESIGN.md §6 pointer — stale tree count.** The Pass 43 pointer said the tree is 63 files; `git ls-files` now counts 67 tracked files. (A raw `find` counts 247 only because it includes the `.next` build output — the tracked count is the honest measure.) Added a Pass 57 pointer line.
+- **DESIGN.md §5 voice — stale sentence, no pointer at all.** "The voice endpoint does not exist yet" — `POST /api/voice` exists in `pi/local_api.py` (faster-whisper tiny, lazy import, 503 without ffmpeg/whisper), untested on hardware, and the app is not pointed at it (`NEXT_PUBLIC_VOICE_ENDPOINT` unset), so the UI stays an honest stub. §58.5 recorded the correction, but §5 itself never carried the pointer; added one.
+- **DESIGN.md §0 "What this app is" and §3 — stale as current description, never flagged.** §0 still described a cream front (`#FAF7F2` / `#862835`) and a dark TV (`#141210`) with a Done strip; §3 is the Pass 3/5 dark-TV record. Shipped since the Pass 7 redirect (§17/§18): light TV, Done column, White Marble / Oxblood A2 (maroon `#7A1F2B`, paper `#FFFFFF`, tickets `#E7E8E6`, Done `#E2E4E2`, ink `#1A1714`, brass `#6B4A0B` — all verified in `app/globals.css`). Added Pass 57 pointer lines to both; shipped spec stays §20/§22 + `globals.css`.
+- **Checked, no drift:** §1 pointer (flash 400ms, easing `cubic-bezier(0.22,1,0.36,1)`, tokens `--duration-*`/`--ease-brand` — verified in `globals.css:55-58,123-124`); §2 pointer (no "total net" on the banner, no total-lbs hero, synthesized WebAudio chime — still true); the §6 voice-endpoint half of the Pass 43 pointer; README mock-data section (Customer 16 terminology-sheet capture, Garcia 22 min DELIVERY Missed, Thompson 3 min, Patel Ready 260 lb, Chen 14 min, completed 14/15, scheduled M. Johnson Tuesday — all match `lib/data.ts`); README pricing rules (per-feed ring-up §26, price-freeze §37, baked captured prices §69 — code unchanged since those passes); README offline story (Serwist precache, first-visit warm-up of both `/privacy` spellings, `reloadOnOnline: false` in `next.config.ts:20` — verified); README voice flow (§65 approval/ambiguity — code unchanged); README captured-lines switch (§66) and strip latest-per-customer (§67.3) — verified live again by the Job 2 probe; README footer rule (551 W 5th St + copyright line — verified in TvBoard/FrontApp/PhoneRemote and by the e2e footer test); metal-fx still zero code imports (repo-wide grep).
+- **Push-record duplicates — none.** 42 `PUSHED TO MAIN` lines, all dashboard-v2 hashes unique (`grep -oE` + `uniq -d` empty). One apparent duplicate, merge hash `2360fec` appearing twice, is not a duplicate record: line 998 is the Pass 24 push record, and §40.1 references the same merge while recording its clean-room verification — the same merge, two different statements about it. No fix needed.
+
+### 72.2 GLM 5.3 review (free/glm-5.3, short prompts, the audit claims)
+
+First call returned only "1" as content (reasoning-heavy, unusable output) — retried once with a shorter prompt. Second call: 7 lines, CLEAN/FLAG per claim. All six drift claims came back FLAG (i.e. the model agrees the docs are stale as stated — the flags ARE the fixes applied in §72.1, not new findings); claim 7 (no duplicate push records) came back CLEAN. No flag changed the fix list: every claim was verified against code in-session, not on the model's word.
+
+### 72.3 Job 2 — TV rush re-check with captured lines (probe57, 28/28 first run)
+
+Probe method: same as §67.2/§68.2 — fresh browser context, seed is the app's own live default state read off a bootstrap page, mutated in Node, installed with `page.addInitScript` on the first page of the context; later pages read the shared LS. Seeds carry capture state exactly the way `receiveWeighResult` writes it (`capturedLines` on the order + notification records); the attach is proven by the vitest store tests, the probe proves the render/sync. Every probe screenshot's pixel size was checked with PIL before reading (the §66.6 rule). Independent sums are stated per check; all dollar checks are exact to the cent.
+
+- **Seed — 12 open, 5 with captures.** Base 5 (16, 17, 18, 19, 21) + 7 new (22 R. Diaz, 23 T. Nguyen, 24 K. Osei, 25 M. Ross, 26 J. Park, 27 S. Hale, 28 B. Cole). Captures: C16 fully weighed (130/145/125 = $133.45, as seeded); Garcia CC 180 lbs ($57.60) vs ordered 200; Thompson Sweet Feed 100 lbs ($36.00) vs ordered 150 (single-feed short); Chen Barley 100 lbs ($28.00) vs ordered 110; Diaz re-weighed — 1st capture CC 190 lbs ($60.80), 2nd CC 180 lbs ($57.60), `capturedLines` = 2nd only, both notifications kept. Done stays the seed's 2 (Miller Barley 180 · $50.40, Brooks Layer 90 · $36.90 = $87.30).
+- **Fit at the density lock.** 12 tickets shown, grid 4 ticket columns + Done column, rows fixed 250px x3, every ticket measured 250px tall. Footer exact: "12 to pull · oldest waiting 40 min · 2 done", no overflow line (12 fit exactly, `overflowCount` 0). Shots `probe57-tv-202611251613.png` (1920x1080), read by eye: the rush board reads clean — maroon NEXT UP (Nguyen, 40 min, MISSED), missed wash on the four missed tickets, delivery tags on Garcia and Hale, NEW tags on the three ≤5-min tickets, Done column holds both entries plus the full ledger with room to spare.
+- **Captured lines, no ordered ghosts.** TV: C16 "130/145/125 lbs"; Garcia "180 lbs Cracked Corn", no "200 lbs", no "$64.00"; Thompson "100 lbs Sweet Feed", no "150 lbs"; Chen "100 lbs Barley", no "110 lbs"; Diaz "180 lbs Cracked Corn", no "190 lbs", no "200 lbs". No "$60.80" and no "$64.00" anywhere on the TV. Phone cards agree per feed (Garcia $57.60, Thompson $36.00, Chen $28.00, Diaz $57.60) with no ghosts; 12 phone cards.
+- **Done budget holds with captured amounts.** "2 done · $87.30 rung up"; ledger Barley 180 lbs · $50.40 / Layer Pellets 90 lbs · $36.90 — full ledger shown, nothing hidden, no rollup line needed at 3 rows.
+- **Weigh-ins strip, latest-per-customer.** "Weighed today 6 / Feed lines weighed 8 / To ring up **$312.65**" (133.45 + 57.60 + 36.00 + 28.00 + 57.60 — Diaz counted once, at the latest $57.60, never $118.40). Both Diaz cards kept ($57.60 + $60.80); Garcia card "$57.60 · ordered 200 lbs · short 20 lbs". Banners are the latest two arrivals, newest first (Diaz $57.60, then $60.80). Shot `probe57-front-weighins-202611251613.png`, read by eye: strip and cards agree to the cent.
+- **Mark done across screens.** Marking Diaz done on the phone: TV "3 done · **$144.90** rung up" (87.30 + 57.60), ledger adds "Cracked Corn 180 lbs · $57.60", footer "11 to pull", the freed slot draws as an OPEN outline, no $60.80 anywhere; phone Past agrees "3 done · $144.90". Shots `probe57-tv-done-202611251613.png` and `probe57-phone-past-202611251613.png`, read by eye.
+- **Not touched, verified as documented:** the §67.4 pending-line question (the unweighed feed on a partial capture stays invisible on display surfaces — Thompson's missing 50 lbs and Chen's missing 10 lbs show only as "short" annotations on the Weigh-ins cards, same as §67.2 probe (a)); the §66.2 residual risk and §67.3 known limit (no two-orders-one-customer case in this seed — probe53-B already covers it, and this pass re-confirms the strip rule it depends on); the §68.6 banner rule (latest two only — the Diaz pair filled both banners, so no older weigh-in got a banner, as designed).
+
+### 72.4 Job 2 — fresh-eyes re-review (stamp 202611251613, all 7 shots read by eye)
+
+- §23 verdict: nothing reads cheap on any screen; no defect found. Scope, stated plainly: the verdict covers the 7 standard screens at the standard seed; edge states are covered functionally by the e2e + unit suites and visually by the Job 2 probes. The ruled-acceptable nits stand unchanged: ~230px white paper below the clear band on a 5-order queue (§28 lock); 5-line form boundary (§46 ruling); Done-column empty bottom at 0 done (§29 ruling); front rail under a MISSED status still says "waiting 22 min" (§66.7 wording judgment, not a wrong number). The §67.4 pending-line question is NOT redesigned and NOT re-litigated here — no new evidence bearing on it turned up this pass (the partial captures arrived as single events, the way the terminology sheet describes them).
+- One observation, not a defect: on the 12-open rush shot the Done column ends ~2/3 down its 778px box (2 entries + full ledger, no more done work to show). That is the fixed 3-row grid doing its job — the same language as the OPEN outlines, not wasted space, and the §31 budget exists precisely to keep the ledger inside the column. Left alone.
+
+### 72.5 Tests + gates
+
+- No code changed this pass (docs only), so no new tests. Gates after the doc edits: vitest 171/171 (10 files), tsc exit 0, voice-parser 18/18, Python 42/42 (`.venv/bin/python -m unittest discover -s tests`), build pass (routes /, /_not-found, /privacy), Playwright 17/17. Probe re-run: not needed — 28/28 on the first run, no code changed since. `test-results/` removed. Scratch probe (`probe57.mjs`) deleted before committing. The :4173 server is the plain `python3 -m http.server 4173 -d out` tree from Pass 51 (PID 1912), still alive at pass end, serving the rebuilt `out/`.
+
+### 72.6 Open items carried forward, unchanged
 
 - Real feed list, Pi sync, BotFather token, frozen-tab catch-up semantics unmeasured (§55.3). The `/done` board update still waits on the Supabase sync. Nothing new needs Westin's call except the §67.4 question (does the back ever split a weigh across barrels / short a feed?).
 - Remaining nits (recorded, not blocking): front rail under a MISSED status still says "waiting 22 min" (§66.7); 5-line form boundary (§46 ruling); Done-column empty bottom at 0 done on a rush board (§29 ruling); ~230px of white paper below the clear band on a 5-order queue (§28 lock).
