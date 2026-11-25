@@ -158,6 +158,55 @@ describe("receiveWeighResult: ordered lines survive, one order only", () => {
     expect(orderCost(older)).toBeCloseTo(25.2, 2);
   });
 
+  // Pass 52 (§67): the documented residual risk in §66.2 — two open
+  // orders for one customer containing the SAME feed. The Pi carries
+  // no order id, so no rule can tell them apart: the most recent one
+  // wins. addOrder prepends, so the second add below is the most
+  // recent. The older order must stay untouched (ordered, no capture)
+  // and the render probe (probe52c) proves the tickets follow.
+  it("same feed on two open orders: the capture lands on the most recent, the older stays ordered", () => {
+    const store = getStore();
+    act(() =>
+      store.addOrder({
+        id: "ord-42a",
+        customerNumber: 42,
+        customerName: "Customer 42",
+        lines: [{ feedNumber: 7, feedName: "Cracked Corn", qtyLb: 200, pricePerLb: 0.32 }],
+        status: "incoming",
+        delivery: false,
+        scheduled: false,
+        ageMin: 30,
+        acknowledged: true,
+      })
+    );
+    act(() =>
+      store.addOrder({
+        id: "ord-42b",
+        customerNumber: 42,
+        customerName: "Customer 42",
+        lines: [{ feedNumber: 7, feedName: "Cracked Corn", qtyLb: 100, pricePerLb: 0.32 }],
+        status: "incoming",
+        delivery: false,
+        scheduled: false,
+        ageMin: 5,
+        acknowledged: true,
+      })
+    );
+    act(() =>
+      store.receiveWeighResult(42, [{ feedNumber: 7, fullWeightLb: 300, netLb: 90 }])
+    );
+    const newer = getStore().orders.find((o) => o.id === "ord-42b")!;
+    const older = getStore().orders.find((o) => o.id === "ord-42a")!;
+    expect(newer.capturedLines).toEqual([
+      { feedNumber: 7, feedName: "Cracked Corn", qtyLb: 90, pricePerLb: 0.32 },
+    ]);
+    expect(newer.status).toBe("weighing");
+    expect(orderCost(newer)).toBeCloseTo(28.8, 2);
+    expect(older.capturedLines).toBeUndefined();
+    expect(older.status).toBe("incoming");
+    expect(orderCost(older)).toBeCloseTo(64, 2);
+  });
+
   // Pass 51 (§66): a second capture REPLACES the first — a re-weigh
   // corrects the last weigh; merging would double-count the feed.
   // Both notifications stay: the front record keeps every weigh.

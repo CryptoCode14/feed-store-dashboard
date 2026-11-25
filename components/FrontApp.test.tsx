@@ -1366,3 +1366,62 @@ describe("Pass 38 (§53): weighed card keeps the short annotation after the orde
     expect(within(card).getByText(/\$57\.60/)).toBeInTheDocument();
   });
 });
+
+describe("Pass 52 (§67): Weigh-ins strip 'To ring up' counts the latest weigh per customer, not every event", () => {
+  it("a re-weigh does not double-count: 190 lbs then 180 lbs rings up $57.60, not $118.40", () => {
+    // Garcia ordered 200 lbs Cracked Corn; the back weighed 190, then
+    // re-weighed 180. The second capture replaces the first on the
+    // order (§66), so the ticket, the phone, and Done all say $57.60
+    // — but the strip summed every event and read $118.40, the one
+    // surface disagreeing with the rest. The probe proved it live.
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <StoreProvider>
+        <Probe>{children}</Probe>
+      </StoreProvider>
+    );
+    render(<FrontApp />, { wrapper });
+    act(() =>
+      captured!.receiveWeighResult(17, [{ feedNumber: 7, fullWeightLb: 410, netLb: 190 }])
+    );
+    act(() =>
+      captured!.receiveWeighResult(17, [{ feedNumber: 7, fullWeightLb: 390, netLb: 180 }])
+    );
+    // Both banners stay — the record of both weighs — newest first.
+    const banners = document.querySelectorAll(".weigh-arrive");
+    expect(banners).toHaveLength(2);
+    expect(within(banners[0] as HTMLElement).getByText("$57.60")).toBeInTheDocument();
+    expect(within(banners[1] as HTMLElement).getByText("$60.80")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Weigh-ins/ }));
+    // Both event cards stay too.
+    expect(screen.getAllByTestId("weighed-card-17")).toHaveLength(2);
+    // But the strip sums only the latest per customer: $57.60 twice
+    // on the tab (strip + the new card's line), never $118.40.
+    expect(screen.getAllByText("$57.60")).toHaveLength(2);
+    expect(screen.queryByText("$118.40")).toBeNull();
+  });
+
+  it("two different customers still add up: Garcia $57.60 + Customer 16 $133.45 = $191.05", () => {
+    // The latest-per-customer rule must not drop a whole customer:
+    // two customers' latest weighs sum, only one customer's two
+    // weighs collapse to the latest.
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <StoreProvider>
+        <Probe>{children}</Probe>
+      </StoreProvider>
+    );
+    render(<FrontApp />, { wrapper });
+    act(() =>
+      captured!.receiveWeighResult(17, [{ feedNumber: 7, fullWeightLb: 390, netLb: 180 }])
+    );
+    act(() =>
+      captured!.receiveWeighResult(16, [
+        { feedNumber: 7, fullWeightLb: 340, netLb: 130 },
+        { feedNumber: 8, fullWeightLb: 485, netLb: 145 },
+        { feedNumber: 9, fullWeightLb: 610, netLb: 125 },
+      ])
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Weigh-ins/ }));
+    expect(screen.getByText("$191.05")).toBeInTheDocument();
+    expect(screen.getByText("$133.45")).toBeInTheDocument();
+  });
+});

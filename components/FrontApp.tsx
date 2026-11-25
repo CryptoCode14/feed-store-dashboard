@@ -810,7 +810,27 @@ export default function FrontApp() {
               // recent first. The order lines are NOT the source: a weigh-in
               // records what was captured, and the ordered qty can differ.
               const weighed = [...store.notifications].sort((a, b) => (b.receivedAt ?? 0) - (a.receivedAt ?? 0));
-              const totalRingUp = weighed.reduce(
+              // Pass 52 (§67): "To ring up" counts only the LATEST weigh
+              // event per customer. A re-weigh REPLACES the captured
+              // lines on the order (Pass 51), so the ticket, the phone,
+              // and Done all ring up the new capture only — but this
+              // strip summed every event, and a re-weigh (190 lbs
+              // $60.80, then 180 lbs $57.60) read $118.40 for a $57.60
+              // order. The loop reads store.notifications in arrival
+              // order (oldest first, receiveWeighResult appends) and
+              // the last write per customer wins — so a tie on
+              // receivedAt still picks the truly latest arrival, where
+              // the most-recent-first sort above cannot tell them
+              // apart. The event cards below still list every weigh;
+              // only the summed dollars follow the latest per
+              // customer, like the ticket. A capture with no matching
+              // order still counts — its latest event is the only
+              // record of that ring-up.
+              const latestWeighedByCustomer = new Map<number, (typeof weighed)[number]>();
+              for (const n of store.notifications) {
+                latestWeighedByCustomer.set(n.customerNumber, n);
+              }
+              const totalRingUp = [...latestWeighedByCustomer.values()].reduce(
                 (s, n) => s + n.lines.reduce((x, l) => x + l.netLb * priceForCapturedLine(n.customerNumber, l.feedNumber), 0),
                 0
               );
