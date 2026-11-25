@@ -18,6 +18,7 @@ import { useStore } from "../lib/store";
 import { playChime, stopChime, unlockChime } from "../lib/chime";
 import { Order, orderCost, money, isMissed, newlyMissed, boardStatus, aggregateByFeed, displayLines, type PerFeedAmount } from "../lib/data";
 import { Truck } from "lucide-react";
+import OnlineStatus from "./OnlineStatus";
 
 const GRID_SLOTS = 12; // 4 columns x 3 rows of open tickets
 // DONE_COL_MAX is gone (Pass 16, §31): the Done column no longer shows
@@ -28,27 +29,13 @@ const GRID_SLOTS = 12; // 4 columns x 3 rows of open tickets
 export default function TvBoard() {
   const store = useStore();
   const [now, setNow] = useState(new Date());
-  const [online, setOnline] = useState(typeof navigator !== "undefined" ? navigator.onLine : true);
-  const [lastStatusChange, setLastStatusChange] = useState(() => Date.now());
   const [flashIds, setFlashIds] = useState<ReadonlySet<string>>(new Set());
   const prevOrderIdsRef = useRef<ReadonlySet<string>>(new Set());
 
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 1000);
-    const onOnline = () => {
-      setOnline(true);
-      setLastStatusChange(Date.now());
-    };
-    const onOffline = () => {
-      setOnline(false);
-      setLastStatusChange(Date.now());
-    };
-    window.addEventListener("online", onOnline);
-    window.addEventListener("offline", onOffline);
     return () => {
       clearInterval(t);
-      window.removeEventListener("online", onOnline);
-      window.removeEventListener("offline", onOffline);
     };
   }, []);
 
@@ -275,14 +262,7 @@ export default function TvBoard() {
           </h1>
         </div>
         <div className="flex items-baseline gap-8">
-          <div
-            className="flex items-center gap-3"
-            role="status"
-            aria-label={online ? `Online, connection status last changed ${Math.max(0, Math.round((now.getTime() - lastStatusChange) / 1000))} seconds ago` : `Offline, connection status last changed ${Math.max(0, Math.round((now.getTime() - lastStatusChange) / 1000))} seconds ago`}
-          >
-            <span aria-hidden="true" className="inline-block h-5 w-5 rounded-full" style={{ backgroundColor: online ? "var(--color-success)" : "var(--color-danger)" }} />
-            <span className="text-[22px]" style={{ color: "var(--color-ink-soft)" }}>{online ? "Online" : "Offline"}</span>
-          </div>
+          <OnlineStatus now={now} />
           <div className="text-right">
             <div className="text-[52px] font-black tnum leading-none">{clock}</div>
             <div className="mt-1 text-[20px]" style={{ color: "var(--color-ink-soft)" }}>{date}</div>

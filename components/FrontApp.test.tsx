@@ -453,8 +453,10 @@ describe("Settings: role change needs two taps", () => {
     expect(captured!.settings.role).toBe("tv");
     expect(captured!.roleNotice).toMatch(/now the TV board/);
     // The panel itself renders no saved-message region at all — the
-    // notice is the router toast's job, not this panel's.
-    expect(screen.queryByRole("status")).toBeNull();
+    // notice is the router toast's job, not this panel's. Pass 56
+    // (§71): probe by the saved text, not by role="status" — the
+    // header's connection dot now carries role="status" too.
+    expect(screen.queryByText(/Saved —/)).toBeNull();
   });
 
   it("disarms an unconfirmed role change after 10 seconds", () => {
@@ -593,11 +595,13 @@ describe("Settings: saved notice lives in the store, not the panel (Pass 27, §4
     // A panel-local message could never paint: the switch unmounts
     // the panel in the same commit, so the old test asserting the
     // message here was proving the feedback in isolation while the
-    // real app never showed it (the Pass 24 flash trap).
-    expect(screen.queryByRole("status")).toBeNull();
+    // real app never showed it (the Pass 24 flash trap). Pass 56
+    // (§71): probe by the saved text, not by role="status" — the
+    // header's connection dot now carries role="status" too.
+    expect(screen.queryByText(/Saved —/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /TV board/i }));
     fireEvent.click(screen.getByRole("button", { name: /Tap again to confirm/i }));
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByText(/Saved —/)).toBeNull();
     expect(captured!.roleNotice).toMatch(/now the TV board/);
   });
 });
