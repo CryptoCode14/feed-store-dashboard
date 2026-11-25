@@ -175,6 +175,32 @@ class TestBoardFailures(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Customer 19", reply)
         self.assertIn("Total feed 320 lb", reply)
 
+    async def test_delivery_row_is_marked_and_plain_row_is_not(self):
+        # §88.1: /board is the back crew's only read of a bot capture, so
+        # a delivery capture must wear its tag there, not just in the
+        # reply the worker already saw.
+        now = datetime.now().isoformat()
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "INSERT INTO captures (customer_number, feed_number, full_weight, net, tare, created_at, delivery) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (16, 7, 340, 130, 210, now, 1),
+            )
+            conn.execute(
+                "INSERT INTO captures (customer_number, feed_number, full_weight, net, tare, created_at, delivery) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (19, 8, 400, 190, 210, now, 0),
+            )
+            conn.commit()
+        upd = _FakeUpdate("/board")
+        await bot_module.board(upd, _FakeContext())
+        self.assertEqual(len(upd.message.replies), 1)
+        reply = upd.message.replies[0]
+        self.assertEqual(reply.count("DELIVERY"), 1)
+        self.assertIn("Customer 16 — Feed 7 Net 130.0 lb — DELIVERY", reply)
+        self.assertIn("Customer 19 — Feed 8 Net 190.0 lb", reply)
+        self.assertIn("Total feed 320 lb", reply)
+
     async def test_disallowed_chat_gets_no_reply(self):
         upd = _FakeUpdate("/board")
         await bot_module.board(upd, _FakeContext(allowed_ids={999}))

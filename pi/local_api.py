@@ -148,8 +148,23 @@ def db():
     conn.execute(
         "CREATE TABLE IF NOT EXISTS captures"
         "(customer_number INTEGER, feed_number INTEGER, full_weight REAL,"
-        " net REAL, tare REAL, created_at TEXT)"
+        " net REAL, tare REAL, created_at TEXT,"
+        " delivery INTEGER NOT NULL DEFAULT 0)"
     )
+    # Same migration as telegram/bot.py init_db: a Pi DB created before
+    # the delivery column keeps its old shape, and the named-column
+    # INSERT below would fail on it with "no column named delivery".
+    # Guarded against a same-instant second migrator (bot + API starting
+    # together): a duplicate-column error is swallowed only when the
+    # column is now really there.
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(captures)")]
+    if "delivery" not in cols:
+        try:
+            conn.execute("ALTER TABLE captures ADD COLUMN delivery INTEGER NOT NULL DEFAULT 0")
+        except sqlite3.OperationalError:
+            cols = [r[1] for r in conn.execute("PRAGMA table_info(captures)")]
+            if "delivery" not in cols:
+                raise
     conn.execute(
         "CREATE TABLE IF NOT EXISTS last_weight"
         "(customer_number INTEGER PRIMARY KEY, last_weight REAL)"
@@ -355,14 +370,25 @@ class Handler(BaseHTTPRequestHandler):
                     self._json(200, {"error": "That weight is not above the last weight - check the scale and try again"})
                     return
                 net = net_weight(weight, last)
+                # Delivery is read from this one-shot command's own parse
+                # (same rule as the bot: a delivery word on an earlier
+                # tare POST does not carry over, each POST stands alone).
+                delivery = 1 if parsed["delivery"] else 0
                 conn.execute(
-                    "INSERT INTO captures VALUES (?, ?, ?, ?, ?, datetime('now'))",
-                    (cust, feed, weight, net, last),
+                    "INSERT INTO captures (customer_number, feed_number, full_weight, net, tare, created_at, delivery) "
+                    "VALUES (?, ?, ?, ?, ?, datetime('now'), ?)",
+                    (cust, feed, weight, net, last, delivery),
                 )
                 conn.execute(
                     "INSERT OR REPLACE INTO last_weight VALUES (?, ?)", (cust, weight)
                 )
                 conn.commit()
+                if delivery:
+                    self._json(200, {
+                        "reply": f"Customer {cust}, Feed {feed} — Full Weight {weight:g} lb, Tare {last:g} lb, Net {net:g} lb. For delivery — load it on the trailer.",
+                        "net_lb": net,
+                    })
+                    return
                 self._json(200, {
                     "reply": f"Customer {cust}, Feed {feed} — Full Weight {weight:g} lb, Tare {last:g} lb, Net {net:g} lb. You can move.",
                     "net_lb": net,

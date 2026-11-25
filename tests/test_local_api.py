@@ -177,6 +177,67 @@ class LocalApiAuthTests(unittest.TestCase):
         status, _ = self._request("GET", "/api/weight")
         self.assertEqual(status, 200)
 
+    def test_capture_for_delivery_stores_flag_and_names_trailer(self):
+        # §88.1: the Pi API is the stateless twin of the bot flow — the
+        # one-shot command carries "for delivery", the row stores it.
+        local_api._latest = {"weight_lb": 210.0, "stable": True,
+                             "updated_at": time.time()}
+        status, body = self._request(
+            "POST", "/api/capture", {"text": "16 7 tare"},
+            {"X-Feedstore-Token": "test-token"})
+        self.assertEqual(status, 200)
+        local_api._latest = {"weight_lb": 340.0, "stable": True,
+                             "updated_at": time.time()}
+        status, body = self._request(
+            "POST", "/api/capture", {"text": "16 7 capture for delivery"},
+            {"X-Feedstore-Token": "test-token"})
+        self.assertEqual(status, 200)
+        payload = json.loads(body)
+        self.assertIn("For delivery", payload.get("reply", ""))
+        self.assertIn("trailer", payload.get("reply", ""))
+        self.assertEqual(payload.get("net_lb"), 130)
+        with sqlite3.connect(self.db_path) as conn:
+            row = conn.execute("SELECT delivery FROM captures").fetchone()
+        self.assertEqual(row[0], 1)
+
+    def test_plain_capture_stores_zero(self):
+        local_api._latest = {"weight_lb": 210.0, "stable": True,
+                             "updated_at": time.time()}
+        status, _ = self._request(
+            "POST", "/api/capture", {"text": "16 7 tare"},
+            {"X-Feedstore-Token": "test-token"})
+        self.assertEqual(status, 200)
+        local_api._latest = {"weight_lb": 340.0, "stable": True,
+                             "updated_at": time.time()}
+        status, body = self._request(
+            "POST", "/api/capture", {"text": "16 7 capture"},
+            {"X-Feedstore-Token": "test-token"})
+        self.assertEqual(status, 200)
+        payload = json.loads(body)
+        self.assertIn("You can move", payload.get("reply", ""))
+        with sqlite3.connect(self.db_path) as conn:
+            row = conn.execute("SELECT delivery FROM captures").fetchone()
+        self.assertEqual(row[0], 0)
+
+    def test_old_schema_db_without_delivery_column_is_migrated(self):
+        # Same migration as the bot: a Pi DB created before the column
+        # existed must gain it, or the named-column INSERT fails.
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "CREATE TABLE captures (customer_number INTEGER, feed_number INTEGER, "
+                "full_weight REAL, net REAL, tare REAL, created_at TEXT)"
+            )
+            conn.execute(
+                "CREATE TABLE last_weight (customer_number INTEGER PRIMARY KEY, last_weight REAL)"
+            )
+            conn.commit()
+        conn = local_api.db()
+        try:
+            cols = [r[1] for r in conn.execute("PRAGMA table_info(captures)")]
+        finally:
+            conn.close()
+        self.assertIn("delivery", cols)
+
     def test_writes_allowed_when_no_token_configured(self):
         local_api.API_TOKEN = None
         status, body = self._request("POST", "/api/capture", {"text": "16 7 capture"})

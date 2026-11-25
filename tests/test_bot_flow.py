@@ -15,6 +15,7 @@ SIMULATED_WEIGHT env var; the DB is a temp file per test.
 """
 
 import os
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -242,6 +243,73 @@ class TestBotParseFlow(unittest.IsolatedAsyncioTestCase):
         upd = _FakeUpdate("/cancel")
         await self.bot.cancel_cmd(upd, ctx)
         self.assertTrue(any("Nothing to cancel" in r for r in upd.message.replies))
+
+
+    # --- Delivery flag: parsed, stored, and shown (§88.1) ---
+
+    async def test_delivery_capture_stores_flag_and_names_the_trailer(self):
+        ctx = _FakeContext()
+        await self._save_tare(ctx)
+        self._set_weight(340)
+        replies = await self._send(ctx, "16 7 capture for delivery")
+        self.assertTrue(any("For delivery" in r and "trailer" in r for r in replies), replies)
+        self.assertTrue(all("You can move" not in r for r in replies), replies)
+        with sqlite3.connect(os.environ["FEEDSTORE_DB"]) as conn:
+            row = conn.execute(
+                "SELECT delivery FROM captures WHERE customer_number = 16 AND feed_number = 7"
+            ).fetchone()
+        self.assertEqual(row[0], 1)
+
+    async def test_plain_capture_stores_zero_and_says_you_can_move(self):
+        ctx = _FakeContext()
+        await self._save_tare(ctx)
+        self._set_weight(340)
+        replies = await self._send(ctx, "16 7 capture")
+        self.assertTrue(any("You can move" in r for r in replies), replies)
+        with sqlite3.connect(os.environ["FEEDSTORE_DB"]) as conn:
+            row = conn.execute(
+                "SELECT delivery FROM captures WHERE customer_number = 16 AND feed_number = 7"
+            ).fetchone()
+        self.assertEqual(row[0], 0)
+
+    async def test_delivery_word_on_tare_turn_alone_does_not_carry(self):
+        # Contract (§88.1): the tare completes and pops pending, the same
+        # way a feed number said at tare time does not carry to the full
+        # turn. The worker repeats "for delivery" on the capture message.
+        ctx = _FakeContext()
+        self._set_weight(210)
+        replies = await self._send(ctx, "16 7 tare for delivery")
+        self.assertTrue(any("Tare saved" in r for r in replies), replies)
+        self._set_weight(340)
+        replies = await self._send(ctx, "16 7 capture")
+        self.assertTrue(any("You can move" in r for r in replies), replies)
+        with sqlite3.connect(os.environ["FEEDSTORE_DB"]) as conn:
+            row = conn.execute(
+                "SELECT delivery FROM captures WHERE customer_number = 16 AND feed_number = 7"
+            ).fetchone()
+        self.assertEqual(row[0], 0)
+
+    async def test_old_schema_db_without_delivery_column_is_migrated(self):
+        # A Pi DB created before the delivery column existed keeps its
+        # old shape; init_db must add the column, or the capture INSERT
+        # fails with "no column named delivery" on the live Pi, not here.
+        old_path = str(Path(self.tmp.name) / "old.db")
+        with sqlite3.connect(old_path) as conn:
+            conn.execute(
+                "CREATE TABLE captures (customer_number INTEGER, feed_number INTEGER, "
+                "full_weight REAL, net REAL, tare REAL, created_at TEXT)"
+            )
+            conn.execute(
+                "CREATE TABLE last_weight (customer_number INTEGER PRIMARY KEY, last_weight REAL)"
+            )
+            conn.commit()
+        os.environ["FEEDSTORE_DB"] = old_path
+        self.bot.init_db(old_path)
+        ctx = _FakeContext()
+        await self._save_tare(ctx)
+        self._set_weight(340)
+        replies = await self._send(ctx, "16 7 capture for delivery")
+        self.assertTrue(any("For delivery" in r for r in replies), replies)
 
 
 if __name__ == "__main__":

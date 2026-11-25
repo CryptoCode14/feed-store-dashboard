@@ -81,10 +81,27 @@ def init_db(db_path: str) -> None:
                 full_weight REAL,
                 net REAL,
                 tare REAL,
-                created_at TEXT
+                created_at TEXT,
+                delivery INTEGER NOT NULL DEFAULT 0
             )
             """
         )
+        # A Pi DB created before the delivery column existed keeps its
+        # old shape (CREATE TABLE IF NOT EXISTS never alters it), so
+        # migrate it: without this the named-column INSERT below fails
+        # with "no column named delivery" on a live Pi, not in tests.
+        # The ALTER is guarded against a same-instant second migrator
+        # (bot + Pi API starting together on one Pi): if the column
+        # appears between the PRAGMA check and the ALTER, the duplicate
+        # error is swallowed only when the column is now really there.
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(captures)")]
+        if "delivery" not in cols:
+            try:
+                conn.execute("ALTER TABLE captures ADD COLUMN delivery INTEGER NOT NULL DEFAULT 0")
+            except sqlite3.OperationalError:
+                cols = [r[1] for r in conn.execute("PRAGMA table_info(captures)")]
+                if "delivery" not in cols:
+                    raise
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS last_weight (
@@ -142,7 +159,7 @@ async def board(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         with sqlite3.connect(db_path) as conn:
             conn.row_factory = sqlite3.Row
             rows = conn.execute(
-                "SELECT customer_number, feed_number, net FROM captures "
+                "SELECT customer_number, feed_number, net, delivery FROM captures "
                 "WHERE date(created_at) = ? ORDER BY rowid",
                 (today,),
             ).fetchall()
@@ -160,9 +177,12 @@ async def board(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     parts: list[str] = []
     total = 0.0
     for row in rows:
-        parts.append(
+        line = (
             f"Customer {row['customer_number']} — Feed {row['feed_number']} Net {row['net']} lb"
         )
+        if row["delivery"]:
+            line += " — DELIVERY"
+        parts.append(line)
         total += float(row["net"])
     summary = ", ".join(parts) + f". Total feed {total:g} lb."
     await update.message.reply_text(
@@ -520,16 +540,29 @@ async def run_parse_flow(update: Update, context: ContextTypes.DEFAULT_TYPE, tex
                 return
             net = full_weight - tare
             created_at = datetime.now().isoformat()
+            # Delivery belongs to the capture message: pending["delivery"]
+            # is set from the completing message's own parse ("16 8 capture
+            # for delivery"). A delivery word on the TARE turn does not
+            # carry over — the tare completes and pops pending, the same
+            # way a feed number said at tare time does not carry to the
+            # full turn; the worker repeats it on the capture message.
+            delivery = 1 if pending.get("delivery") else 0
             conn.execute(
-                "INSERT INTO captures (customer_number, feed_number, full_weight, net, tare, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (customer, feed, full_weight, net, tare, created_at),
+                "INSERT INTO captures (customer_number, feed_number, full_weight, net, tare, created_at, delivery) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (customer, feed, full_weight, net, tare, created_at, delivery),
             )
             conn.execute(
                 "INSERT OR REPLACE INTO last_weight (customer_number, last_weight) VALUES (?, ?)",
                 (customer, full_weight),
             )
             conn.commit()
+        if delivery:
+            await update.message.reply_text(
+                f"Customer {customer}, Feed {feed} — Full Weight {full_weight:g} lb, "
+                f"Tare {tare:g} lb, Net {net:g} lb. For delivery — load it on the trailer."
+            )
+            return
         await update.message.reply_text(
             f"Customer {customer}, Feed {feed} — Full Weight {full_weight:g} lb, "
             f"Tare {tare:g} lb, Net {net:g} lb. You can move."
