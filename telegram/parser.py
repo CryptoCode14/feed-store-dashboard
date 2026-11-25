@@ -68,7 +68,7 @@ def parse_command(raw: str) -> dict:
     ambiguous_field ("customer"/"feed"/None),
     ambiguous_options (list[int]|None — the two numbers to choose between),
     raw."""
-    text = (raw or "").lower().strip()
+    text = re.sub(r"\s+", " ", (raw or "").lower().strip().replace("-", " "))
     out = {
         "customer_number": None,
         "feed_number": None,
@@ -91,17 +91,35 @@ def parse_command(raw: str) -> dict:
         out["action"] = "full"
 
     cust = re.search(
-        r"(?:customer|cust|ticket)(?:\s+number)?\s+(\d+|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\b",
+        # All number words, longest-first: "seventy" must not match as
+        # "seven", and a tens+ones compound ("sixty seven" = 67) must
+        # match whole instead of stopping at the tens word. The customer
+        # regex was capped at sixteen..ninety, so "customer seven" asked
+        # "Which customer?" for a customer the user had already named.
+        r"(?:customer|cust|ticket)(?:\s+number)?\s+(\d+|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)\s+(?:one|two|three|four|five|six|seven|eight|nine)|seventy|eighty|ninety|seventeen|eighteen|nineteen|sixteen|fifteen|fourteen|thirteen|twelve|eleven|twenty|thirty|forty|fifty|sixty|ten|nine|eight|seven|six|five|four|three|two|one|hundred)\b",
         text,
     )
     cust_word = cust.group(1) if cust else None
+    lead_cust_word = None
     if cust:
         out["customer_number"] = _words_to_number(cust.group(1))
     else:
-        lead = re.match(r"^(\d+)\s+(\d+)", text)
+        # Bare leading number: "16 7 capture" — or the word form a voice
+        # transcript gives, "sixteen 7 capture". Second slot is digits
+        # only on purpose: "sixty seven 7 capture" must NOT split into
+        # customer 60 / feed 7 (the true customer is 67), so a two-word
+        # lead falls through to "Which customer?" instead of guessing.
+        # "hundred" is left out for the same reason ("one hundred 7"
+        # would split into customer 1 / feed 100).
+        lead = re.match(
+            r"^(\d+|seventy|eighty|ninety|seventeen|eighteen|nineteen|sixteen|fifteen|fourteen|thirteen|twelve|eleven|twenty|thirty|forty|fifty|sixty|ten|nine|eight|seven|six|five|four|three|two|one)\s+(\d+)",
+            text,
+        )
         if lead:
-            out["customer_number"] = int(lead.group(1))
+            out["customer_number"] = _words_to_number(lead.group(1))
             out["feed_number"] = int(lead.group(2))
+            if not lead.group(1).isdigit():
+                lead_cust_word = lead.group(1)
 
     feed = re.search(
         # All number words, not just seven..eleven: a feed word outside
@@ -123,7 +141,7 @@ def parse_command(raw: str) -> dict:
     # Ambiguous number words — flag, do not guess. ambiguous_options is
     # the pair as numbers, so the caller can accept only those two as the
     # answer (any other number is re-asked, never silently taken).
-    cust_pair = _pair_for(cust_word)
+    cust_pair = _pair_for(cust_word) or _pair_for(lead_cust_word)
     feed_pair = _pair_for(feed_word)
     if cust_pair:
         out["ambiguous"] = f"Did you say {cust_pair[0]} or {cust_pair[1]}?"

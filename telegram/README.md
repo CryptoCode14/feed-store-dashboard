@@ -25,6 +25,7 @@ Fill in `/etc/feedstore.env` (never commit it):
 ```bash
 TELEGRAM_BOT_TOKEN=123456:ABC...        # from BotFather — does not exist yet
 ALLOWED_CHAT_IDS=1658762691             # staff chat/user ids, comma-separated
+                                       # unset or empty = the bot answers nobody
 FEEDSTORE_DB=/opt/feedstore/feedstore.db
 ```
 

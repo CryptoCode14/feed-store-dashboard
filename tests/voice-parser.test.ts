@@ -47,6 +47,50 @@ describe("parseVoiceText", () => {
     assert.equal(p.ambiguous, "eighteen or eighty");
   });
 
+  it("parses customer seven (words below sixteen were dropped)", () => {
+    // The customer regex was capped at sixteen..ninety, so "customer
+    // seven" asked "Which customer?" for a customer already named.
+    const p = parseVoiceText("customer seven feed 7 capture");
+    assert.equal(p.customerNumber, 7);
+    assert.equal(p.feedNumber, 7);
+    assert.equal(p.action, "full");
+    assert.equal(p.question, undefined);
+    assert.equal(parseVoiceText("customer one feed 7 tare").customerNumber, 1);
+  });
+
+  it("parses customer sixty seven as 67, not 60", () => {
+    const p = parseVoiceText("customer sixty seven feed 7 capture");
+    assert.equal(p.customerNumber, 67);
+    assert.equal(p.ambiguous, undefined);
+    // Transcript noise — double space, hyphen — must not break the
+    // compound back into a bare tens word (60).
+    assert.equal(
+      parseVoiceText("customer sixty  seven feed 7 capture").customerNumber,
+      67,
+    );
+    assert.equal(
+      parseVoiceText("customer sixty-seven feed 7 capture").customerNumber,
+      67,
+    );
+  });
+
+  it("parses a bare leading word number and flags the pair", () => {
+    const p = parseVoiceText("sixteen 7 capture");
+    assert.equal(p.customerNumber, 16);
+    assert.equal(p.feedNumber, 7);
+    assert.equal(p.ambiguous, "sixteen or sixty");
+    assert.equal(p.ambiguousField, "customer");
+  });
+
+  it("asks rather than splitting a two-word lead", () => {
+    // "sixty seven 7 capture" is customer 67 — splitting it into
+    // customer 60 / feed 7 would capture the wrong customer.
+    assert.equal(
+      parseVoiceText("sixty seven 7 capture").question,
+      "Which customer?",
+    );
+  });
+
   it("does not flag sixty pounds (a quantity) as ambiguous", () => {
     const p = parseVoiceText("customer 16 feed 7 sixty pounds");
     assert.equal(p.ambiguous, undefined);

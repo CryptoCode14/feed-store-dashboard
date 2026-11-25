@@ -46,10 +46,19 @@ def get_db_path() -> str:
     return os.getenv("FEEDSTORE_DB", "feedstore.db")
 
 
-def get_allowed_chat_ids() -> set[int] | None:
+def get_allowed_chat_ids() -> set[int]:
+    """Staff chat ids from ALLOWED_CHAT_IDS. Fail closed: unset or empty
+    means the bot answers nobody, not everybody. An open-by-default bot
+    that writes capture data is a hole; the setup.sh template already
+    ships ALLOWED_CHAT_IDS= (empty), so this only changes the case where
+    the key is missing entirely."""
     raw = os.getenv("ALLOWED_CHAT_IDS")
     if raw is None:
-        return None
+        log.warning(
+            "ALLOWED_CHAT_IDS is not set; the bot answers nobody until "
+            "staff chat ids are set."
+        )
+        return set()
     ids: set[int] = set()
     for piece in raw.split(","):
         piece = piece.strip()
@@ -221,7 +230,18 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     with tempfile.TemporaryDirectory() as td:
         ogg_path = Path(td) / "voice.ogg"
         wav_path = Path(td) / "voice.wav"
-        await tg_file.download_to_drive(ogg_path)
+        try:
+            await tg_file.download_to_drive(ogg_path)
+        except Exception:
+            # A failed download used to raise out of the handler with no
+            # reply at all — the worker heard nothing. Same plain-words
+            # answer as every other voice failure.
+            log.exception("Voice file download failed")
+            await update.message.reply_text(
+                "Voice notes need the Pi voice service, which is not set up yet. "
+                "Type the order instead — it works the same way."
+            )
+            return
         try:
             subprocess.run(
                 ["ffmpeg", "-y", "-i", str(ogg_path), "-ar", "16000", "-ac", "1", str(wav_path)],
@@ -491,8 +511,11 @@ async def main() -> None:
         sys.exit(1)
 
     allowed_ids = get_allowed_chat_ids()
-    if allowed_ids is None:
-        log.warning("ALLOWED_CHAT_IDS is not set; the bot is open to all chats.")
+    if not allowed_ids:
+        log.warning(
+            "ALLOWED_CHAT_IDS is empty; the bot answers nobody until "
+            "staff chat ids are set."
+        )
 
     app = Application.builder().token(token).build()
     app.bot_data["allowed_ids"] = allowed_ids
