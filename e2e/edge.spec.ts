@@ -511,3 +511,55 @@ test("a new tab opened mid-session with no ?role= lands on the front counter (Pa
   await expect(fourth.getByRole("button", { name: "Send order" })).toBeVisible();
   await expect(fourth.getByText("ORDERS TODAY")).toHaveCount(0);
 });
+
+test("typed voice order fills the form and lands on TV and phone (Pass 58, §73)", async ({ page }) => {
+  // Job 1(a) re-verified by probe58 (45/45) after the Pass 51-57 store
+  // changes; this locks the typed path in the suite. The unit tests
+  // cover the parser and the fragment/ambiguity branches (Pass 50);
+  // this is the only test that drives the whole typed flow in a real
+  // browser: type it, check the approval card, send it, see it land.
+  // 400 lbs Cracked Corn at the $0.32 placeholder = $128.00.
+  await page.goto("/?role=front");
+  await expect(page.getByRole("heading", { name: "Talk to take an order" })).toBeVisible();
+  await page.getByPlaceholder(/Type it like you would say it/).fill("customer 42 feed 7 400 pounds capture");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  const approval = page.locator("div.card.mb-4");
+  await expect(approval.getByText("Customer 42", { exact: true })).toBeVisible();
+  await expect(approval.getByText("Feed 7 · Cracked Corn")).toBeVisible();
+  await expect(approval.getByText("400 lbs")).toBeVisible();
+  await expect(approval.getByText(/full weight/i)).toBeVisible();
+  await expect(approval.getByText(/tare/i)).toHaveCount(0);
+  await approval.getByRole("button", { name: "Send order" }).click();
+  await expect(page.locator('input[type="number"]').first()).toHaveValue("42");
+  await expect(page.locator("select").first()).toHaveValue("7");
+  await expect(page.locator('input[placeholder="lbs"]').first()).toHaveValue("400");
+  await page.getByRole("button", { name: "Send order", exact: true }).click();
+  await expect(page.getByText(/Order sent.*Customer 42/)).toBeVisible();
+  // Same context, shared localStorage: the order is on the TV and phone.
+  const tvPage = await page.context().newPage();
+  await tvPage.setViewportSize({ width: 1920, height: 1080 });
+  await tvPage.goto("/?role=tv");
+  await expect(tvPage.locator("article", { hasText: "Customer 42" }).getByText("400 lbs Cracked Corn")).toBeVisible();
+  const phonePage = await page.context().newPage();
+  await phonePage.setViewportSize({ width: 390, height: 844 });
+  await phonePage.goto("/?role=phone");
+  await expect(phonePage.locator("article", { hasText: "Customer 42" }).getByText("400 lbs Cracked Corn · $128.00")).toBeVisible();
+});
+
+test("Fix it on the voice approval sends nothing and leaves the form empty (Pass 58, §73)", async ({ page }) => {
+  // Job 1(d): rejecting the approval card must not send an order and
+  // must not leave a half-filled form behind for the next order.
+  await page.goto("/?role=front");
+  await page.getByPlaceholder(/Type it like you would say it/).fill("customer 44 feed 7 100 pounds capture");
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  const approval = page.locator("div.card.mb-4");
+  await expect(approval.getByText("Customer 44", { exact: true })).toBeVisible();
+  await approval.getByRole("button", { name: "Fix it" }).click();
+  await expect(approval).toHaveCount(0);
+  await expect(page.locator('input[type="number"]').first()).toHaveValue("");
+  await expect(page.locator("select").first()).toHaveValue("");
+  const tvPage = await page.context().newPage();
+  await tvPage.setViewportSize({ width: 1920, height: 1080 });
+  await tvPage.goto("/?role=tv");
+  await expect(tvPage.getByText("Customer 44")).toHaveCount(0);
+});
