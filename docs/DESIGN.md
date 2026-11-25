@@ -3480,3 +3480,7 @@ One browser context, three tabs sharing localStorage (front first with the seed,
 - Remaining nits (recorded, not blocking): front rail under a MISSED status still says "waiting 22 min" (§66.7); 5-line form boundary (§46 ruling); Done-column empty bottom at 0 done on a rush board (§29 ruling); phone Past footer copyright wraps to two lines at 390px (§81.6); after a 5+ exchange voice transcript the form Send order sits ~142px below the 820 fold (§85.4); settings role labels wrap to two lines at 390px (§86.3 — the buttons hold them, pre-existing shape).
 - Banner priority for re-weighs (§68.6): a re-weigh that is not among the two newest arrivals gets no banner — the Weigh-ins tab/badge carries it. Design call for Westin, not a bug fix.
 - Known limitation, NOT fixed (out of scope — needs the live Pi-to-front sync, §47): a bot capture still creates no front order. The delivery flag survives inside the bot's own world (reply + SQLite + /board); the front only learns of a delivery when the order is entered there.
+
+### 91.12 Push record
+
+- Work commit `f5257b0` merged dashboard-v2 INTO main as `960d894`, pushed to origin 2026-11-25 ~20:25 UTC. Verified on origin: main `960d894`; dashboard-v2 is this record commit.
