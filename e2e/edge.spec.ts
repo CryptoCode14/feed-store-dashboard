@@ -563,3 +563,109 @@ test("Fix it on the voice approval sends nothing and leaves the form empty (Pass
   await tvPage.goto("/?role=tv");
   await expect(tvPage.getByText("Customer 44")).toHaveCount(0);
 });
+
+test("front Weigh-ins at the 20 cap with a re-weigh: strip $1064.65, pruned weigh's earlier card shows captured dollars (Pass 64, §79)", async ({ page }) => {
+  // probe64, locked in-suite. 21 arrivals, so the oldest prunes:
+  // Diaz (CC 100 ordered, 90 weighed, $28.80) first, then 17
+  // single-feed weighs, then Garcia re-weighed 190 lbs ($60.80)
+  // then 180 lbs ($57.60), then Customer 16 multi-feed last
+  // ($133.45). Kept 20: 17 singles + both Garcia events + C16.
+  // Latest-per-customer strip: singles $873.60 + Garcia $57.60 +
+  // C16 $133.45 = $1064.65, 20 events, 22 feed lines. The
+  // all-events sum $1125.45 (which counts the superseded $60.80)
+  // must never appear. Diaz's event is pruned, so his order lands
+  // in "Weighed earlier" — and its card must show the captured
+  // $28.80 with "short 10 lbs", never the ordered $32.00.
+  const feeds = [
+    { feedNumber: 7, feedName: "Cracked Corn", pricePerLb: 0.32 },
+    { feedNumber: 8, feedName: "Barley", pricePerLb: 0.28 },
+    { feedNumber: 9, feedName: "Layer Pellets", pricePerLb: 0.41 },
+    { feedNumber: 10, feedName: "Sweet Feed", pricePerLb: 0.36 },
+    { feedNumber: 11, feedName: "Alfalfa Pellets", pricePerLb: 0.3 },
+  ];
+  const line = (feedNumber: number, qtyLb: number, pricePerLb?: number) => {
+    const f = feeds.find((x) => x.feedNumber === feedNumber)!;
+    return { feedNumber, feedName: f.feedName, qtyLb, pricePerLb: pricePerLb ?? f.pricePerLb };
+  };
+  const now = Date.now();
+  const notifs: { id: string; customerNumber: number; lines: { feedNumber: number; fullWeightLb: number; netLb: number }[]; receivedAt: number }[] = [];
+  const orders: Record<string, unknown>[] = [];
+  // Diaz, oldest — pruned on load.
+  notifs.push({ id: "n22", customerNumber: 22, lines: [{ feedNumber: 7, fullWeightLb: 300, netLb: 90 }], receivedAt: now - 22 * 60000 });
+  orders.push({ id: "ord-22", customerNumber: 22, customerName: "R. Diaz", lines: [line(7, 100)], status: "weighing", delivery: false, scheduled: false, ageMin: 40, acknowledged: true, netLb: 90, tareLb: 210, fullWeightLb: 300, capturedLines: [line(7, 90)] });
+  // 17 single-feed weighs, customers 23..39.
+  for (let i = 0; i < 17; i++) {
+    const num = 23 + i;
+    const f = feeds[i % feeds.length];
+    const net = 100 + (i % 5) * 30;
+    notifs.push({ id: `n${num}`, customerNumber: num, lines: [{ feedNumber: f.feedNumber, fullWeightLb: net + 210, netLb: net }], receivedAt: now - (21 - i) * 60000 });
+    orders.push({ id: `ord-${num}`, customerNumber: num, customerName: `Customer ${num}`, lines: [line(f.feedNumber, net)], status: "weighing", delivery: false, scheduled: false, ageMin: 39 - i, acknowledged: true, netLb: net, tareLb: 210, fullWeightLb: net + 210, capturedLines: [line(f.feedNumber, net)] });
+  }
+  // Garcia re-weigh pair.
+  notifs.push({ id: "n17a", customerNumber: 17, lines: [{ feedNumber: 7, fullWeightLb: 400, netLb: 190 }], receivedAt: now - 3 * 60000 });
+  notifs.push({ id: "n17b", customerNumber: 17, lines: [{ feedNumber: 7, fullWeightLb: 390, netLb: 180 }], receivedAt: now - 2 * 60000 });
+  orders.push({ id: "ord-17", customerNumber: 17, customerName: "A. Garcia", lines: [line(7, 200)], status: "weighing", delivery: true, scheduled: false, ageMin: 22, acknowledged: false, netLb: 180, tareLb: 210, fullWeightLb: 390, capturedLines: [line(7, 180)] });
+  // Customer 16 multi-feed, newest.
+  notifs.push({ id: "n16", customerNumber: 16, lines: [{ feedNumber: 7, fullWeightLb: 340, netLb: 130 }, { feedNumber: 8, fullWeightLb: 485, netLb: 145 }, { feedNumber: 9, fullWeightLb: 610, netLb: 125 }], receivedAt: now - 1 * 60000 });
+  orders.push({ id: "ord-16", customerNumber: 16, customerName: "Customer 16", lines: [line(7, 130), line(8, 145), line(9, 125)], status: "weighing", delivery: false, scheduled: false, ageMin: 6, acknowledged: true, netLb: 400, tareLb: 210, fullWeightLb: 610, capturedLines: [line(7, 130), line(8, 145), line(9, 125)] });
+  // Patel: captured total only, no event — the legacy earlier shape.
+  orders.push({ id: "ord-19", customerNumber: 19, customerName: "S. Patel", lines: [line(11, 260)], status: "ready", delivery: false, scheduled: false, ageMin: 31, acknowledged: true, netLb: 260, fullWeightLb: 260 });
+  // Two done orders (excluded from earlier) and two still waiting.
+  orders.push({ id: "ord-14", customerNumber: 14, customerName: "D. Miller", lines: [line(8, 180)], status: "done", delivery: false, scheduled: false, ageMin: 58, doneMinAgo: 12, acknowledged: true, netLb: 180 });
+  orders.push({ id: "ord-15", customerNumber: 15, customerName: "K. Brooks", lines: [line(9, 90)], status: "done", delivery: true, scheduled: false, ageMin: 74, doneMinAgo: 25, acknowledged: true, netLb: 90 });
+  orders.push({ id: "ord-46", customerNumber: 46, customerName: "N. Pike", lines: [line(10, 140)], status: "incoming", delivery: false, scheduled: false, ageMin: 9, acknowledged: false });
+  orders.push({ id: "ord-47", customerNumber: 47, customerName: "O. Quinn", lines: [line(8, 60)], status: "incoming", delivery: false, scheduled: false, ageMin: 7, acknowledged: false });
+  const seed = JSON.stringify({
+    orders,
+    scheduled: [],
+    settings: { role: "front", tuesdayShowTime: "8:00 AM", soundOn: false, voiceEndpoint: "" },
+    feeds,
+    lastDone: null,
+    lastDoneStatus: null,
+    notifications: notifs,
+    lastWeighInsReadAt: 0,
+  });
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await page.addInitScript((s) => localStorage.setItem("feedstore-v2-state-v1", s), seed);
+  await page.goto("/?role=front");
+  await page.waitForTimeout(500);
+  // Banner stack is the latest two arrivals, newest first (C16,
+  // then Garcia's re-weigh), with the +18 line and the footnote once.
+  const banners = page.locator(".weigh-arrive");
+  await expect(banners).toHaveCount(2);
+  await expect(banners.first()).toContainText("$133.45");
+  await expect(banners.nth(1)).toContainText("$57.60");
+  await expect(page.getByText("+18 more weigh-ins — see them on the Weigh-ins tab.")).toBeVisible();
+  await expect(page.getByText("Captured lines are also on the Weigh-ins tab.")).toHaveCount(1);
+  for (let i = 0; i < 2; i++) {
+    const btn = page.getByRole("button", { name: "Dismiss notification" }).first();
+    if (await btn.count()) await btn.click();
+    await page.waitForTimeout(200);
+  }
+  await page.getByRole("button", { name: /^Weigh-ins/ }).click();
+  await page.waitForTimeout(500);
+  const cards = page.locator("[data-testid^='weighed-card-']");
+  await expect(cards).toHaveCount(20);
+  await expect(cards.first()).toContainText("Customer 16");
+  await expect(cards.last()).toContainText("Customer 23");
+  await expect(page.locator("[data-testid='weighed-card-17']")).toHaveCount(2);
+  await expect(page.locator("[data-testid='weighed-card-22']")).toHaveCount(0);
+  const strip = await page.evaluate(
+    () => document.body.innerText.match(/Weighed today\s*(\d+)\s*Feed lines weighed\s*(\d+)\s*To ring up\s*(\$[\d.]+)/)?.slice(1)
+  );
+  expect(strip).toEqual(["20", "22", "$1064.65"]);
+  await expect(page.getByText("$1125.45")).toHaveCount(0);
+  // Diaz's pruned weigh: earlier card shows the captured $28.80,
+  // never the ordered $32.00, with the short annotation and no
+  // "Ring up: —".
+  const diaz = page.locator("[data-testid='earlier-card-22']");
+  await expect(diaz).toContainText("$28.80");
+  await expect(diaz).toContainText("short 10 lbs");
+  await expect(diaz).not.toContainText("$32.00");
+  await expect(diaz).not.toContainText("Ring up:");
+  // Patel keeps the legacy shape; done orders stay out of earlier.
+  await expect(page.locator("[data-testid='earlier-card-19']")).toContainText("$78.00");
+  await expect(page.locator("[data-testid='earlier-card-14']")).toHaveCount(0);
+  await expect(page.locator("[data-testid='earlier-card-15']")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Still waiting (2)" })).toBeVisible();
+});
