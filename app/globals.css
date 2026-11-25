@@ -128,7 +128,14 @@ body {
   }
 }
 
-.new-flash {
+/* Pass 24 (§39): this MUST be .ticket-enter.new-flash, not .new-flash.
+   Both classes set the `animation` shorthand, and a plain .new-flash
+   (0-1-0) loses the cascade to .ticket-enter (0-1-0, later in this file)
+   — the class landed on the ticket but the pulse never ran, so a new
+   order never flashed at all. The probe proved it: getAnimations()
+   listed only the finished ticketEnter, no flashPulse, box-shadow none.
+   The combined selector (0-2-0) wins regardless of file order. */
+.ticket-enter.new-flash {
   animation: flashPulse 400ms ease-out 2;
 }
 

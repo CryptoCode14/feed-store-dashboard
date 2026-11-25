@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Mic, Send, Pencil, VolumeX } from "lucide-react";
 import { BorderBeam } from "border-beam";
 import { ThinkingOrb } from "thinking-orbs";
@@ -26,10 +26,18 @@ export default function VoiceEntry({
   const [listeningError, setListeningError] = useState(false);
   const recordingRef = useRef<{ stop: () => void } | null>(null);
   const [transcript, setTranscript] = useState<Message[]>([]);
+  // Pass 24 (§39): the transcript box caps at 280px and scrolls, but it
+  // never followed itself — after a few orders the newest exchange sat
+  // below the fold and the clerk had to scroll a chat box by hand to see
+  // what the board just asked. The box now pins to the latest message.
+  const transcriptRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const box = transcriptRef.current;
+    if (box) box.scrollTop = box.scrollHeight;
+  }, [transcript]);
   const [typedValue, setTypedValue] = useState("");
   const [approval, setApproval] = useState<{ parsed: ParsedOrder; draft: any } | null>(null);
   const [ambiguityOptions, setAmbiguityOptions] = useState<{ a: string; b: string } | null>(null);
-  const [awaitingQuestion, setAwaitingQuestion] = useState("");
   const [pendingAmbiguous, setPendingAmbiguous] = useState<{ raw: string; parsed: ParsedOrder } | null>(null);
   // Partial order waiting on the one short question ("Which customer?" …).
   // A fragment answer merges into it instead of starting over and losing it.
@@ -73,7 +81,6 @@ export default function VoiceEntry({
   const continueParsed = (parsed: ParsedOrder) => {
     if (parsed.question) {
       setPendingParsed(parsed);
-      setAwaitingQuestion(parsed.question);
       addPiMessage(parsed.question);
       return;
     }
@@ -92,7 +99,6 @@ export default function VoiceEntry({
     addUserMessage(text);
     setApproval(null);
     setAmbiguityOptions(null);
-    setAwaitingQuestion("");
 
     let parsed = parseVoiceText(text);
     if (pendingParsed && parsed.customerNumber === undefined) {
@@ -163,7 +169,6 @@ export default function VoiceEntry({
   const fixIt = () => {
     setApproval(null);
     setAmbiguityOptions(null);
-    setAwaitingQuestion("");
     setPendingParsed(null);
   };
 
@@ -176,7 +181,6 @@ export default function VoiceEntry({
     addPiMessage(`Filled in. Customer ${customerNumber}, Feed ${feedNumber ?? "?"}. Check it, then send it.`);
     setApproval(null);
     setAmbiguityOptions(null);
-    setAwaitingQuestion("");
     setPendingParsed(null);
   };
 
@@ -260,7 +264,7 @@ export default function VoiceEntry({
         </div>
         )
       ) : (
-        <div className="rounded-lg border border-line bg-white min-h-[120px] max-h-[280px] overflow-y-auto p-3 mb-4 flex flex-col gap-3">
+        <div ref={transcriptRef} data-testid="voice-transcript" className="rounded-lg border border-line bg-white min-h-[120px] max-h-[280px] overflow-y-auto p-3 mb-4 flex flex-col gap-3">
           {transcript.map((msg, i) => (
             <div
               key={i}
@@ -294,12 +298,11 @@ export default function VoiceEntry({
         </button>
       </div>
 
-      {awaitingQuestion && (
-        <div className="mb-3 text-[14px] text-ink-soft italic">
-          {awaitingQuestion}
-        </div>
-      )}
-
+      {/* Pass 24 (§39): the italic pending-question line is deleted. It
+          duplicated the pi bubble in the transcript directly above the
+          input — the same question twice, ~100px apart. The bubble is
+          the prompt now that the box auto-scrolls to it; the question
+          still renders exactly once, as the latest pi message. */}
       {ambiguityOptions && (
         <div className="mb-3 flex gap-2">
           <button

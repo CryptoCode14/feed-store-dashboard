@@ -681,3 +681,34 @@ describe("Pass 23 (§38): fresh-eyes sweep — each fact once on the voice notic
     expect(screen.getByText("Any price you change here is used for every new order from now on.")).toBeInTheDocument();
   });
 });
+
+describe("Voice transcript: follows itself, asks each question once (DESIGN.md §39)", () => {
+  const typeOrder = (text: string) => {
+    const input = screen.getByPlaceholderText(/Type it like you would say it/);
+    fireEvent.change(input, { target: { value: text } });
+    fireEvent.keyDown(input, { key: "Enter" });
+  };
+
+  it("asks the pending question once — as the pi bubble, not also under the input", () => {
+    // "customer 16 feed 7" names a customer and a feed but no action, so
+    // the parser asks "Tare or full weight?". It used to render twice:
+    // the pi bubble in the transcript AND an italic line under the input.
+    // The bubble is the prompt now that the box auto-scrolls to it.
+    renderApp();
+    typeOrder("customer 16 feed 7");
+    expect(screen.getAllByText("Tare or full weight?")).toHaveLength(1);
+    expect(screen.getByTestId("voice-transcript")).toBeInTheDocument();
+  });
+
+  it("pins the transcript to the latest message instead of stranding it below the fold", () => {
+    // jsdom has no layout (scrollHeight is 0), so the box's scrollHeight
+    // is mocked to a tall value after the first message; the second
+    // message must then pin scrollTop to it.
+    renderApp();
+    typeOrder("customer 16 feed 7");
+    const box = screen.getByTestId("voice-transcript");
+    Object.defineProperty(box, "scrollHeight", { value: 500, configurable: true });
+    typeOrder("customer 17 feed 3");
+    expect(box.scrollTop).toBe(500);
+  });
+});

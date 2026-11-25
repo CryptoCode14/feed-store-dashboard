@@ -9,6 +9,20 @@ import PhoneRemote from "../components/PhoneRemote";
 
 type Role = "tv" | "front" | "phone";
 
+// Pass 24 (§39): the loading state was a bare grey sentence at the
+// top-left of an empty white screen, duplicated verbatim in the two
+// fallbacks below. The first paint of the app carries the brand now:
+// logo, store name, the same line — one component, both fallbacks.
+function LoadingBoard() {
+  return (
+    <main className="min-h-screen bg-white flex flex-col items-center justify-center gap-4 p-8">
+      <img src="/brand-logo.png" alt="West Slope Farm & Ranch" width={190} height={105} className="block h-auto" />
+      <p className="text-[20px] font-display font-bold text-ink">West Slope Farm &amp; Ranch Delta</p>
+      <p className="text-ink-soft">Loading the board…</p>
+    </main>
+  );
+}
+
 function RoleRouter() {
   const params = useSearchParams();
   const { settings, updateSettings } = useStore();
@@ -19,7 +33,11 @@ function RoleRouter() {
   const urlRoleConsumed = useRef(false);
 
   useEffect(() => {
-    const q = params.get("role");
+    // Pass 24 (§39): the match was case-sensitive, so ?role=TV silently
+    // showed the front counter on the TV — the URL said TV, the screen
+    // said FRONT COUNTER. Lowercase (and trim) before matching. An
+    // invalid value still falls back to front, the safe default.
+    const q = params.get("role")?.trim().toLowerCase();
     if ((q === "tv" || q === "front" || q === "phone") && !urlRoleConsumed.current) {
       urlRoleConsumed.current = true;
       setRole(q);
@@ -38,11 +56,7 @@ function RoleRouter() {
   }, [settings.role, role]);
 
   if (role === null) {
-    return (
-      <main className="min-h-screen bg-white p-8">
-        <p className="text-ink-soft">Loading the board…</p>
-      </main>
-    );
+    return <LoadingBoard />;
   }
   if (role === "tv") return <TvBoard />;
   if (role === "phone") return <PhoneRemote />;
@@ -51,13 +65,7 @@ function RoleRouter() {
 
 export default function Home() {
   return (
-    <Suspense
-      fallback={
-        <main className="min-h-screen bg-white p-8">
-          <p className="text-ink-soft">Loading the board…</p>
-        </main>
-      }
-    >
+    <Suspense fallback={<LoadingBoard />}>
       <RoleRouter />
     </Suspense>
   );
