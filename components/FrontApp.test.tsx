@@ -653,3 +653,31 @@ describe("Pass 22 (§37): Weighed earlier sorts oldest-first and shows its age; 
     expect(screen.getAllByText(/Tuesday/)).toHaveLength(1);
   });
 });
+
+describe("Pass 23 (§38): fresh-eyes sweep — each fact once on the voice notice and the Settings price panel", () => {
+  it("says voice is not connected once, then the typed fallback", () => {
+    // The notice read "Voice listening is not connected yet. The Pi
+    // voice service is not set up. Type the order below..." — sentences
+    // 1 and 2 state the same fact in adjacent breaths, the Pass 22
+    // Scheduled-empty-state class. Sentence 2 goes; the fact survives
+    // once, and the instruction is untouched.
+    renderApp();
+    expect(
+      screen.getByText("Voice listening is not connected yet. Type the order below and it works the same way.")
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Pi voice service/)).toBeNull();
+  });
+
+  it("says the price-change scope once, in the exact 'new orders only' line", () => {
+    // The panel read "Change them here and they update everywhere."
+    // then, directly below, "Any price you change here is used for
+    // every new order from now on." — the same fact twice, and the
+    // first is the loose one ("everywhere" reads retroactive). The
+    // first clause goes; the second keeps the exact scope.
+    renderApp();
+    fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
+    expect(screen.getByText("No real price list exists yet. These prices are placeholders.")).toBeInTheDocument();
+    expect(screen.queryByText(/update everywhere/)).toBeNull();
+    expect(screen.getByText("Any price you change here is used for every new order from now on.")).toBeInTheDocument();
+  });
+});

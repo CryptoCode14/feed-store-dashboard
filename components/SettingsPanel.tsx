@@ -215,7 +215,7 @@ export default function SettingsPanel() {
           <DollarSign className="w-5 h-5 text-ink-soft" />
           <h3 style={{ fontSize: 18, fontWeight: 700, margin: 0, color: "var(--color-ink)" }}>Feed list and prices</h3>
         </div>
-        <p style={{ marginBottom: 16, fontSize: 14, fontWeight: 600, color: "var(--color-ink)" }}>No real price list exists yet. These prices are placeholders. Change them here and they update everywhere.</p>
+        <p style={{ marginBottom: 16, fontSize: 14, fontWeight: 600, color: "var(--color-ink)" }}>No real price list exists yet. These prices are placeholders.</p>
         <p style={{ marginBottom: 16, fontSize: 13, color: "var(--color-ink-soft)" }}>Any price you change here is used for every new order from now on.</p>
         <table style={{ width: "100%", textAlign: "left", borderCollapse: "collapse", marginBottom: 4, background: "var(--color-white)", borderRadius: 8 }}>
           <thead>
