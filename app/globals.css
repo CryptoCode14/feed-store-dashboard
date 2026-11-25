@@ -751,3 +751,30 @@ body {
     padding: 8px 12px !important;
   }
 }
+
+/* Pass 72 (§87): fresh-eyes sweep found the same squeeze one level
+   down, on the two tabs the 390px nav/header fix had not
+   photographed. (1) The Scheduled card's `1fr auto` grid left ~90px
+   for the customer/feed text at 390px, so "Customer 20 — M. /
+   Johnson" and "300 lbs Cracked / Corn" broke mid-name across
+   three lines. (2) The Weigh-ins event rows' nowrap figures
+   ("Full 340 lbs · Net 130 lbs · $41.60", ~250px) left ~30px for
+   the feed name, so "Cracked / Corn" and "Layer / Pellets" split.
+   Below 520px both stack: the Scheduled card goes one column
+   (text full width, buttons full width below it — the column flex
+   stretches them), and each weigh line puts the feed name on its
+   own line with the figures below it, left-aligned. The earlier
+   rows wear the same class: their figures are shorter, but a
+   "short" annotation can grow them past the same squeeze. Above
+   520px nothing changes — the media query is the only thing that
+   moves, and the inline styles keep winning everywhere else. */
+@media (max-width: 520px) {
+  .sched-card {
+    grid-template-columns: 1fr !important;
+  }
+  .weigh-line {
+    flex-direction: column !important;
+    align-items: flex-start !important;
+    gap: 2px !important;
+  }
+}
