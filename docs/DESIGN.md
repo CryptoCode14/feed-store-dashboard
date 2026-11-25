@@ -1567,3 +1567,54 @@ Job 1 — audit docs/DESIGN.md + docs/brand-design-system.md against the code. M
 ### 58.8 Models
 
 - GLM 5.3 critique (free/glm-5.3, one short prompt, review of the §58 claims): CLEAN, with three minor flags, all addressed. (1) "Shipped palette hexes locked: not yet proven against shipped UI docs" — rejected, it misstates the test: test_shipped_palette_hexes reads app/globals.css itself, the shipped source of truth, and asserts the §20/§22 values are in it. (2) "Pi voice endpoint contrast looks wrong — clarify which side is authoritative" — already the record: §58.5 says the endpoint exists in code and the on-hardware test does not; code is authoritative for existence, the doc predates the endpoint. (3) "Keep Python test assertions strictly behavioral (no real manifest read at runtime)" — rejected: reading repo files is the established tests/ pattern (test_local_api.py reads the module the same way); the test asserts the shipped file, not a live server.
+
+- PUSHED TO MAIN: save point at this pass. dashboard-v2 `63abad3` ("Pass 43: documentation audit"), merged to main as `18c2057` ("Merge dashboard-v2 into main (save point, Pass 43)"), pushed 2026-11-25 ~13:10 UTC via gh HTTPS as CryptoCode14. Verified on origin: main `18c2057`, dashboard-v2 `63abad3`. Work continues on dashboard-v2; push again at the next green checkpoint.
+
+## 59. Pass 44 — fresh-eyes sweep + manifest end-to-end + voice re-check (2026-11-25, overnight)
+
+No code changed this pass. The Pass 43 fixes were verified in a fresh build and the standard screens re-read by eye; nothing found to fix. This is a verification pass, not a change pass.
+
+### 59.1 Inherited state verified before touching anything
+
+- Local tree `~/workspace/feed-store-dashboard/`, branch dashboard-v2, HEAD `ef26acc` = origin/dashboard-v2; origin/main `18c2057` (Pass 43 save point). DESIGN.md 1571 lines. :4173 server running (PID 1683, `python3 -m http.server 4173 -d out`), root 200. Left running.
+- Fresh `npm run build` pass (routes /, /_not-found, /privacy) before any screenshot, so the served output matches this exact tree.
+
+### 59.2 Job 1 — fresh-eyes re-review of the standard screens (stamp 202611251310, all 7 shots read by eye)
+
+- TV: 5 to pull, Done 2, Customer 16 per-feed lines (130/145/125), "2 done · $87.30 rung up", clear band, footer NAP. Density lock holding at the locked sizes; no left/top borders; no missing token from the Pass 43 globals.css cleanup breaking any surface — every screen renders on-palette, no unstyled fallback visible anywhere.
+- Front: bare tab row, honest voice stub, form fits exactly at 820 with one feed line, "On the board" rail top 3, totals panel grey/empty ("Add a feed and a weight to see the total").
+- Weigh banner: per-feed lines 130 lbs $41.60 / 145 lbs $40.60 / 125 lbs $51.25, ring-up $133.45. Solid maroon, no gold rim — correct, the demoWeigh seed is a restored weigh-in and the pulse fires on live arrival only.
+- Weigh-ins: strip 1 weighed / 3 lines / $133.45, Customer 16 card with Full/Net per feed, tare 210 lbs. "Weighed earlier" S. Patel #19, 260 lbs $78.00.
+- Settings: summary strip, role picker, Tuesday deliveries, feed list with the placeholder note and the new-orders-only price rule.
+- Phone: 5 to pull / 2 done, per-line amounts ($64.00, $30.80), Mark done only, no claim UI. Phone Past: "2 done · $87.30 rung up", Today-by-feed per-feed, Bring back.
+- Per-feed ring-up intact everywhere ($133.45 = $41.60 + $40.60 + $51.25; Past ledger $50.40 + $36.90 = $87.30; TV Done 2 · $87.30). No summed poundage anywhere.
+- §23 verdict: nothing reads cheap on any screen; no defect found, no fix made. The ruled-acceptable nits stand unchanged: ~230px white paper below the clear band on a 5-order queue (§28 lock); 5-line form boundary (§46 ruling); Done-column empty bottom at 0 done (§29 ruling). One observed-but-accepted variant of the §46 nit: with a long voice transcript the form's Send order sits below the 820px fold (y≈962) and the page scrolls to it — bounded, because the transcript box caps at 280px; not a defect to chase.
+
+### 59.3 Job 2a — Pass 43 manifest fix verified end to end in the fresh build (verification only; the fix landed in Pass 43)
+
+- `out/manifest.webmanifest` (fresh build, not the Pass 43 artifact): exact keys `background_color: #FFFFFF`, `theme_color: #7a1f2b`. Serves 200 from :4173 with Content-Type `application/manifest+json`.
+- Meta theme-color in the served HTML (`out/index.html`): `#7a1f2b` — matches the manifest and `app/layout.tsx` themeColor `#7a1f2b`. Manifest linked from the HTML.
+- All 4 icons listed in the manifest resolve 200, and their actual PNG dimensions (parsed from the files, not the filenames) match the listed sizes: icon-192 192x192, icon-512 512x512, icon-512-maskable 512x512, icon-180 180x180.
+- Note: `public/icons/` holds 2 further files not listed in the manifest (icon-152, icon-167) — harmless extras, not a defect.
+- Scope, stated plainly: this verifies emit + serve. PWA install / splash / offline behaviour was not tested this pass.
+
+### 59.4 Job 2b — voice entry with a long transcript + filled form (not re-checked since Pass 24)
+
+- Seed (scratch, deleted before committing): 6 typed exchanges building an 8-bubble transcript, then approval of "customer 16 feed 7 capture" to fill the form. Shot `voice-long-202611251310.png`, read by eye.
+- Transcript pinning holds, measured not assumed: before approval, scrollTop 152 = scrollHeight 430 − clientHeight 278 (real overflow, not a vacuous pass); after approval, 204 = 482 − 278. Stronger probe: scrolled the box to 0 by hand, appended one more exchange — the box re-pinned to max (152/152). The Pass 24 pin works even when the clerk has scrolled up.
+- Visually: the latest bubbles show (most recent orders + "Filled in. Customer 16, Feed 7. Check it, then send it."), earlier exchanges scrolled off. Maroon "you" bubbles right, grey pi bubbles left. Approval filled the form exactly: Customer number 16, feed line "Feed 7 · Cracked Corn". No defect.
+- The totals panel turns solid maroon once a feed line is filled (seen here with Cracked Corn, no lbs yet, so "Amount to ring up —"); grey when the form is empty (§59.2). Both states render correctly; this is the existing panel behaviour, not a regression from the token cleanup.
+
+### 59.5 Tests + gates
+
+- No product code changed, so no new tests. Full gate set re-run against this tree anyway (it is identical to the Pass 43 tree apart from this §59 record): Python 42/42 (`.venv/bin/python -m unittest discover -s tests`; pytest is not installed), vitest 136/136 (9 files), tsc exit 0, voice-parser 17/17 (`node --test tests/voice-parser.test.ts` — it is a node:test file, not a vitest file; running it under vitest finds no files, per vitest.config.ts), build pass, Playwright 10/10.
+- Scratch seeders (`seed44-voice.mjs`, `seed44-pin.mjs`) written as repo copies per the copy-into-repo-dir rule and deleted before committing; shots stay on disk (shots/ is gitignored).
+- Locked rules untouched: per-feed ring-up (§26), no claim model (§25), TV density lock (§28), no left/top borders, cream dead, palette A2, price edits price new orders only (§37 rule). Visibilitychange re-read NOT implemented (Westin's call, §47). Order-vs-capture question NOT redesigned (Westin's open design question, §47). No Supabase/Vercel/deploy. The --duration-*/--ease-brand motion tokens stay (deliberately left, §58.3).
+
+### 59.6 Models
+
+- GLM 5.3 critique (free/glm-5.3, one short prompt, review of the §59 claims): 6 flags, dispositions — (1) "Ring-up arithmetic wrong, 1.60+0.60+1.25=3.45" — REJECTED, the model misread the figures: the lines are $41.60 + $40.60 + $51.25 = $133.45 (recomputed in Python this pass) and $50.40 + $36.90 = $87.30. (2) "Claims 1 and 4 contradict" — ACCEPTED as a wording fix: §59.3 now says plainly the fix landed in Pass 43 and this pass is verification only. (3) "Scroll assertion can pass vacuously" — ADDRESSED with the stronger probe: overflow was real in both measurements and the scroll-up-then-append re-pin is verified (§59.4). (4) "'End to end' overstates" — ACCEPTED: scope is now stated as emit + serve, install/offline not tested (§59.3). (5) "Key naming" — the emitted file uses the spec keys `background_color` / `theme_color`, now quoted exactly (§59.3). (6) "Stamp sanity" — the stamp is the UTC `toISOString` stamp from shot.mjs, confirmed against `date -u` (202611251310) this pass.
+
+### 59.7 Open items carried forward, unchanged
+
+- Real feed list, Pi sync, BotFather token, frozen-tab catch-up semantics unmeasured (§55.3). The `/done` board update still waits on the Supabase sync. Nothing new opened this pass; nothing in the sweep needs Westin's call.
