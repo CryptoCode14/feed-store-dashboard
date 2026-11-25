@@ -200,12 +200,29 @@ export const DEFAULT_SETTINGS: Settings = {
   voiceEndpoint: "",
 };
 
+/** Physical total weight of an order in pounds. This is a scale fact,
+    NOT a ring-up number: never show it to the front as what to charge
+    (Westin 00:21 MST, DESIGN.md §26). Every feed has its own price, so
+    pounds across feeds must never be added up for ring-up. */
 export function orderTotalLb(o: Order): number {
   return o.lines.reduce((s, l) => s + l.qtyLb, 0);
 }
 
 export function orderCost(o: Order): number {
   return o.lines.reduce((s, l) => s + l.qtyLb * l.pricePerLb, 0);
+}
+
+/** Per-feed ring-up (Westin 00:21 MST, DESIGN.md §26): the only correct
+    way to show what a customer owes. Each feed is priced on its own —
+    qty × that feed's price — and only the DOLLARS are summed. Every
+    ring-up surface must show these lines first, then the total $. */
+export interface PerFeedAmount {
+  feedName: string;
+  qtyLb: number;
+  amount: number;
+}
+export function perFeedAmounts(o: Order): PerFeedAmount[] {
+  return o.lines.map((l) => ({ feedName: l.feedName, qtyLb: l.qtyLb, amount: l.qtyLb * l.pricePerLb }));
 }
 
 export function money(n: number): string {
@@ -216,3 +233,20 @@ export function money(n: number): string {
 export function isMissed(o: Order): boolean {
   return o.status !== "ready" && o.status !== "done" && o.ageMin >= 15;
 }
+
+/**
+ * Orders that just crossed into MISSED since the previous snapshot:
+ * missed now, not missed before, and not ready/done. Used by the TV
+ * board to chime once on the transition — never on load, never twice
+ * for the same order, never for an order that was already missed.
+ */
+export function newlyMissed(prev: Order[], current: Order[]): string[] {
+  const wasMissed = new Set(prev.filter(isMissed).map((o) => o.id));
+  return current.filter((o) => isMissed(o) && !wasMissed.has(o.id)).map((o) => o.id);
+}
+
+/** The claim model is dead (Westin 2026-11-25 00:19 MST, DESIGN.md §25):
+    workers will not tap to say they started a job. No claiming, no
+    assignment — the ticket itself is the lock, and Mark done is the
+    only action. isClaimed / isClaimStale / CLAIM_STALE_MIN were deleted
+    here, not left as dead exports. */

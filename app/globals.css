@@ -1,41 +1,81 @@
 @import "tailwindcss";
 
 @theme {
-  --color-maroon: #862835;
-  --color-maroon-deep: #5f1d26;
+  --color-maroon: #7a1f2b;
+  --color-white: #ffffff;
+  --color-maroon-deep: #4a151d;
   --color-oxblood: #5f1d26;
-  --color-maroon-dark: #6a1d22;
-  --color-maroon-tv: #a63a44;
-  --color-paper: #faf7f2;
-  --color-ink: #2b2622;
-  --color-ink-soft: #5a534c;
-  --color-taupe: #b3aba9;
-  --color-line: #e3dcd6;
-  --color-input-line: #d5cfc7;
-  --color-night: #141210;
-  --color-night-card: #211c19;
+  --color-maroon-dark: #5f1d26;
+  --color-maroon-tv: #7a1f2b;
+  --color-paper: #ffffff;
+  --color-cream-dark: #edeef0;
+  --color-ink: #1a1714;
+  --color-ink-soft: #4a443e;
+  --color-taupe: #7a7570;
+  /* Pass 5 TV palette (Westin 22:41 MST: the dark TV reads cheap).
+   * Taupe is retired on TV — it reads as faded plastic at distance.
+   * Bone replaces it for secondary text; deeper brass replaces the
+   * mustard gold. Maroon does structural work now (the hero), not a
+   * logo cameo. */
+  --color-bone: #e2e4e2; /* Pass 10 §22: was #EDEEF0, Done column needs a real step from white */
+  --color-bone-dim: #d9dad6;
+  --color-brass: #6b4a0b; /* Pass 10 §22: re-cut deeper, 8.05:1 on white (was #8A6410, 5.37:1) */
+  --color-brass-text: #f0d08a;
+  --color-maroon-hero: #6e1f2b;
+  --color-line: #d9dad6;
+  --color-input-line: #c9cac6;
+  --color-night: #100e0d;
+  --color-night-card: #241e1a;
   --color-night-line: #3a332d;
-  --color-tan: #91684a;
-  --color-delivery: #d9a441;
+  /* TV dark-surface primitives (values previously inline in TvBoard;
+   * ui-ux-pro-max-design-system three-layer rule: no raw hex in components). */
+  --color-ready: #7bc47f;
+  --color-danger-tv: #e57373;
+  /* --color-missed-row removed Pass 7: the muddy #3A2E1A tint is gone;
+     missed is now the night-card background plus a brass MISSED tag
+     and brass-text time/status — words, not colour alone. */
+  --color-cream: #e7e8e6; /* Pass 10 §22: tickets deepen, board-to-ticket step grows (was #F1F2F0) */
+  --color-wash: #f0e1e1; /* Pass 10 §22: oxblood wash mid-tone, ink on it 14.08:1 */
+  /* Semantic layer: purpose aliases over primitives. */
+  --color-brand: var(--color-maroon);
+  --color-accent: var(--color-brass);
+  --color-accent-text: var(--color-brass-text);
+  /* Component layer (TV board). */
+  --color-nextup-bg: var(--color-maroon);
+  --color-nextup-fg: var(--color-white);
+  --color-tv-bg: var(--color-night);
+  --color-tv-card: var(--color-night-card);
+  --color-tv-ink: var(--color-bone);
+  --color-tv-dim: var(--color-bone-dim);
+  --color-tan: #8a6410;
+  --color-delivery: #8a6410;
   --color-delivery-dark: #e4b95b;
-  --color-success: #2e7d32;
+  --color-success: #1f6b33;
   --color-success-tint: #e8f3e9;
   --color-warning: #b7791f;
-  --color-warning-tint: #fbf3dc;
+  --color-warning-tint: #ffffff;  /* Pass 9: was warm cream #fbf3dc, the last beige tint; white box on stone panel */
   --color-warning-text: #7a5410;
   --color-danger: #b3261e;
   --color-danger-tint: #fce8e8;
+  --color-danger-pressed: #f6d9d9;
+  --color-pressed: #e3e4e2;
+  --color-waiting-tint: #f1f2f0;
   --color-danger-text: #7a1f1a;
-  --color-disabled-bg: #d8d2cb;
-  --color-disabled-text: #8a837e;
+  --color-disabled-bg: #e3e4e2;
+  --color-disabled-text: #7a7570;
   --font-sans: "Roboto", system-ui, sans-serif;
   --font-display: "Roboto Slab", Georgia, serif;
   --font-label: "Montserrat", "Roboto", sans-serif;
+  /* Motion tokens (DESIGN.md §9.1): no color changes here. */
+  --duration-fast: 150ms;
+  --duration-base: 300ms;
+  --duration-slow: 400ms;
+  --ease-brand: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 :root {
-  --background: #faf7f2;
-  --foreground: #2b2622;
+  --background: var(--color-paper);
+  --foreground: var(--color-ink);
 }
 
 html,
@@ -61,7 +101,7 @@ body {
 }
 
 *:focus-visible {
-  outline: 2px solid #2B2622;
+  outline: 2px solid var(--color-maroon);
   outline-offset: 2px;
 }
 
@@ -90,6 +130,38 @@ body {
 
 .new-flash {
   animation: flashPulse 400ms ease-out 2;
+}
+
+/* --- TV card enter (staggered on mount only; re-renders do not replay it) --- */
+
+@keyframes ticketEnter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ticket-enter {
+  animation: ticketEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* --- weigh banner arrival: 3s gold edge pulse, then solid (DESIGN.md §2) --- */
+
+@keyframes weighPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(217, 164, 65, 0.55);
+  }
+  100% {
+    box-shadow: 0 0 0 10px rgba(217, 164, 65, 0);
+  }
+}
+
+.weigh-arrive {
+  animation: weighPulse 3s ease-out 1;
 }
 
 /* --- listening ring --- */
@@ -154,7 +226,7 @@ body {
   justify-content: center;
   gap: 8px;
   white-space: nowrap;
-  border-radius: 4px;
+  border-radius: 6px;
   font-family: var(--font-label);
   font-weight: 600;
   font-size: 17px;
@@ -172,7 +244,7 @@ body {
 }
 
 .btn:focus-visible {
-  outline: 2px solid #2B2622;
+  outline: 2px solid var(--color-maroon);
   outline-offset: 2px;
 }
 
@@ -183,7 +255,7 @@ body {
 
 .btn-primary {
   background: var(--color-maroon);
-  color: #ffffff;
+  color: var(--color-white);
 }
 
 .btn-primary:not([disabled]):hover {
@@ -200,17 +272,17 @@ body {
 }
 
 .btn-secondary {
-  background: #ffffff;
-  color: #2B2622;
+  background: var(--color-white);
+  color: var(--color-ink);
   border: 1px solid var(--color-input-line);
 }
 
 .btn-secondary:not([disabled]):hover {
-  background: #f0ebe4;
+  background: var(--color-cream-dark);
 }
 
 .btn-secondary:not([disabled]):active {
-  background: #e8e2d8;
+  background: var(--color-pressed);
 }
 
 .btn-secondary[disabled] {
@@ -225,11 +297,11 @@ body {
 }
 
 .btn-ghost:not([disabled]):hover {
-  background: #f0ebe4;
+  background: var(--color-cream-dark);
 }
 
 .btn-ghost:not([disabled]):active {
-  background: #e8e2d8;
+  background: var(--color-pressed);
 }
 
 .btn-ghost[disabled] {
@@ -247,7 +319,7 @@ body {
 }
 
 .btn-danger-ghost:not([disabled]):active {
-  background: #f6d9d9;
+  background: var(--color-danger-pressed);
 }
 
 .btn-danger-ghost[disabled] {
@@ -264,9 +336,9 @@ body {
 /* --- cards --- */
 
 .card {
-  background: #ffffff;
+  background: var(--color-white);
   border: 1px solid var(--color-line);
-  border-radius: 6px;
+  border-radius: 8px;
   padding: 20px;
   box-shadow: 0 1px 3px rgba(43, 38, 34, 0.10);
 }
@@ -277,7 +349,7 @@ body {
   border-radius: 4px;
   padding: 16px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.18);
-  color: #ffffff;
+  color: var(--color-white);
 }
 
 /* --- tags --- */
@@ -301,8 +373,10 @@ body {
 }
 
 .tag-delivery {
-  background: var(--color-delivery);
-  color: var(--color-ink);
+  /* Pass 5: deeper brass, not the mustard gold. Reads premium on dark
+   * and on light; dark ink text stays. */
+  background: var(--color-brass);
+  color: var(--color-white);
 }
 
 .tag-attention {
@@ -316,12 +390,12 @@ body {
 }
 
 .tag-waiting {
-  background: #f2eae6;
+  background: var(--color-waiting-tint);
   color: var(--color-ink-soft);
 }
 
 .tag-new {
-  background: rgba(179, 171, 169, 0.14);
+  background: var(--color-cream);
   color: var(--color-ink-soft);
 }
 
@@ -343,20 +417,20 @@ body {
   width: 100%;
   border-radius: 6px;
   border: 1px solid var(--color-input-line);
-  background: #ffffff;
+  background: var(--color-white);
   color: var(--color-ink);
   font-family: var(--font-sans);
   font-size: 17px;
   line-height: 1.5;
-  padding: 14px 16px;
+  padding: 10px 16px; /* Pass 10: 14px cost the front form its 820px fit */
   transition: border-color 150ms ease-out, box-shadow 150ms ease-out;
 }
 
 .input:focus-visible,
 .select:focus-visible,
 .textarea:focus-visible {
-  border-color: var(--color-ink-soft);
-  box-shadow: 0 0 0 3px rgba(43, 38, 34, 0.12);
+  border-color: var(--color-maroon);
+  box-shadow: 0 0 0 3px rgba(122, 31, 43, 0.25);
   outline: none;
 }
 
@@ -366,7 +440,7 @@ body {
 
 .select {
   appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M4 6l4 4 4-4' stroke='%235A534C' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M4 6l4 4 4-4' stroke='%234A443E' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 12px center;
   padding-right: 40px;
@@ -383,7 +457,7 @@ body {
   display: inline-flex;
   border-radius: 6px;
   border: 1px solid var(--color-input-line);
-  background: #ffffff;
+  background: var(--color-white);
 }
 
 .seg-btn {
@@ -391,22 +465,23 @@ body {
   align-items: center;
   justify-content: center;
   border: none;
+  border-radius: 999px;
   background: transparent;
   color: var(--color-ink-soft);
   font-family: var(--font-label);
   font-weight: 600;
-  font-size: 15px;
-  padding: 10px 16px;
+  font-size: 17px;
+  padding: 12px 20px;
   cursor: pointer;
 }
 
 .seg-btn:not(.active):hover {
-  background: #f0ebe4;
+  background: var(--color-cream-dark);
 }
 
 .seg-btn.active {
   background: var(--color-maroon);
-  color: #ffffff;
+  color: var(--color-white);
 }
 
 /* --- switch --- */
@@ -446,7 +521,7 @@ body {
   width: 24px;
   height: 24px;
   border-radius: 999px;
-  background: #ffffff;
+  background: var(--color-white);
   box-shadow: 0 1px 3px rgba(43, 38, 34, 0.12);
   transition: transform 150ms ease-out;
 }
@@ -456,18 +531,18 @@ body {
 }
 
 .switch input:focus-visible + .switch-track {
-  outline: 2px solid #2B2622;
+  outline: 2px solid var(--color-maroon);
   outline-offset: 2px;
   border-radius: 999px;
 }
 
 /* --- summary row --- */
+/* No top rule here (Westin 23:20 MST): the row is separated by spacing. */
 
 .summary-row {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  border-top: 1px solid var(--color-line);
   padding-top: 12px;
   gap: 16px;
 }
@@ -511,28 +586,25 @@ body {
   min-width: 280px;
   max-width: 480px;
   padding: 12px 16px;
-  background: #ffffff;
+  background: var(--color-white);
   border: 1px solid var(--color-line);
   border-radius: 8px;
   box-shadow: 0 6px 20px rgba(43, 38, 34, 0.14);
   font-size: 16px;
   line-height: 1.5;
   color: var(--color-ink);
-  border-left-width: 6px;
-  border-left-style: solid;
-  border-left-color: var(--color-success);
 }
 
 .toast-attention {
-  border-left-color: var(--color-warning);
+  background: var(--color-warning-tint);
 }
 
 .toast-danger {
-  border-left-color: var(--color-danger);
+  background: var(--color-danger-tint);
 }
 
 .toast-delivery {
-  border-left-color: var(--color-delivery-dark);
+  background: var(--color-warning-tint);
 }
 
 .toast-action {
@@ -553,17 +625,20 @@ body {
 
 /* --- count pill --- */
 
+/* Unread badge: maroon, white type, big enough to see from the counter.
+ * Only used on the front Weigh-ins tab (FrontApp.tsx). */
 .count-pill {
   display: inline-flex;
   align-items: center;
   border-radius: 999px;
-  background: #f0ebe4;
-  color: var(--color-ink-soft);
+  background: var(--color-maroon);
+  color: var(--color-white);
   font-family: var(--font-label);
-  font-weight: 600;
-  font-size: 13px;
+  font-weight: 700;
+  font-size: 14px;
   line-height: 1;
-  padding: 2px 8px;
+  padding: 4px 10px;
+  min-height: 22px;
 }
 
 /* --- icon button --- */
@@ -583,12 +658,12 @@ body {
 }
 
 .icon-btn:hover {
-  background: #f0ebe4;
+  background: var(--color-cream-dark);
   color: var(--color-ink);
 }
 
 .icon-btn:focus-visible {
-  outline: 2px solid #2B2622;
+  outline: 2px solid var(--color-maroon);
   outline-offset: 2px;
 }
 
@@ -623,5 +698,19 @@ body {
   .link-quiet,
   .switch input:focus-visible + .switch-track {
     transition: none !important;
+  }
+}
+
+/* Front counter layout (DESIGN.md §13.3 Sketch A): form + right rail.
+   One taste rule: the rail stacks under the form below 900px. */
+.front-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 16px;
+  align-items: start;
+}
+@media (max-width: 900px) {
+  .front-layout {
+    grid-template-columns: 1fr;
   }
 }

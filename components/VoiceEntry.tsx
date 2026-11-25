@@ -171,7 +171,9 @@ export default function VoiceEntry({
     if (!approval) return;
     const { customerNumber, feedNumber, quantityLb, delivery } = approval.draft;
     onOrderReady({ customerNumber, feedNumber, quantityLb, delivery: delivery === true });
-    addPiMessage(`Order sent — Customer ${customerNumber}, Feed ${feedNumber ?? "?"}.`);
+    // Fills the form only — the order is NOT sent until "Send order" on
+    // the form is tapped. Say so, plainly.
+    addPiMessage(`Filled in. Customer ${customerNumber}, Feed ${feedNumber ?? "?"}. Check it, then send it.`);
     setApproval(null);
     setAmbiguityOptions(null);
     setAwaitingQuestion("");
@@ -217,12 +219,12 @@ export default function VoiceEntry({
 
   return (
     <section className="text-ink font-sans">
-      <div className="mb-4">
+      <div className="mb-3">
         <h2 className="text-[18px] font-bold text-ink mb-1">Talk to take an order</h2>
         <p className="text-[15px] text-ink-soft">Tap the button, say the order, check it, then send it.</p>
       </div>
 
-      <div className="rounded-lg border border-line p-2 mb-4 flex items-center gap-2">
+      <div className="rounded-lg border border-line p-2 mb-3 flex items-center gap-2">
         {connected ? (
           <>
             <Mic size={18} strokeWidth={2} color="var(--color-maroon)" />
@@ -231,8 +233,8 @@ export default function VoiceEntry({
         ) : (
           <>
             <VolumeX size={18} strokeWidth={2} color="var(--color-warning)" />
-            <span className="text-[14px] text-warning bg-warning/10 px-3 py-1.5 rounded-md">
-              Voice listening is not connected yet — the Pi voice service is not set up. Type the order below and it works the same way.
+            <span className="text-[14px] px-3 py-1.5 rounded-md" style={{ color: "var(--color-warning-text)", background: "var(--color-white)" }}>
+              Voice listening is not connected yet. The Pi voice service is not set up. Type the order below and it works the same way.
             </span>
           </>
         )}
@@ -250,26 +252,35 @@ export default function VoiceEntry({
         </div>
       )}
 
-      <div className="rounded-lg border border-line bg-white min-h-[120px] max-h-[280px] overflow-y-auto p-3 mb-4 flex flex-col gap-3">
-        {transcript.map((msg, i) => (
-          <div
-            key={i}
-            className={`flex items-end gap-2 max-w-[85%] ${msg.from === "you" ? "self-end" : "self-start"}`}
-          >
-            <div className={`rounded-lg px-3 py-2 text-[16px] leading-[1.4] whitespace-pre-wrap ${msg.from === "you" ? "bg-maroon text-paper" : "bg-[#F0EBE4] text-ink"}`} style={msg.from === "you" ? { borderBottomRightRadius: 2 } : { borderBottomLeftRadius: 2 }}>
-              {msg.text}
+      {transcript.length === 0 ? (
+        !connected ? null : (
+        <div className="rounded-lg border border-line bg-white p-3 mb-3 flex items-center gap-2" role="status">
+          <Mic size={16} strokeWidth={2} color="var(--color-ink-soft)" />
+          <span className="text-[15px] text-ink-soft">Voice notes. Nothing captured yet. Tap the mic or type below.</span>
+        </div>
+        )
+      ) : (
+        <div className="rounded-lg border border-line bg-white min-h-[120px] max-h-[280px] overflow-y-auto p-3 mb-4 flex flex-col gap-3">
+          {transcript.map((msg, i) => (
+            <div
+              key={i}
+              className={`flex items-end gap-2 max-w-[85%] ${msg.from === "you" ? "self-end" : "self-start"}`}
+            >
+              <div className={`rounded-lg px-3 py-2 text-[16px] leading-[1.4] whitespace-pre-wrap ${msg.from === "you" ? "bg-maroon text-paper" : "bg-cream-dark text-ink"}`} style={msg.from === "you" ? { borderBottomRightRadius: 2 } : { borderBottomLeftRadius: 2 }}>
+                {msg.text}
+              </div>
             </div>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
 
-      <div className="mb-3 flex gap-2 items-end">
+      <div className="mb-2 flex gap-2 items-end">
         <input
           type="text"
           value={typedValue}
           onChange={(e) => setTypedValue(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && parseTyped()}
-          placeholder='Type it like you would say it — "customer 16 feed 7" or "16 7 capture"'
+          placeholder='Type it like you would say it: "customer 16 feed 7" or "16 7 capture"'
           className="input flex-1 min-w-0"
         />
         <button
@@ -277,7 +288,7 @@ export default function VoiceEntry({
           onClick={parseTyped}
           disabled={!typedValue.trim()}
           className="btn btn-primary"
-          style={{ width: 92, height: 56 }}
+          style={{ width: 92, height: 48 }}
         >
           <Send size={18} strokeWidth={2} color="var(--color-paper)" /> Send
         </button>
@@ -315,9 +326,11 @@ export default function VoiceEntry({
           <div className="mb-2">
             <span className="text-[18px] font-bold text-ink">Customer {approval.parsed.customerNumber}</span>
           </div>
-          <div className="text-[15px] text-ink-soft mb-1">
-            Feed {approval.parsed.feedNumber} · {feedName(approval.parsed.feedNumber ?? 0)}
-          </div>
+          {approval.parsed.feedNumber !== undefined && (
+            <div className="text-[15px] text-ink-soft mb-1">
+              Feed {approval.parsed.feedNumber} · {feedName(approval.parsed.feedNumber)}
+            </div>
+          )}
           {approval.parsed.quantityLb && (
             <div className="text-[15px] text-ink-soft mb-1">{approval.parsed.quantityLb} lbs</div>
           )}
@@ -350,9 +363,8 @@ export default function VoiceEntry({
         </div>
       )}
 
-      <p className="text-[13px] text-ink-soft">
-        Try: "16 7 capture" · "customer 16 feed 7" · "it's a delivery"
-      </p>
+      {/* Defect 6: the Try line duplicated the input placeholder and
+          cost ~25px the 820px form needs. The placeholder says it. */}
     </section>
   );
 }

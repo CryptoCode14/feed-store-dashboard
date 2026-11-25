@@ -6,8 +6,6 @@ import {
   INITIAL_ORDERS,
   INITIAL_SCHEDULED,
   PLACEHOLDER_FEEDS,
-  feedName,
-  feedPrice,
   Order,
   ScheduledOrder,
   Settings,
@@ -23,12 +21,23 @@ interface WeighNotification {
   id: string;
   customerNumber: number;
   lines: WeighCapture[];
+  /** Epoch ms the weigh result arrived; set in receiveWeighResult. */
+  receivedAt: number;
+  /** Banner dismissed (Got it): the banner hides, but the record stays
+   * unread until the Weigh-ins tab opens, and the captured lines stay on
+   * the order. Dismiss must never delete the record or clear the badge. */
+  dismissed?: boolean;
 }
 
-interface Store {
+export interface Store {
   orders: Order[];
   scheduled: ScheduledOrder[];
   settings: Settings;
+  /** True once the provider has loaded persisted state from localStorage.
+   * Arrival detection (flash, chime) must wait for this: before it, the
+   * screens hold mock data, and the hydrated state arriving afterwards
+   * would otherwise look like a brand-new order or weigh-in. */
+  hydrated: boolean;
   setStatus: (id: string, status: Order["status"]) => void;
   acknowledge: (id: string) => void;
   addOrder: (o: Order) => void;
@@ -41,6 +50,10 @@ interface Store {
   updateFeedPrice: (feedNumber: number, pricePerLb: number) => void;
   feeds: { feedNumber: number; feedName: string; pricePerLb: number }[];
   notifications: WeighNotification[];
+  /** Count of weigh notifications not yet seen on the Weigh-ins tab. */
+  unreadWeighCount: number;
+  /** Clears the unread weigh badge. Call only when the Weigh-ins tab is opened. */
+  markWeighInsRead: () => void;
   /** Called by the back/Pi sync layer when a weigh result arrives. */
   receiveWeighResult: (customerNumber: number, lines: { feedNumber: number; fullWeightLb: number; netLb: number }[]) => void;
   dismissNotification: (id: string) => void;
@@ -48,7 +61,22 @@ interface Store {
 
 const Ctx = createContext<Store | null>(null);
 
-const LS_KEY = "feedstore-v2-state-v1";
+export const LS_KEY = "feedstore-v2-state-v1";
+
+/**
+ * Prune weigh notifications: keep only today's (local calendar day),
+ * oldest first, at most the last 20. Legacy entries saved without
+ * receivedAt read as undefined and are treated as receivedAt 0, so they
+ * are pruned as older than today on the next load.
+ */
+function pruneNotifications(list: WeighNotification[]): WeighNotification[] {
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  return list
+    .filter((n) => (n.receivedAt ?? 0) >= startOfToday)
+    .sort((a, b) => (a.receivedAt ?? 0) - (b.receivedAt ?? 0))
+    .slice(-20);
+}
 
 export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [orders, setOrders] = useState<Order[]>(INITIAL_ORDERS);
@@ -58,7 +86,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [lastDone, setLastDone] = useState<Order | null>(null);
   const [lastDoneStatus, setLastDoneStatus] = useState<Order["status"] | null>(null);
   const [notifications, setNotifications] = useState<WeighNotification[]>([]);
+  // Epoch ms the Weigh-ins tab was last opened. A notification is unread
+  // while receivedAt is after this. Default 0: notifications saved before
+  // this field existed count as unread until the tab is opened once.
+  const [lastWeighInsReadAt, setLastWeighInsReadAt] = useState(0);
   const lastDoneRef = useRef<Order | null>(null);
+  const lastDoneStatusRef = useRef<Order["status"] | null>(null);
+  // Latest orders, for handlers captured before a re-render: looking the
+  // target up in the memo closure's `orders` can read a stale status and
+  // record the wrong prior status for undo.
+  const ordersRef = useRef<Order[]>(orders);
   const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
@@ -74,7 +111,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           setLastDone(s.lastDone ?? null);
           setLastDoneStatus(s.lastDoneStatus ?? null);
         }
-        if (s.notifications) setNotifications(s.notifications);
+        if (s.notifications) setNotifications(pruneNotifications(s.notifications));
+        if (typeof s.lastWeighInsReadAt === "number") setLastWeighInsReadAt(s.lastWeighInsReadAt);
       }
     } catch {
       /* corrupted saved state: fall back to mock data, never blank */
@@ -85,23 +123,26 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!hydrated) return;
     try {
-      localStorage.setItem(LS_KEY, JSON.stringify({ orders, scheduled, settings, feeds, lastDone, lastDoneStatus, notifications }));
+      localStorage.setItem(LS_KEY, JSON.stringify({ orders, scheduled, settings, feeds, lastDone, lastDoneStatus, notifications, lastWeighInsReadAt }));
     } catch {
       /* storage full/blocked: in-memory state still works */
     }
-  }, [orders, scheduled, settings, feeds, lastDone, lastDoneStatus, notifications, hydrated]);
+  }, [orders, scheduled, settings, feeds, lastDone, lastDoneStatus, notifications, lastWeighInsReadAt, hydrated]);
 
   const value: Store = useMemo(
     () => ({
       orders,
       scheduled,
       settings,
+      hydrated,
       feeds,
       lastDone,
       lastDoneStatus,
       notifications,
+      unreadWeighCount: notifications.filter((n) => (n.receivedAt ?? 0) > lastWeighInsReadAt).length,
+      markWeighInsRead: () => setLastWeighInsReadAt(Date.now()),
       setStatus: (id, status) => {
-        const target = orders.find((o) => o.id === id);
+        const target = ordersRef.current.find((o) => o.id === id);
         const priorStatus = target ? target.status : null;
         setOrders((prev) =>
           prev.map((o) => {
@@ -109,8 +150,24 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             return { ...o, status, doneMinAgo: status === "done" ? 0 : o.doneMinAgo };
           })
         );
-        if (status === "done" && target) {
+        // A non-done status change invalidates a pending undo: bringing
+        // an order back, then undoing the old done, would resurrect a
+        // stale status.
+        if (status !== "done") {
+          lastDoneRef.current = null;
+          lastDoneStatusRef.current = null;
+          setLastDone(null);
+          setLastDoneStatus(null);
+        }
+        if (status === "done" && target && priorStatus !== "done") {
+          // Do not re-capture when the order is already done: a second
+          // consecutive done would record prior status "done" and make
+          // undo a no-op.
           lastDoneRef.current = { ...target, status: "done" };
+          // Set the ref synchronously, not only via the effect below:
+          // Undo tapped in the same tick as Mark done (before a re-render
+          // flushes the effect) must restore the real prior status.
+          lastDoneStatusRef.current = priorStatus;
           setLastDone({ ...target, status: "done" });
           setLastDoneStatus(priorStatus);
         }
@@ -119,14 +176,20 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setOrders((prev) => prev.map((o) => (o.id === id ? { ...o, acknowledged: true } : o))),
       addOrder: (o) => setOrders((prev) => [o, ...prev]),
       undoLastDone: () => {
-        if (!lastDone) return;
-        const id = lastDone.id;
+        // Read from refs, not the memo closure: a handler captured before
+        // the order was marked done would otherwise see lastDone === null
+        // and silently do nothing.
+        const done = lastDoneRef.current;
+        if (!done) return;
+        const id = done.id;
+        const prior = lastDoneStatusRef.current;
         setOrders((prev) =>
-          prev.map((o) => (o.id === id ? { ...o, status: lastDoneStatus ?? "ready", doneMinAgo: undefined } : o))
+          prev.map((o) => (o.id === id ? { ...o, status: prior ?? "ready", doneMinAgo: undefined } : o))
         );
         setLastDone(null);
         setLastDoneStatus(null);
         lastDoneRef.current = null;
+        lastDoneStatusRef.current = null;
       },
       moveScheduledToBoard: (id) => {
         const s = scheduled.find((x) => x.id === id);
@@ -153,36 +216,64 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setFeeds((prev) =>
           prev.map((f) => (f.feedNumber === feedNumber ? { ...f, pricePerLb } : f))
         ),
-      /** Back/Pi sync layer calls this when a weigh result arrives. */
+      /** Back/Pi sync layer calls this when a weigh result arrives.
+       * The Pi only knows the customer number, not an order id, so the
+       * capture is matched to the single most recent non-done order for
+       * that customer (first in array order; addOrder prepends). That is
+       * a heuristic: a customer with two open orders can be matched to
+       * the wrong one, and the notification card is the record of truth
+       * for what was actually weighed. Only that one order is touched,
+       * and only its totals: ordered lines are NEVER replaced, so the
+       * ordered qty survives the weigh-in (replacing lines was a bug:
+       * it lost the ordered qty and overwrote every order for the
+       * customer with the same captured lines). Read the target from
+       * ordersRef, not the memo closure's `orders`: a handler captured
+       * before a re-render would otherwise match against stale orders
+       * and update the wrong one (caught by the ord-16b test). */
       receiveWeighResult: (customerNumber, lines) => {
-        setOrders((prev) =>
-          prev.map((o) => {
-            if (o.customerNumber !== customerNumber) return o;
-            const captured = lines.map((l) => ({
-              feedNumber: l.feedNumber,
-              feedName: feedName(l.feedNumber),
-              qtyLb: l.netLb,
-              pricePerLb: feedPrice(l.feedNumber),
-            }));
-            return {
-              ...o,
-              lines: captured,
-              tareLb: lines.length > 0 ? lines[0].fullWeightLb - lines[0].netLb : o.tareLb,
-              fullWeightLb: lines.length > 0 ? lines[lines.length - 1].fullWeightLb : o.fullWeightLb,
-              netLb: lines.reduce((s, l) => s + l.netLb, 0),
-            };
-          })
+        const target = ordersRef.current.find((o) => o.customerNumber === customerNumber && o.status !== "done");
+        if (target) {
+          setOrders((prev) =>
+            prev.map((o) => {
+              if (o.id !== target.id) return o;
+              return {
+                ...o,
+                tareLb: lines.length > 0 ? lines[0].fullWeightLb - lines[0].netLb : o.tareLb,
+                fullWeightLb: lines.length > 0 ? lines[lines.length - 1].fullWeightLb : o.fullWeightLb,
+                netLb: lines.reduce((s, l) => s + l.netLb, 0),
+              };
+            })
+          );
+        }
+        const receivedAt = Date.now();
+        // Prune (today only, last 20) before appending so the list never
+        // grows unbounded and a stale banner can never resurface.
+        setNotifications((prev) =>
+          pruneNotifications([
+            ...prev,
+            { id: crypto.randomUUID(), customerNumber, lines, receivedAt },
+          ])
         );
-        setNotifications((prev) => [...prev, { id: `weigh-${Date.now()}-${Math.random().toString(36).slice(2)}`, customerNumber, lines }]);
       },
-      dismissNotification: (id) => setNotifications((prev) => prev.filter((n) => n.id !== id)),
+      // Dismissing a banner only hides that banner: it marks the record
+      // dismissed, and touches neither lastWeighInsReadAt (the badge stays
+      // until the Weigh-ins tab opens) nor the captured lines on the order.
+      // Deleting the record here was a bug: the unread count is derived
+      // from this list, so dismissing also cleared the badge.
+      dismissNotification: (id) =>
+        setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, dismissed: true } : n))),
     }),
-    [orders, scheduled, settings, feeds, lastDone, lastDoneStatus, notifications]
+    [orders, scheduled, settings, hydrated, feeds, lastDone, lastDoneStatus, notifications, lastWeighInsReadAt]
   );
 
   useEffect(() => {
     lastDoneRef.current = lastDone;
-  }, [lastDone]);
+    lastDoneStatusRef.current = lastDoneStatus;
+  }, [lastDone, lastDoneStatus]);
+
+  useEffect(() => {
+    ordersRef.current = orders;
+  }, [orders]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

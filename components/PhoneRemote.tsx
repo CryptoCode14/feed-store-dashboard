@@ -1,12 +1,13 @@
 'use client'
 
+import { useEffect, useState } from 'react'
 import { useStore } from '../lib/store'
 import {
   Order,
-  orderTotalLb,
   orderCost,
   money,
-  isMissed
+  isMissed,
+  perFeedAmounts
 } from '../lib/data'
 import {
   CheckCircle2,
@@ -30,6 +31,17 @@ function orderDisplayName(order: Order): string {
 
 export default function PhoneRemote() {
   const store = useStore()
+  // Header clock ticks; the old render-time new Date() froze at load time.
+  const [now, setNow] = useState(() => new Date())
+  // Bottom nav (Westin 23:20 MST): Orders is the working screen, Past is
+  // the full record of done orders. TV Done column is the glance; phone
+  // Past is the record (DESIGN.md §17.1 decision).
+  useEffect(() => {
+    const t = setInterval(() => setNow(new Date()), 20000)
+    return () => clearInterval(t)
+  }, [])
+
+  const [tab, setTab] = useState<"orders" | "past">("orders")
 
   const waiting = store.orders.filter(o => o.status === 'incoming' || o.status === 'weighing')
   const ready = store.orders.filter(o => o.status === 'ready')
@@ -49,30 +61,38 @@ export default function PhoneRemote() {
 
   return (
     <div className="min-h-screen bg-paper text-ink font-sans antialiased">
-      <div className="max-w-[430px] mx-auto px-4 pb-8">
+      <div className="max-w-[430px] mx-auto px-4 pb-32">
         {/* Header */}
-        <header className="flex items-center justify-between py-3 border-b-2 border-line">
+        <header className="flex items-center justify-between py-3">
           <div className="flex items-center gap-3">
             <img src="/brand-logo.png" alt="West Slope Farm & Ranch" width={120} className="h-auto" />
             <span className="tag tag-waiting">PHONE REMOTE</span>
           </div>
-          <span className="text-xs font-medium text-ink">{new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+          <span className="text-xs font-medium text-ink">{now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
         </header>
 
         {/* Status summary */}
         <section className="mt-5">
-          <div className="card" style={{ padding: 14 }}>
+          <div className="card" style={{ padding: 16 }}>
             <div className="flex items-center justify-between">
               <div className="flex flex-col">
-                <span className="tnum text-2xl font-bold text-ink">{waiting.length + ready.length}</span>
+                <span className="tnum text-2xl font-bold" style={{ color: "var(--color-maroon)" }}>{waiting.length + ready.length}</span>
                 <span className="text-[13px] font-label text-ink-soft uppercase">to pull</span>
               </div>
-              <div className="w-[3px] h-12 bg-line mx-4" />
+              {/* Pass 11 (§24): the 3px vertical divider between TO PULL
+                  and DONE was a rule on a card — the tell Westin killed
+                  twice, rotated 90 degrees. Deleted, not hidden;
+                  spacing (justify-between) does the separation. */}
               <div className="flex flex-col">
-                <span className="tnum text-2xl font-bold text-ink">{done.length}</span>
+                <span className="tnum text-2xl font-bold" style={{ color: "var(--color-success)" }}>{done.length}</span>
                 <span className="text-[13px] font-label text-ink-soft uppercase">done</span>
               </div>
             </div>
+            {(waiting.length + ready.length) > 0 && (
+              <p className="mt-3 text-[14px] text-ink-soft">
+                Oldest waiting {Math.max(...[...waiting, ...ready].map((o) => o.ageMin))} min
+              </p>
+            )}
             {store.lastDone && (
               <div className="mt-4 flex w-full">
                 <button
@@ -88,7 +108,8 @@ export default function PhoneRemote() {
           </div>
         </section>
 
-        {/* To Pull orders */}
+        {/* To Pull orders — Orders tab only; Past tab is the done record. */}
+        {tab === "orders" && (<>
         <section className="mt-5">
           <h2 className="text-lg font-bold text-ink mb-2">To Pull</h2>
           {waiting.length === 0 ? (
@@ -97,18 +118,37 @@ export default function PhoneRemote() {
             </div>
           ) : (
             waiting.map(order => (
-              <article key={order.id} className="card mb-2" style={{ padding: 14 }}>
+              <article key={order.id} className="card mb-2" style={{ padding: 16 }}>
                 <div className="flex justify-between items-start mb-2">
                   <div>
                     <span className="text-[18px] font-bold text-ink">{orderDisplayName(order)}</span>
                   </div>
                 </div>
-                <p className="text-[15px] text-ink-soft mb-2">
-                  Feed {order.lines.map((l) => `${l.feedNumber} · ${l.feedName}`).join(", ")} &mdash; {orderTotalLb(order)} lbs
+                {/* §26: per-feed pounds and dollars, never a summed
+                    poundage. Only the dollars total. */}
+                <p className="text-[16px] text-ink-soft mb-1">
+                  {perFeedAmounts(order).map((l, i) => (
+                    <span key={l.feedName}>
+                      <span className="whitespace-nowrap">
+                        {l.qtyLb} lbs {l.feedName} · {formatMoney(l.amount)}
+                      </span>
+                      {i < order.lines.length - 1 ? ", " : ""}
+                    </span>
+                  ))}
                 </p>
-                <p className="tnum text-[14px] font-semibold text-ink mb-3">
-                  {formatMoney(orderCost(order))}
+                <p className="text-[14px] text-ink-soft mb-2">
+                  waiting {order.ageMin} min
                 </p>
+                {/* §26 re-review: on a single-feed order the per-feed
+                    line already carries the amount, so a second total
+                    line prints the same number twice on one card. The
+                    total dollars show only when there is more than one
+                    feed to add up. */}
+                {order.lines.length > 1 && (
+                  <p className="tnum text-[16px] font-semibold text-ink mb-3">
+                    {formatMoney(orderCost(order))}
+                  </p>
+                )}
                 {order.delivery || isMissed(order) ? (
                   <div className="flex gap-2 mb-3">
                     {order.delivery && (
@@ -125,6 +165,9 @@ export default function PhoneRemote() {
                     )}
                   </div>
                 ) : null}
+                {/* Claim model killed (Westin 00:19 MST, §25): no Start
+                    pulling, no Release. Mark done is the only action —
+                    the ticket is the lock, first done wins. */}
                 <button
                   onClick={() => handleMarkDone(order.id)}
                   disabled={order.status === 'done'}
@@ -134,11 +177,12 @@ export default function PhoneRemote() {
                   Mark done
                 </button>
                 {store.lastDone?.id === order.id && (
-                  <div className="mt-3 card" style={{ borderRadius: 6, padding: 14 }}>
+                  <div className="mt-3 card" style={{ borderRadius: 6, padding: 16 }}>
                     <p className="text-sm text-success">Marked done &mdash; {orderDisplayName(order)}. Undo?</p>
                     <button
                       onClick={handleUndo}
                       className="link-quiet"
+                      style={{ minHeight: 44, display: "inline-flex", alignItems: "center", padding: "0 8px" }}
                     >
                       Undo
                     </button>
@@ -149,50 +193,34 @@ export default function PhoneRemote() {
           )}
         </section>
 
-        {/* Done orders */}
-        <section className="mt-5">
-          <h2 className="text-lg font-bold text-ink mb-2">Done</h2>
-          {done.length === 0 ? (
-            <div className="empty-state" style={{ padding: 24, background: 'var(--color-cream-dark)' }}>
-              Nothing done yet today.
-            </div>
-          ) : (
-            done.map(order => (
-              <article key={order.id} className="card mb-2" style={{ padding: 14 }}>
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-success" />
-                    <span className="text-ink">{orderDisplayName(order)} &middot; {orderTotalLb(order)} lbs &middot; done {order.doneMinAgo ?? 0} min ago</span>
-                  </div>
-                  <button
-                    onClick={() => handleBringBack(order.id)}
-                    className="btn-ghost"
-                    style={{ height: 40, whiteSpace: "nowrap", flexShrink: 0 }}
-                  >
-                    Bring back
-                  </button>
-                </div>
-              </article>
-            ))
-          )}
-        </section>
-
         {/* Ready now */}
         <section className="mt-5">
-          <h2 className="text-lg font-bold text-ink mb-2">Done</h2>
+          <h2 className="text-lg font-bold text-ink mb-2">Ready</h2>
           {ready.length === 0 ? (
             <div className="empty-state" style={{ padding: 24, background: 'var(--color-cream-dark)' }}>
               No orders ready.
             </div>
           ) : (
             ready.map(order => (
-              <article key={order.id} className="card mb-2" style={{ padding: 14 }}>
+              <article key={order.id} className="card mb-2" style={{ padding: 16 }}>
                 <div className="flex justify-between items-start mb-2">
                   <span className="text-[18px] font-bold text-ink">{orderDisplayName(order)}</span>
                   <PackageCheck className="w-4 h-4 text-success" />
                 </div>
-                <p className="text-[15px] text-ink-soft mb-3">
-                  Feed {order.lines.map((l) => `${l.feedNumber} · ${l.feedName}`).join(", ")} &mdash; {orderTotalLb(order)} lbs
+                {/* §26: per-feed pounds and dollars, never a summed
+                    poundage. Only the dollars total. */}
+                <p className="text-[16px] text-ink-soft mb-1">
+                  {perFeedAmounts(order).map((l, i) => (
+                    <span key={l.feedName}>
+                      <span className="whitespace-nowrap">
+                        {l.qtyLb} lbs {l.feedName} · {formatMoney(l.amount)}
+                      </span>
+                      {i < order.lines.length - 1 ? ", " : ""}
+                    </span>
+                  ))}
+                </p>
+                <p className="text-[14px] font-semibold mb-3" style={{ color: "var(--color-success)" }}>
+                  Ready to pick up · waiting {order.ageMin} min
                 </p>
                 <button
                   onClick={() => handleMarkDone(order.id)}
@@ -205,14 +233,113 @@ export default function PhoneRemote() {
             ))
           )}
         </section>
+        </>)}
+
+        {/* Past orders — the full record (Westin 23:20 MST: phone DEFINITELY
+            shows past orders). Name + feed + total + amount + done time +
+            Bring back, most recent first. */}
+        {tab === "past" && (
+        <section className="mt-5">
+          <h2 className="text-lg font-bold text-ink mb-2">Past orders</h2>
+          {done.length === 0 ? (
+            <div className="empty-state" style={{ padding: 24, background: 'var(--color-cream-dark)' }}>
+              Nothing done yet today.
+            </div>
+          ) : (
+            done.map(order => (
+              <article key={order.id} className="card mb-2" style={{ padding: 16 }}>
+                <div className="flex items-center gap-2 mb-1">
+                  <CheckCircle2 className="w-4 h-4 text-success" />
+                  <span className="text-[18px] font-bold text-ink">{orderDisplayName(order)}</span>
+                </div>
+                {/* §26: per-feed pounds and dollars, never a summed
+                    poundage. Only the dollars total. */}
+                <p className="text-[16px] text-ink-soft mb-1">
+                  {perFeedAmounts(order).map((l, i) => (
+                    <span key={l.feedName}>
+                      <span className="whitespace-nowrap">{l.qtyLb} lbs {l.feedName} · {formatMoney(l.amount)}</span>
+                      {i < order.lines.length - 1 ? ", " : ""}
+                    </span>
+                  ))}
+                </p>
+                {/* §26 re-review: same as To Pull — a single-feed past
+                    order already shows its amount on the per-feed line. */}
+                {order.lines.length > 1 && (
+                  <p className="tnum text-[16px] font-semibold text-ink mb-1">
+                    {formatMoney(orderCost(order))}
+                  </p>
+                )}
+                <p className="text-[14px] text-ink-soft mb-3">
+                  done {order.doneMinAgo ?? 0} min ago
+                </p>
+                <button
+                  onClick={() => handleBringBack(order.id)}
+                  className="btn btn-secondary w-full"
+                  style={{ height: 52 }}
+                >
+                  Bring back
+                </button>
+              </article>
+            ))
+          )}
+        </section>
+        )}
+
+        {/* Bottom note: static, never a sticky bar — a sticky bar covered
+            the last card while scrolling. Safe-area padding stays. */}
+        <div
+          className="mt-6 px-4"
+          style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
+        >
+          <p className="text-[13px] text-ink-soft text-center">Changes here update the TV board right away.</p>
+        </div>
 
         {/* Bottom note */}
-        <footer className="mt-8 text-center border-t-2 border-line pt-4">
-          <p className="text-[12px] text-ink-soft mb-2">Changes here update the TV board right away.</p>
+        <footer className="mt-8 text-center pt-4">
           <p className="text-[12px] text-ink">(970) 874-7689 &middot; 551 W Fifth St, Delta, CO</p>
           <p className="text-[12px] text-ink-soft mt-2"><a href="/privacy" className="link-quiet">Privacy</a></p>
         </footer>
       </div>
+
+      {/* Bottom nav: Orders / Past. Fixed, thumb-sized, safe-area padded. */}
+      <nav
+        className="fixed bottom-0 inset-x-0 z-50"
+        style={{ background: "var(--color-paper)", paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
+        aria-label="Phone sections"
+      >
+        <div className="max-w-[430px] mx-auto px-4 py-3">
+          <div className="flex gap-2" style={{ background: "var(--color-bone)", borderRadius: 999, padding: 4 }}>
+            <button
+              onClick={() => setTab("orders")}
+              aria-current={tab === "orders" ? "page" : undefined}
+              className="flex-1 font-label font-bold"
+              style={{
+                height: 52,
+                borderRadius: 999,
+                fontSize: 16,
+                background: tab === "orders" ? "var(--color-maroon)" : "transparent",
+                color: tab === "orders" ? "var(--color-white)" : "var(--color-ink-soft)",
+              }}
+            >
+              Orders{waiting.length + ready.length > 0 ? ` (${waiting.length + ready.length})` : ""}
+            </button>
+            <button
+              onClick={() => setTab("past")}
+              aria-current={tab === "past" ? "page" : undefined}
+              className="flex-1 font-label font-bold"
+              style={{
+                height: 52,
+                borderRadius: 999,
+                fontSize: 16,
+                background: tab === "past" ? "var(--color-maroon)" : "transparent",
+                color: tab === "past" ? "var(--color-white)" : "var(--color-ink-soft)",
+              }}
+            >
+              Past orders{done.length > 0 ? ` (${done.length})` : ""}
+            </button>
+          </div>
+        </div>
+      </nav>
     </div>
   )
 }

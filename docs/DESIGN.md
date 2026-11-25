@@ -1,0 +1,805 @@
+# Feed Store Dashboard — Design System (behavior + composition)
+
+**Status:** v1, written 2026-11-24 from the live code, the brief, and two Apinex model passes (GLM 5.3 drafted, GPT-6 Luna reviewed critically, DeepSeek researched the weigh notification).
+**Hierarchy:** `docs/brand-design-system.md` owns tokens, type, radii, and the restraint table. This doc owns composition, motion choreography, and notification behavior. On color or type, the brand doc wins. On motion and notifications, this doc wins. Never restate a token here; link back to the brand doc.
+
+## 0. Direction from Westin (locked, 2026-11-24)
+
+- **Evolve, do not replace (21:41 MST).** The current design has a good foundation. Upgrade it from where it is now, make it better than it is now.
+- **Colors are locked to westslopedeltaelevator.com (21:41 MST).** The site palette is the standpoint: maroon `#862835`, cream paper `#FAF7F2`, ink `#2B2622`, taupe `#B3ABA9`, delivery gold `#D9A441`, dark TV `#141210`, and the rest of §3 in the brand doc. Do not change the colors to a new palette. Everything else can be upgraded: layout, typography, spacing, animations, components, readability.
+- **Replacement option (21:42 MST), decided: STAY ON THE UPGRADE PATH.** Westin is open to a full replacement only if it is clearly 10x better. The call is the coordinator's, with parent review. Both cases were argued by Apinex models on 2026-11-24: GLM 5.3 made the upgrade plan; GPT-6 Luna made the strongest replacement case and then gave its honest verdict: it does not clear the bar. A replacement would rebuild the parser, scale capture math, delivery scheduling, Settings, and all three role surfaces, all currently working, for no guaranteed gain in the board itself, and risks the site-derived palette decaying during the rebuild. The 10x lift here would come from the board's interaction model, not from re-tokenizing. Decision: upgrade path. Revisit only if a concrete replacement proposal can show a 10x interaction-model gain, keeps the site colors, and still looks like a $10,000 app.
+- **Corrections to GLM's first upgrade draft (caught by GPT-6 Luna review, adopted):** TV must chime on new order and use the 2-pulse flash, the "no chime, no flash" line contradicts the brief; the Done strip must keep showing done orders for recall, collapsing it to a count line breaks a hard requirement; there is no "room type" in this app (hallucinated item, dropped); the chime belongs to order arrival, not to the weigh banner, and must not ship as a default-off stub.
+- **Self-review rule (Westin 2026-11-24 22:43 MST):** Dex reviews and gives feedback himself, super critical like Westin is. After every pass, Dex does his own critical review — cheap feel, bad colors, mediocre layout, anything not $10,000-app level, called out plainly — and loops again to fix it before calling the pass good. Do not wait for Westin's personal feedback between passes.
+
+## 0. What this app is
+
+Three roles, one codebase, one store (`lib/store.tsx` is the single source of truth; every screen reads through it):
+
+- **Front tablet** (`?role=front`, light, cream `#FAF7F2`, maroon `#862835`): takes orders, never weighs. Voice order entry, typed fallback, scheduled Tuesday deliveries, Settings, sticky weigh banner, read-only Weigh-ins tab.
+- **TV board** (`?role=tv`, dark `#141210`, read-only, 1920x1080): one To Pull list plus a Done strip. No Filling Now. Chime on new order. Nothing to tap.
+- **Phone PWA** (`?role=phone`, light, native-like): glance at what needs doing, mark done, bring back, undo.
+
+Capture math (locked, from the terminology sheet): Net = Full Weight - Last Weight. Last Weight is the tare for the first barrel, then the last Full Weight. Customer 16: tare 210, Feed 7 Full 340 Net 130, Feed 8 Full 485 Net 145, Feed 9 Full 610 Net 125, total 400 lb.
+
+## 1. Uniform motion
+
+One scale, three durations only, one easing. No parallel animations on the same element. No loop except the 2-pulse new-order flash.
+
+| Token | Value | Use |
+|---|---|---|
+| `--motion-tap` | 150ms | Button press, undo, toast/banner dismiss |
+| `--motion-enter` | 220ms | Card/row enter, toast slide, sheet in |
+| `--motion-flash` | 300ms | New-order pulse (TV row only, exactly 2 pulses) |
+| Easing | `cubic-bezier(.2,.7,.3,1)` | Everywhere |
+
+Tailwind v4: define these as `@theme` vars in `app/globals.css`, not in a `tailwind.config.js` (v4 has no config file). `prefers-reduced-motion: reduce` collapses all durations to 0ms, the flash becomes a static ring, the chime is unchanged. Never animate the weight readout (numbers change, the box does not move) or anything during a capture.
+
+## 2. Weigh notification — the pattern (normative)
+
+Decision, after review: **do not build a third channel.** The front already has a sticky weigh banner plus a persisted Weigh-ins tab (`store.tsx`: `notifications`, `receiveWeighResult`, `dismissNotification`, persisted in localStorage). Enhance that surface; do not add a separate toast that can desync from it.
+
+- **Sound:** one short two-note chime when a weigh result arrives. Repeat at 12s and 30s only, then silent. Stops on any pointer or keydown, and on Got it. Browsers block audio without a user gesture: the front tablet needs one "Enable alerts" tap at shift start, and TV screens may never be tapped, so sound is never the only signal. Sound toggle already exists in Settings (`settings.soundOn`); honor it, and persist mute.
+- **Visual:** the sticky banner is the surface. It shows the customer name and number, each feed NAME with its net (never a bare number), the total net, and the amount to ring up (net x price, from `lib/data.ts` pricing). One banner per weigh-in, max two stacked, then "+N more" with a count. A 3-second amber edge pulse on the banner on arrival, then solid. Never a centre modal, never steal focus, never cover the order-entry form. `aria-live="polite"`, `role="status"`.
+- **Unread badge:** a count on the Weigh-ins tab, derived from store state (never hook-local state). It increments per weigh-in and clears only when the Weigh-ins tab is opened. Dismissing a banner (Got it) stops the chime and hides the banner, but does **not** clear the badge and does **not** delete the record; the captured lines live on the order and stay visible on the Weigh-ins tab. Implementation: `dismissNotification` marks the record `dismissed: true` instead of deleting it (deleting it was a Pass 3 bug: the unread count is derived from this list, so dismiss also cleared the badge). The banner renders only non-dismissed records. The badge itself is maroon with white type, 22px minimum, so it reads from the counter.
+- **Front hero totals (Pass 3):** the order form shows a hero panel with total lbs (live as you type) and the amount to ring up. The dollar figure appears ONLY when every line has a feed AND a weight; a half-typed order shows "—" with a hint, so a half-typed weight is never quoted over the counter. The hero panel sits directly under the feed lines (above the voice box) so it is visible at tablet height without scrolling. Under the form, one "Next up on the board" line (oldest open order) — not a second board list.
+- **Persistence and pruning:** notifications persist in localStorage (already the case). Prune: keep at most the last 20, and drop anything older than today, so storage never grows unbounded.
+- **Chime implementation notes:** the chime needs a real audio asset (none exists yet) plus an unlock gesture. Guard double-mounting in StrictMode with a ref/singleton guard, clean up timers on unmount, pause on `visibilitychange`.
+
+## 3. TV glanceability (1920x1080, read from 3-4 m) — overhauled Pass 3
+
+- Read-only, no glass/blur, no hover. Minimum text 20px.
+- Layout (Pass 4, replaces the Pass 3 span-2 featured card): the oldest open order is a full-width NEXT UP hero band across the whole board (72px name, 36px feed lines, waiting time at the right), and the rest of the queue sits in a uniform 3-column grid of equal cards below it (44px name / 28px feed lines). The hero IS the first item of the one list, not a duplicate. The Pass 3 layout was technically 3 columns (first card spanning 2), but the top row read as 2 cards and the board still looked like the old one — Westin flagged it 2026-11-24 22:38 MST, asking if the screenshots were even updated. A hero band + 3 equal columns cannot read as 2.
+- **TV palette (Pass 5, Westin 22:41 MST: "the colors are bad on the TV screen").** The old dark TV palette reads cheap: taupe `#B3ABA9` is retired on TV (reads as faded plastic at distance), replaced by bone `#EDE7E0` for secondary text and `#D8CFC2` for meta; the mustard gold `#D9A441` is replaced by deeper brass `#C9912F` for fills and `#E8BC63` for text on dark. Maroon does structural work now: the NEXT UP hero is a solid maroon `#862835` band with bone type and an inverted bone NEXT UP tag. Background deepened to `#100E0D`, cards to `#241E1A` so cards actually lift off the board. TO PULL count pill is maroon with white type. This is a deliberate departure from the old dark TV palette, per Westin's verdict, not a token drift — the site maroon is the starting point and the TV now uses it as the loudest color.
+- **Density (Pass 5, Dex's own critical review):** grid cards align to the top of their row (`align-items: start`) — stretching short cards to the tallest card's height left big empty slabs inside them, which read unfinished. Done cards are capped at 560px wide so two done orders do not stretch into empty slabs. Hero padding tightened to 18px vertical.
+- Persistent NEW tag: orders 5 min old or younger carry a gold NEW tag. The 2-pulse flash lasts ~2s and is easy to miss; the tag is the persistent marker. Flash and chime on new orders stay.
+- Done strip: horizontal row at the bottom, compact but readable cards (32px name, 24px lines, 22px "done X min ago"), green left border, up to 8. Not dimmed to invisibility — this is the throughput proof. Multi-line done orders show "· Total N lbs" only when there is more than one line.
+- Status strip (footer): live counts from existing data — "5 to pull · oldest waiting 31 min · 2 done" — plus the address. No new channel, no fake data.
+- Motion: staggered card enter on mount only (220ms, 60ms steps, capped at 5); re-renders do not replay it. New-order flash: exactly 2 pulses on the new row only, keyed per order id. `prefers-reduced-motion` turns it into a static ring.
+- Chime on new order and on a MISSED transition (15+ min, not ready/done). Sound toggle respected.
+- Online/offline: a dot in the header, always visible, with an `aria-label` and text (never color alone). It must reflect heartbeat age, not just `navigator.onLine`, which alone can lie.
+- Delivery: gold DELIVERY tag on the card (the README's "full-width gold band" does not exist in code; do not claim it until it is built).
+- Contrast: body 7:1, secondary 4.5:1 on the dark surface.
+
+## 4. Phone PWA — native feel
+
+- 44px minimum touch targets, bottom safe-area padding, sheet-style Bring back / Undo.
+- No hover-only affordances. One heading per section (the duplicate "Done" heading on the Ready section in `PhoneRemote.tsx` is a bug, fixed in pass 1).
+- Mark done is one big tap; undo is always available right after, and from the summary card.
+- Changes on the phone update the TV board right away (same store; Supabase sync is the later step, not this round).
+- Pass 3: the sticky bottom note bar is gone (it covered the last card while scrolling); the note is now a static line at the end with safe-area padding. Order lines show feed NAMES only, never "Feed 7 ·" prefixes. Every card shows its waiting minutes; the summary shows "Oldest waiting X min".
+
+## 5. Voice entry
+
+- Tap to talk, transcript streams in, review the parsed order on an approval card, then send. The "Review order" button stays disabled while streaming.
+- Real path: MediaRecorder clip to the Pi Whisper endpoint (`NEXT_PUBLIC_VOICE_ENDPOINT`, `lib/voice.ts`). Web Speech API is not the primary path on iOS (fails silently in an installed PWA).
+- The voice endpoint does not exist yet, so the UI is an honest stub ("voice service not connected yet") and the typed path works end to end with the same deterministic parser. Do **not** add a Next.js `/api/voice` route as a shadow stub; the contract is Pi-side, and a 501 Next route could be hit in production by mistake. Keep the client-side guard and document the contract.
+- Parser rules (locked): ambiguous number words (sixteen/sixty, etc.) are flagged with a tap-one choice, never guessed. One short question when something is missing.
+
+## 6. What is NOT done yet (do not claim otherwise)
+
+- Vercel deploy, Supabase project (schema ready in `supabase/migrations/001_init.sql`, project does not exist), real feed list / real prices (placeholders, editable in Settings), Telegram bot token (Westin creates it in BotFather), Pi deployment + live scale (scripts syntax-checked, untested on hardware), HTTPS on the LAN for PWA install + mic.
+- 7 PNG assets complete, verified 2026-11-24 21:35 MST: `public/brand-logo.png` (640x352) + 6 icons (152/167/180/192/512/512-maskable), fetched via the connector's base64 blob field. Tree is 51 files.
+- Voice Whisper endpoint on the Pi does not exist yet.
+- Auto-done after a time: a later research question, not this round.
+
+## 7. Verification hooks
+
+Every rule names its test. Gates: `npm run build` must pass, `npx tsc --noEmit` must pass (see §8 for the current failure), voice-parser tests 13/13 (`node --test tests/voice-parser.test.ts`), Python tests (`python3 -m unittest discover` — pytest is not installed), Playwright weigh spec 2/2 (`npm run test:e2e`).
+
+## 10. Pass 3 — all-screens deep overhaul (2026-11-24 22:21 MST, Westin's correction)
+
+Westin corrected the TV-only redirect: the deep overhaul was for ALL screens, the entire system. TV, front, and phone were all reworked in this pass, colors locked to the site, upgrade path (no replacement).
+
+- **Models:** GLM 5.3 proposed the bold TV direction (asymmetric NEXT UP feature); GPT-6 Luna critiqued it (capacity risk: a 65/35 split hides queue depth; transient flash is missable; dimmed Done is unreadable in glare) and the build follows the critique: full-width grid, featured card IS the first list item, persistent NEW tag, readable Done strip. GLM 5.3 Flash reviewed the all-screens plan and caught two things: a live dollar total can quote a half-typed order (fixed: dollars only on complete lines) and the front "On the board now" list duplicates the TV (cut to a single next-up line).
+- **Bugs found by the new tests:** dismissing a weigh banner deleted the notification record, which also cleared the unread badge (fixed: `dismissed` flag, record kept); reloading `?demoWeigh=16` duplicated the weigh-in (fixed: demo hook waits for hydration and skips when a notification for that customer already exists); `var(--color-cream-dark)` was referenced by the phone empty states but never defined (token added); single-line TV/Done cards repeated their total ("Barley — 180 lbs · Total 180 lbs", fixed: total shown only for multi-line orders).
+- **Gates after the overhaul:** vitest 19/19, tsc 0, voice-parser 13/13, Python 29/29, build pass, Playwright 4/4 (two new: weigh badge appears / survives dismiss / clears on tab open; reload does not duplicate the weigh-in). Screenshots at real sizes in `shots/` (tv 1920x1080, front 1180x820, phone 390x844).
+- **Not done in this pass:** no commit, no push (Westin commits to main only when he says so); no Supabase, Vercel, deploy, merge, or open-item work.
+
+## 11. Pass 4 — Weigh-ins + Settings visual pass, TV hero rework (2026-11-24, while Westin judges the Pass 3 screens)
+
+Scope was fixed by the parent: do NOT redo the TV, front, or phone layouts until Westin's verdict comes in — except the TV change below, which Westin himself ordered at 22:38 MST after the verdict started coming in.
+
+- **Weigh-ins tab (FrontApp):** rebuilt from the weigh-in events, not the order list. Summary strip (weighed today / total lbs / to ring up), then weighed cards most recent first with per-feed Full and Net, tare once, total net, ring-up amount, and "ordered X lbs / short N lbs" where the captured net differs from the order. A "Weighed earlier" section covers orders with a captured total but no event (total only; ring-up quoted only when ordered lines add up to the captured total). A compact "Still waiting" section lists orders with no capture and not done.
+- **Store bug fixed by this pass:** `receiveWeighResult` used to overwrite ALL orders for a customer and replace their ordered lines with captured nets, losing the ordered qty. Now it updates only the single most recent non-done order for that customer, sets only net/tare/full totals, and leaves ordered lines intact. A second bug was caught by the new test while fixing the first: the target was read from the memo closure's `orders` (stale after `addOrder` in the same tick), so it now reads `ordersRef`. The Pi only knows the customer number, not an order id, so the match is a documented heuristic; the notification card is the record of truth.
+- **Settings (SettingsPanel):** summary strip (role / chime / Tuesday time / voice tag) at a glance; sections are paper panels instead of flat dividers; role change is two-tap confirm with a 10s arm expiry; negative prices are rejected with an inline error and never stored; saved feedback sits in a fixed-height slot so the layout does not shift; voice status is a tag, not plain text.
+- **Bug hunt:** TvBoard had two unused imports (`CheckCircle2`, `orderCost`, plus `money`) — removed. Voice path, parser, chime, and phone were re-read: stop-then-transcribe in VoiceEntry is intended behavior, not a bug. Known gap, NOT fixed here (TV is under verdict): DESIGN.md §3 claims a chime on a MISSED transition (15+ min); the code only styles missed cards, it does not chime on the transition.
+- **Screenshot rule (Westin, 22:38 MST):** every new screenshot gets a fresh timestamped filename (`tv-20261125-0541.png`), never a reused `tv.png` / `front.png` / `phone.png`, so Westin can never be shown a cached old image. `shot.mjs` now stamps every shot with the run time.
+- **Gates after this pass:** vitest 26/26, tsc 0, voice-parser 13/13, Python 29/29, build pass, Playwright 4/4 (the demo-weigh e2e assertions were updated to the new Weigh-ins rendering). Screenshots timestamped in `shots/`.
+
+## 12. Pass 5 — bold color rethink, TV first (2026-11-24 22:41 MST verdict, looped without waiting)
+
+Westin: "that is some better but the interface still looks and feels cheap, and the colors are bad on the TV screen." Direction: take risks, out-of-the-box designs, better by miles not by inches, no incremental tweaks, do not pause for a verdict.
+
+- **Model critiques (Apinex, short prompts):** GLM 5.3 Flash proposed three directions (Ink & Bone, Espresso & Chalk, Midnight Oxblood); GPT-6 Luna, brutally honest, said the problem is value separation not palette — card-to-board was a ~4% luminance move, cards smudge into the board; 100% warm with zero cool note; taupe `#B3ABA9` is the actual culprit (reads as uncoated plastic) and it does the second-biggest job; gold `#D9A441` reads mustard, luxe brass is deeper and redder; maroon barely used means gold carries all the warmth and gold cannot carry it. Single strongest fix both models agreed on: kill the taupe, swap it for warm bone `#EDE7E0`.
+- **Implemented (Luna's oxblood + bone + brass):** new tokens `--color-bone #EDE7E0`, `--color-bone-dim #D8CFC2`, `--color-brass #C9912F`, `--color-brass-text #E8BC63`; background `#100E0D`, cards `#241E1A`; solid maroon `#862835` NEXT UP hero with bone type and inverted bone tag; TO PULL count pill maroon with white type; DELIVERY/NEW tags in brass; missed times in brass-text; `.tag-delivery` switched to brass globally (reads more premium on light too). Front header FRONT COUNTER tag: bone text, brass border. Phone summary counts: to-pull maroon, done green.
+- **Dex's own critical review (Westin 22:43 MST rule, applied to the 0546 shots):** the maroon hero is unmistakable and the board finally has a brand anchor, but the grid cards were still big empty dark rectangles — stretched to the tallest card's height, the short ones had huge voids — and the Done cards stretched into empty slabs. Fixed in the same pass: grid `align-items: start`, hero padding 24px to 18px, Done cards capped at 560px. Re-shot at 0548 and re-reviewed: cards are compact, no more empty slabs; the remaining empty area is just the board's unused vertical space when the queue is short, which fills as orders arrive. This pass survives Dex's critical review.
+- **Regression test added:** `TvBoard.test.tsx` — NEXT UP hero is a solid maroon band (`rgb(134, 40, 53)`) above a 3-column grid (`repeat(3, 1fr)`), so the 22:38 "still looks like 2 columns" failure cannot come back silently.
+- **Gates after this pass:** vitest 27/27, tsc 0, voice-parser 13/13, Python 29/29, build pass, Playwright 4/4. Screenshots stamp `202611250548` (UTC) in `shots/`: `tv-202611250548.png`, `front-202611250548.png`, `front-weigh-202611250548.png`, `front-weighins-202611250548.png`, `front-settings-202611250548.png`, `phone-202611250548.png`.
+- **Not done:** no commit, no push; no Supabase, Vercel, deploy, merge, or open-item work. Known gap still open: §3 claims a chime on a MISSED transition; the code only styles missed cards.
+
+1. `app/globals.css`: `.btn` radius 4px to 6px, `.card` 6px to 8px (brand doc values); focus rings and input focus border to maroon `#862835`; add motion tokens to `@theme` (`--duration-fast 150ms`, `--duration-base 300ms`, `--duration-slow 400ms`, `--ease-brand cubic-bezier(0.22,1,0.36,1)`), keyframe names and timings unchanged. No color value changes.
+2. `lib/store.tsx` + `components/FrontApp.tsx`: weigh banner gains an unread `.count-pill` badge on the Weigh-ins tab (derived from store state, clears on tab open), amount to ring up with tabular numerals, timestamp, and notification pruning (last 20, today only). The banner stays sticky; no new toast channel.
+3. `lib/chime.ts` (new, small): WebAudio two-note chime, unlock on first user gesture, honors `settings.soundOn`, stops on any pointer/keydown, repeat at 12s and 30s only. Wired to order arrival on TV and weigh arrival on front. No audio asset file needed (synthesized tones).
+4. `components/TvBoard.tsx`: new-order chime + 2-pulse `.new-flash` keyed per order id, online dot in the header with `aria-label` and heartbeat age, `.ticket-move` on row reorder, `.count-pill` by the To Pull heading. Done strip keeps full recall cards. No glass, no layout slide on TV.
+5. `components/PhoneRemote.tsx`: hit targets to 44px minimum, body 16px, card padding to `p-4`, sticky bottom action bar. Headings already fixed.
+6. Gates after every step: `npm test`, `npx tsc --noEmit`, `node --test tests/voice-parser.test.ts`, venv Python tests, `npm run build`, `npm run test:e2e`, plus screenshots of front/TV/phone at real sizes for visual checks.
+
+## 8. Known baseline failures (pass 1 must fix first)
+
+1. Full `tsc` exits 1 with 11 errors in `components/FrontApp.test.tsx` and `lib/store.test.tsx`: they import `vitest` and `@testing-library/react`, neither in `package.json`. Fix config first, green baseline, then features. Installing the packages alone is not enough: there is no `vitest.config.ts`, no jsdom environment, no setup file, no `test` script, and `FrontApp.test.tsx` uses `toBeInTheDocument` with no jest-dom import. Add `vitest`, `@testing-library/react`, `jsdom`, `@testing-library/jest-dom`, a `vitest.config.ts` (jsdom, setup file), and a `test` script.
+2. `PhoneRemote.tsx`: the Ready section heading says "Done" (duplicate of the Done section above it).
+3. `README.md` and `docs/plug-and-play.md` still describe FILLING NOW columns; the brief and the TV code have no Filling Now.
+4. `TvBoard.tsx`: `online` state is tracked but never rendered; `.new-flash` CSS exists but nothing uses it; no chime.
+5. Stale wording: `README.md` and `docs/plug-and-play.md` still describe FILLING NOW columns; the brief and the TV code have no Filling Now. (Fixed in pass 1.)
+
+## 13. Rebuild from scratch — research, sketches, foundation (Westin hard redirect, 2026-11-24 22:55 MST)
+
+Westin's verdict: the PWA is not looking too bad, some improvements in order, do NOT rebuild it. The other pages look vibe coded and gross. TV layout is just bad, it needs to be so much better, start over. Slow down: deep research and sketching first, get the foundation correct before throwing something together. A well planned and thought out interface.
+
+He hates the color border on the left side of the cards — it makes it look like AI. **Rule, locked: no left color border on any card, anywhere, ever again.** Status is shown by words, tags, whole-row background, and type weight — never by a colored edge. This pass removes every `borderLeft` / `border-left` in the codebase (13 sites: TvBoard hero/grid/Done, FrontApp weigh banner, voice card, sent card, next-up line, Weigh-ins cards, SettingsPanel, and the toast in globals.css).
+
+### 13.1 Research (done before any code, 2026-11-24)
+
+Sources: MESA KDS command board (mesadinein.com), VP0 KDS UI Guide, CrumbPOS KDS best practices (500+ restaurants), BranchHarbor KDS setup guide, Android TV layout guidance, iFactory 55-inch TV dashboard rules.
+
+What real KDS / order boards do, and the old board did not:
+
+- **The whole section first.** MESA: a strip across the top carries the section's standing workload — Active / New / Ready / Delayed / Oldest — so the board answers "where do we stand" before anyone reads a ticket. The old board buried counts in a footer.
+- **One ticket, one job; quantity first.** KDS tickets lead with the customer/table, then quantities first ("260 lbs Alfalfa Pellets"), then the timer. The old board led with the name and buried the weight in a sentence.
+- **Age escalates in words as well as colour.** Every real KDS changes a ticket as it ages (green → amber → red at thresholds) AND says the state in words, never colour alone. The old board used a gold tag and a left border.
+- **A chef counts late tickets from across the kitchen.** VP0: whole-ticket colour change, timers that escalate, all-day counts aggregated so a cook reads one number instead of nine tickets.
+- **Scan in 3–5 seconds, max ~6 data lines.** TV dashboards at 15 ft: minimum 24px type, headings 36–48px, light text on dark, no more than six distinct data groups per screen. The old board had 5 cards + hero + Done strip + footer = far more than six groups, all competing.
+- **Status is a word, not a stripe.** MESA: "A ticket is always in one of these, and the board says which in words as well as colour." The left color border was the AI tell: every generated dashboard uses it, real KDS uses a status word, a tag, and a whole-ticket treatment.
+- **New arrivals must be unmissable, then quiet.** Chime + flash on arrival, persistent NEW tag (flash lasts ~2s, tag stays). The old board had this right; the rebuild keeps it.
+- **Empty space must read as intentional.** An empty board that is just black reads as broken or unloaded. A calm "board is clear" line is the signal.
+
+### 13.2 TV sketches (three, critiqued before building)
+
+**Sketch A — Featured ticket + queue ledger (REJECTED).**
+```
++--------------------------------------------------------------+
+| header: logo  ORDERS — TODAY              Online   5:55 AM    |
+| TO PULL 5                                                    |
+| +----------------------+  +-------------------------------+  |
+| | NEXT UP (huge ticket)|  | #2 A. Garcia  200 lbs  22 min |  |
+| | S. Patel #19         |  | #3 L. Chen    110 lbs  14 min |  |
+| | 260 lbs Alfalfa      |  | #4 Customer 16  400 lbs 6 min|  |
+| | 31 min  READY TO GO  |  | #5 R. Thompson 150 lbs 3 min |  |
+| +----------------------+  +-------------------------------+  |
+| DONE: D. Miller ... · K. Brooks ...                          |
++--------------------------------------------------------------+
+```
+Rejected: both Apinex models (GPT-6 Luna, GLM 5.3 Flash, short prompts, agreed) — the split forces eye movement between two zones, the 56% ledger packs text too small for 3–4 m, and the Done ticker competes with the ticket. Two eye targets instead of one.
+
+**Sketch B — One full-width row per order (CHOSEN).**
+```
++--------------------------------------------------------------+
+| header: logo  ORDERS — TODAY   TO PULL 5 · NEW 1 · READY 1  |
+|   MISSED 1 · DONE 2 · OLDEST 31 MIN        Online   5:55 AM  |
++--------------------------------------------------------------+
+| 01  S. Patel #19   260 lbs Alfalfa Pellets   31 min  READY   |  <- solid maroon row
+| 02  A. Garcia #17  200 lbs Cracked Corn     22 min  MISSED  |  <- brass-tinted row
+| 03  L. Chen #21    110 lbs Barley           14 min  WAITING |
+| 04  Customer 16    400 lbs total, 3 feeds    6 min  WAITING |
+| 05  R. Thompson #18 150 lbs Sweet Feed       3 min  NEW     |
++--------------------------------------------------------------+
+| DONE 2 — D. Miller #14 · Barley 180 lbs · 12 min ago         |
+|          K. Brooks #15 · Layer Pellets 90 lbs · 25 min ago   |
+| Board is clear beyond these orders · next delivery Tuesday   |
++--------------------------------------------------------------+
+```
+Why it wins: one order = one line, one saccade from queue number to what to pull; no grid, so no orphan cards and no empty slabs; rows fill the screen vertically, so a short queue leaves a deliberate clear-board line instead of a black void. Flaw both models named: "what changed since I looked" is invisible on uniform rows. Fix, built in: the NEXT UP row (oldest) is a solid maroon row with bone type; a new row flashes 2 pulses and carries a brass NEW tag; a missed row gets a whole-row brass-tinted background plus a MISSED tag and brass waiting time. Whole-row treatments, never a border.
+
+**Sketch C — Station columns (REJECTED).**
+Columns by status (NEW / PULLING / READY). Rejected in one line: the brief locks one To Pull list, no Filling Now — columns by status would re-invent the columns Westin already killed.
+
+### 13.3 Front sketches (two)
+
+**Sketch A — Counter with right rail (CHOSEN).**
+```
++--------------------------------------------------------------+
+| header: logo  FRONT COUNTER              05:55 AM  [brass rule]
+| New order · Scheduled (1) · Weigh-ins · Settings   (bone strip)
++--------------------------------------------------------------+
+| TALK TO TAKE AN ORDER         | AMOUNT TO RING UP             |
+| [mic] Tap, speak, check, send|   $133.45   (maroon panel)    |
+| Customer # ___  Name ___      | NEXT UP ON THE BOARD          |
+| Feed lines: pick + lbs        |   S. Patel #19 · 260 lbs      |
+| [+ Add another feed]          | WEIGH-IN READY (when present) |
+| [ ] Delivery                  |   Customer 16 · 400 lbs       |
+| [ SEND ORDER ]                |                               |
++--------------------------------------------------------------+
+```
+Voice first (the brief's flow: speak, double-check, send), typed form under it, totals and next-up in a right rail where the eye lands after typing. The old front was a single stacked admin form — that is the vibe-coded look.
+
+**Sketch B — Single stacked column (REJECTED).**
+That is the current front. Rejected: it is the thing Westin called gross.
+
+### 13.4 What the rebuild keeps, and what it kills
+
+- Keeps: one To Pull list + Done strip; square-card content (name, number, what is ordered) now as rows; chime + 2-pulse flash on new orders; chime once on a MISSED transition (`newlyMissed`, Pass 6); weigh banner with amount to ring up; voice order flow; westslopedeltaelevator.com colors (maroon `#862835`, bone `#EDE7E0`, brass `#C9912F`, night `#100E0D`, paper `#FAF7F2`).
+- Kills: the 3-column card grid; the hero band above a grid; every left color border (13 sites); Done cards (replaced by a Done line); the "Feed — 0 lbs $0.00/lb" empty totals slab (totals panel shows a compact hint until a line is complete).
+- PWA: NOT rebuilt. Only the global left-border removal touches it, and it had none.
+
+## 14. Frontend skills adopted — models + Dex (Westin 2026-11-24 22:57/23:00 MST)
+
+Westin: give the Apinex models frontend skills so they stop making AI slop, then
+adopt them as Dex's own working skills too. One taste skill per job, do not stack
+them. Excluded, with reason: brand-guidelines (Anthropic's own brand colors,
+wrong for West Slope), alireza-landing (single-file landing pages only),
+canvas-design (art posters, not UI).
+
+### 14.1 Assignments (locked)
+
+| Role | Skill | Why this one |
+|---|---|---|
+| Primary anti-slop gate | taste-skill (v2.5) | Builds at figma.com / x.ai level; §5 Checklist + gate.md finish gate (a build is not finished while the checker still finds a FAIL it could fix; empty-area >35% WARN, >50% FAIL) enforced in a real browser via scripts/gate.mjs + consistency.mjs. |
+| Critique / audit / polish | impeccable v4.8.2 | Production-grade, award-winning design-director standard. This app is Operate mode (task completion): scanability and restraint outrank expression; the brief wins over taste; verify by looking at the rendered result. |
+| Distinctive direction | frontend-design | One bold idea, rest quiet; ground choices in the subject (feed store, not SaaS); anti-slop list is the skill's own calibration section. |
+| Tokens | ui-ux-pro-max-design-system | Three-layer tokens (Primitive → Semantic → Component); best practice 1: never raw hex in components. |
+| Compliance check | web-design-guidelines | The skill file itself is a pointer: it fetches Vercel's live guidelines (fetched 2026-11-25 05:58 UTC) and reports file:line. Not a design direction. |
+| Motion | interaction-design + magic-ui | Motion must communicate (feedback/orientation/focus/continuity); 100–150ms micro, 200–300ms small, 300–500ms medium; transform/opacity only; 1 core effect + 1 supporting effect max per viewport. |
+| Component rules | shadcn + ui-ux-pro-max | Semantic tokens, Badge/Separator/Empty patterns, 44px touch targets, contrast 4.5:1, never colour alone for status. |
+| Taste backstop | hallmark | The Floor: every colour/font through a token, never transition:all, never animate width/height/top/left, focus-visible always, reduced-motion fallback, never an eyebrow or tracked-capitals label, never middle-dot meta, never purple-blue gradient, never card-in-card. |
+
+### 14.2 What the models said (short prompts, cited rules — corrected where wrong)
+
+- frontend-design (GLM 5.3 Flash): old board's slop tells were the 3-column identical cards, the left color border on every card, and an ALL-CAPS eyebrow on every heading. The row board avoids all three; boldness is spent in one place (the maroon NEXT UP row). Queue numbers are a real sequence (queue order), so they are not the banned numbered-marker tell.
+- impeccable + hallmark (GPT-6 Luna): Operate audit passed on scanability; biggest remaining risk was card-in-card (maroon NEXT UP row / status strip drifting into nested panels). Uppercase labels are NOT a hallmark rule-9 violation when they ARE the section heading itself; as kickers above a heading they would be banned. The status strip's "TO PULL 5" maroon count pill is the one chip on the board — kept because it IS the count, not decoration (Luna's "plain text, no chips" dissent noted).
+- interaction-design + magic-ui + ui-ux-pro-max (GLM 5.3 Flash): motion plan is the 2-pulse new-order flash (300ms, opacity + scale), 300ms card enter capped at 6, 100–150ms phone press. It said cut the weigh-banner pulse as a second high-motion effect — REJECTED as misread: the weigh banner is on the front tablet, the flash is on the TV; they are never in one viewport, so magic-ui's one-viewport rule is not violated.
+- shadcn + taste-skill Never (DeepSeek V4 Pro): three fixes — (1) panels are raw hex, theme them via tokens (TRUE, fixed §14.3); (2) totals panel is card-in-card inside the order Card (TRUE for the old front; already fixed by Sketch A's right rail, which puts totals outside the form card); (3) one Badge per feed line (REJECTED: a feed line is a select + input, not a span; a Badge does not fit the form).
+- ui-ux-pro-max-design-system (GLM 5.3 Flash): three-layer token table for maroon/brass/bone/ink/card. CORRECTED before recording: Flash aliased the NEXT UP row background to surface-raised (card #241E1A) and its foreground to ink — wrong; the row is solid maroon with bone type. Correct mapping is §14.3.
+- ui-ux-pro-max-design (GPT-6 Luna): routing — tokens/specs → design-system, shadcn/Tailwind code → ui-styling, identity/palette → brand. Banner rule that does NOT transfer to TV: the 44px minimum (TV is a non-interactive display); the 16px/32px minimums apply only as floors at 3–4 m. CORRECTED: Luna's "central 70–80% safe zone still governs, just wider" is wrong for TV — the KDS rule is a 5% overscan-safe margin, which is wider than central 70–80%.
+- taste-skill primary gate (DeepSeek V4 Pro): PASS on every applicable §5 line (empty-area, one section per screen, equal edges, visuals draw, motion, one system, keyboard/head, copy) against the spec. Biggest FAIL risk named: TV empty area on a short queue crossing 50%. That risk was real — see §14.3.
+
+### 14.3 Applied by Dex under the adopted skills (this round)
+
+- Token pass (design-system best practice 1 + hallmark Floor 1): TvBoard.tsx had 24 raw hex literals; now 0. globals.css @theme already held the primitives — added the 4 missing ones (--color-ready #7BC47F, --color-danger-tv #E57373, --color-missed-row #3A2E1A, --color-cream #F4EDE1) plus a semantic layer (--color-brand, --color-accent, --color-accent-text) and a component layer (--color-nextup-bg maroon, --color-nextup-fg bone, --color-tv-bg/card/ink/dim). Correct three-layer mapping:
+  - Primitive: maroon #862835, brass #C9912F, brass-text #E8BC63, bone #EDE7E0, bone-dim #D8CFC2, night #100E0D, night-card #241E1A, night-line #3A332D, ready #7BC47F, danger-tv #E57373, missed-row #3A2E1A, cream #F4EDE1.
+  - Semantic: brand = maroon, accent = brass, accent-text = brass-text.
+  - Component: nextup-bg = maroon, nextup-fg = bone, tv-bg = night, tv-card = night-card, tv-ink = bone, tv-dim = bone-dim.
+  - FrontApp / SettingsPanel / globals.css toast still use inline hex and left borders — the front rebuild converts them; do not claim the token pass is done until grep for #[0-9A-Fa-f]{6} is zero in app/ + components/ + lib/.
+- Empty-area fix (taste-skill gate, empty-area >50% FAIL): rows were flex:1 with no cap, so a 2-order queue stretched each row to ~400px of mostly-empty slab. Rows now cap at maxHeight 200px (NEXT UP) / 170px, and the board-is-clear band moved INTO the queue section as a flex-1 filler with real content (next delivery Tuesday), so it absorbs leftover height instead of dead black. The old band under Done is removed (no duplication).
+- Tests updated to the new structure (not the other way round): TvBoard.test.tsx now asserts NEXT UP is the first full-width row, solid maroon via var(--color-nextup-bg), no 3-column grid anywhere, maxHeight 200px. TvBoardMissed.test.tsx scopes the MISSED check to Garcia's row, because the new status strip also says MISSED (the chime behavior itself was never broken — the other two tests in that file passed throughout).
+- Gates after the token + empty-area fix: vitest 33/33, tsc 0, voice-parser 13/13, Python 29/29, build pass, Playwright 4/4. Python 29/29 needed python-telegram-bot reinstalled in this environment (pip install --ignore-installed; Debian's typing_extensions 4.10.0 blocks a plain install) — the 5 failures before that were a missing package, not a code regression; no Python file was touched.
+- Screenshots: fresh stamp 202611250606 (TV 1920x1080, front 1180x820, phone 390x844). TV verified by eye: maroon NEXT UP row, brass-tinted missed row, clear band with brass top rule, Done line, no left borders, no grid.
+- Dex's own critical review of the 202611250606 TV shot (adopted skills, super-critical like Westin): PASS for this round. Remaining nits, recorded not blocking — (1) rows still carry ~40% vertical air at 5 orders (two lines of text in a 170–200px row); the cap fixed the FAIL case, the air is a polish item; (2) "Customer 16" is still placeholder demo data on the board — real customer/feed data is an open item Westin has not picked; (3) the missed-row tint #3A2E1A reads muddy brown-olive at distance, the brass "22 min / MISSED" words carry it (words, not colour alone, per ui-ux-pro-max).
+- NOT yet run: taste-skill scripts/gate.mjs on the built pages. The gate is a marketing-page checker (hero, sections, photos); most of its checks do not apply to an Operate dashboard, so it needs the applicable subset (consistency empty-area + basics + copy-lint) run against out/ after the front rebuild, not a blind full run now. The front rebuild is the next step.
+
+## 15. Front rebuild from Sketch A (Westin 22:55 MST redirect, built 2026-11-25 06:12 UTC)
+
+- Layout: header night bar with brass rule; bone tab strip; orders tab is a
+  two-column `.front-layout` (form + 340px right rail, stacks under 900px).
+  Voice panel first (VoiceEntry keeps its own "Talk to take an order"
+  heading), typed form under it, totals + next-up + weigh-in-ready in the
+  rail. Scheduled / Weigh-ins / Settings stay full-width.
+- Totals live in the rail, outside the form card — no card-in-card
+  (taste-skill nesting, shadcn fix #2). The maroon panel collapses to a
+  compact hint when nothing is typed ("0 lbs / — / Add a feed and a weight
+  to see the total.") — the Pass 6 big-empty-red-slab loose end, fixed.
+  A follow-up fix moved the hint out of the amount column to a full-width
+  line after Dex's own screenshot review caught "0 lbs" wrapping to two
+  lines and the hint wrapping to three (shot 202611250611 → 202611250612).
+- Left borders: ZERO in app/ + components/ + lib/ (was 13 sites + toast).
+  Status is now words, tags, whole-panel backgrounds, and top rules:
+  weigh banner = brass top rule + WEIGH-IN READY tag; voice panel = maroon
+  top rule; next-up = brass top rule; weigh-in rail panel = delivery top
+  rule + WEIGHED tag; weigh-ins summary = maroon top rule; weighed cards =
+  WEIGHED tag only, no rule at all; toast = top rule by variant.
+- Tokens: ZERO raw hex in any component (was 24 in TvBoard, 7+ in FrontApp,
+  12 in SettingsPanel). All colour lives in globals.css @theme + :root.
+  Added primitives: --color-ready, --color-danger-tv, --color-missed-row,
+  --color-cream, --color-white, --color-pressed, --color-danger-pressed,
+  --color-waiting-tint; semantic layer --color-brand/accent/accent-text;
+  component layer --color-nextup-bg/fg, --color-tv-bg/card/ink/dim.
+  globals.css component classes were also converted (focus outlines,
+  button hovers, count pill, tag-waiting) — nothing outside the token
+  block is a literal colour anymore.
+- Behaviour preserved exactly (same handlers, effects, deep links, demo
+  weigh, chime seeding, undo, scheduled cancel flow): only JSX structure,
+  panel placement, and colour references changed. One a11y addition: the
+  feed-line remove button now has an aria-label.
+- Gates on the final build: vitest 33/33, tsc 0, voice-parser 13/13,
+  Python 29/29, build pass, Playwright 4/4. Two tests were updated to the
+  new structure, not the other way round (§14.3). Python 29/29 needed
+  python-telegram-bot reinstalled in this environment (Debian's
+  typing_extensions 4.10.0 blocks a plain install; --ignore-installed
+  worked) — the 5 failures before that were a missing package, not code.
+- Screenshots: fresh stamp 202611250612 (TV 1920x1080, front 1180x820,
+  phone 390x844, front-weigh, front-weighins, front-settings). TV and
+  front verified by eye under the adopted skills.
+- Dex's own critical review of the 202611250612 front shots: PASS for
+  this round. Remaining nits, recorded not blocking — (1) "waiting 31 min"
+  wraps mid-phrase in the 340px next-up panel; (2) VoiceEntry's transcript
+  box is a large empty white slab until the clerk speaks/types — it is
+  VoiceEntry's own honest empty input, not decoration; (3) the form
+  scrolls below an 820px viewport (voice first pushes Send down) —
+  pre-existing form length, rail keeps totals visible; (4) TV nits from
+  §14.3 stand (row air at 5 orders, "Customer 16" demo name, muddy
+  missed-row tint carried by its words).
+- PWA: NOT rebuilt, per Westin. No left borders were in it; its inline
+  hex was left untouched as out of scope for this pass.
+- NOT done yet: taste-skill scripts/gate.mjs on the built pages — run the
+  applicable subset (consistency empty-area + basics + copy-lint) against
+  out/ as the next loop step, not a blind full run (most of its checks are
+  marketing-page checks). No commit, no push, no Supabase/Vercel/deploy/
+  merge — Westin commits to main only when he says so.
+
+## 16. Pass 7 — nits fixed (2026-11-25 06:18 UTC, before the 23:20 redirect)
+
+- TV rows: caps 200/170px → 140/112px, padding 14px → 10px. Measured
+  row air 40% → 18-20% (mostly padding + line spacing, not empty slab).
+  Clear band is 18% of viewport with real content, not dead space.
+- Missed tint #3A2E1A killed: missed rows are now night-card with a brass
+  MISSED tag + brass-text time/status. GLM 5.3 Flash's #5A3A08 amber wash
+  was rejected as the same brown-olive family; its widen-the-panel fix for
+  the front wrap was rejected (breaks the 340px rail); its voice-box idea
+  was taken (52px idle strip, expands on first token).
+- Front next-up "waiting 31 min" is now its own nowrap line in the rail.
+- VoiceEntry transcript is a compact idle strip until the first message.
+  One more raw hex found while there: pi bubbles used bg-[#F0EBE4],
+  now the cream-dark token.
+- Gate subset run: consistency measured in-browser (row air, clear share,
+  left borders 0); copy-lint on the rendered text dump (486 words):
+  0 FAIL, 2 WARN. Em-dash WARN fixed in UI sentences (8 visible dashes
+  replaced with periods/commas/colons); the stat-strip WARN is a false
+  positive for an Operate board (the counts ARE the brief's figures).
+  Data-line separators ("Cracked Corn, 200 lbs") are structured data,
+  not prose, left as-is. Gates: vitest 35/35, tsc 0, voice-parser 13/13,
+  Python 29/29, build pass, Playwright 4/4. Shots stamp 202611250621.
+
+## 17. Pass 7 redirect — TV LIGHT MODE, compact tickets, past orders (Westin 2026-11-24 23:20 MST, supersedes the Pass 6 dark TV)
+
+### 17.1 Research (web, 2026-11-25)
+
+- Light vs dark: Toast Order Ready Board offers both; light is white/gray
+  with black text, dark black/gray with white text. Read from 10-15 ft;
+  keep the screen away from windows/lighting that cause glare, use
+  anti-glare screens or tilt. Volcora KDS: 350 nits standard, 500+ nits
+  near a window or strong overhead light or the screen washes out.
+  Colour coding on real KDS: white new, yellow as the threshold
+  approaches, red overdue. WCAG AA 4.5:1 normal text, 3:1 large text;
+  a controlled study (Piepenbrock et al.) found dark characters on a
+  light background read better, especially at small sizes — the
+  evidence for Westin's light-TV call.
+- Compact density: UniKDS grid, 5 columns x 2 rows = 10 orders on
+  1920x1080, 6 columns = 12; oldest top-left; fill down-then-across
+  or across-then-down; empty boxes drawn as outlines so the board
+  shows how many more orders fit; overflow shown as a "+N" tab.
+  Card Size (Compact fits most) is separate from Content Size (text
+  inside the card) — raise Content Size first if the screen is far
+  away, shrink Card Size to fit more orders. High Contrast theme is
+  the easiest to read and the best choice in bright light.
+- Completed orders: ideku KDS — a done ticket leaves Order View and
+  moves to Past Orders (most recent 15, swipe for more, Recall returns
+  it to the queue). Plaum — "Show completed" adds a fourth column of
+  finished orders, hidden unless turned on. Aldelo — a History button
+  recalls bumped orders, Un-Bump restores one. Tabology — a Complete
+  tab shows completed orders since the last cash-up.
+- Decision (documented, from that research): TV carries a compact
+  DONE column (Plaum's fourth-column pattern) with the most recent
+  done tickets, name + feed + done time, so Westin can verify on the
+  TV at a glance. Phone carries the FULL past-orders record
+  (ideku pattern) on its own Past screen via the new bottom nav,
+  with Bring back (the Recall equivalent). TV Done is verification
+  at a glance; phone Past is the record. Neither is a one-liner.
+
+### 17.2 Sketches (before code)
+
+```
+TV light, 1920x1080 — Sketch L (chosen)
++--------------------------------------------------------------+
+| logo  ORDERS TODAY              Online    6:18 AM  Wed Nov 25 |
+| TO PULL 5 · NEW 1 · READY 1 · MISSED 1 · DONE 2 · OLDEST 31   |
++--------------------------------------------------------------+
+| 01 S. Patel #19      | 02 A. Garcia #17    | DONE (narrow col)  |
+| NEXT UP tag          | DELIVERY · MISSED   | D. Miller #14        |
+| 260 lbs Alfalfa      | 200 lbs Cracked     | 180 lbs Barley       |
+| 31 min READY TO GO   | 22 min MISSED       | done 12 min ago      |
+|                      |                     | K. Brooks #15 ...    |
+| 03 L. Chen #21       | 04 Customer 16      | (most recent 6)      |
+| 05 R. Thompson #18   | 06 (empty box)      |                      |
++--------------------------------------------------------------+
+| (970) 874-7689 · 551 W Fifth St · 5 to pull · 2 done · +0    |
++--------------------------------------------------------------+
+```
+Grid: 4 open-ticket columns + 1 narrow Done column, 3 rows of tickets
+(~330px wide, ~250px tall each, 12 open slots on screen at rush).
+Rows are adaptive: two rows stretched tickets to ~380px with ~40% empty
+middle, and a fixed 3-row grid drew 7 empty outlines for 5 orders. The
+grid now shows only the rows the queue needs, tickets fixed at 250px,
+leftover space below is quiet paper (Dex critical review, 2026-11-25). Oldest
+top-left, row-major (reads left-to-right, unlike UniKDS down-first).
+Empty slots are drawn as faint outlines, so a short queue reads as
+room for more, not wasted space. Overflow beyond 8 shows as "+N more"
+in the footer. NEXT UP is the first ticket, solid maroon with bone
+type — the one bold idea; every other ticket is a warm tint on paper,
+no border, no shadow, no rule. Status is words + tags, never a left
+or top border. Missed: brass MISSED tag + maroon-dark time.
+Palette (light): board paper #FAF7F2, tickets cream #F4EDE1,
+ink #2B2622, ink-soft at 60-70% alpha (never cool gray on warm paper),
+maroon #862835 for NEXT UP + urgency only, brass #C9912F as tags only.
+GLM 5.3 Flash critique applied, with two corrections: it said never
+place #FFFFFF anywhere — rejected, the site itself uses white cards,
+but tickets use the warm cream tint, not white, so depth reads as
+material; it proposed a brass hairline rule under labels — rejected,
+Westin killed all rules on cards/panels.
+
+```
+Front header, Sketch F (chosen)
++--------------------------------------------------------------+
+| logo  FRONT COUNTER (maroon pill)        06:18 AM  [clock]    |
++--------------------------------------------------------------+
+```
+Paper background, ink text, maroon pill tag, no black bar, no brass
+bottom rule. Layout otherwise unchanged (Sketch A, right rail) —
+Westin likes the layout, it just needs to be vastly improved.
+
+```
+Phone bottom nav (chosen)
++--------------------------------------------------------------+
+| Orders (active, maroon)  |  Past orders                   |
++--------------------------------------------------------------+
+```
+Fixed bottom bar, safe-area padding, 56px targets, two tabs.
+Orders = current To Pull / Ready / Done summary as now. Past =
+full done list, most recent first, name + feed + total lbs +
+amount + done time + Bring back. TV Done column is the glance;
+phone Past is the record.
+
+### 17.3 What the rebuild kills
+
+- Dark TV entirely (night background, night cards, bone text).
+- Full-width rows (Pass 6) — they waste space; 5 open orders used
+  ~60% of a 1920px board for 5 tickets.
+- Every top border/rule on any card or panel, front and TV:
+  weigh banner 4px delivery, totals panel 4px maroon, success
+  4px, next-up 4px brass, weigh-in rail 4px delivery, weigh-ins
+  summary 4px maroon, Settings 4px maroon/success, toast top
+  rules, footer 2px line, TvBoard clear-band 2px brass rule.
+  Separation is now tone + spacing only (Flash: prove hierarchy
+  with tone and space). The front header's 4px brass bottom rule
+  goes with the black header.
+- The "Board is clear" filler band moves: in the compact grid,
+  empty slots are outlines, so no filler band is needed.
+
+## 18. Pass 7 redirect — light TV, compact grid, past orders, no top borders (Westin 2026-11-24 23:20 MST, built 2026-11-25 06:36 UTC)
+
+- TV rebuilt in light mode from scratch: paper board, cream tickets,
+  ink text, maroon only for NEXT UP + urgency, brass as tags only.
+  Full-width rows gone. Compact grid: 4 ticket columns + narrow Done
+  column, up to 3 rows, 12 open tickets at rush, oldest top-left,
+  row-major. Rows are adaptive (tickets fixed 250px): 2 rows stretched
+  tickets to ~380px with 40% empty middle, a fixed 3-row grid drew 7
+  empty outlines for 5 orders — both fixed in turn, screenshots at
+  0629 / 0631 / 0632 / 0633 prove each step. Empty slots in a used row
+  are dashed outlines; short-queue leftover space carries one quiet
+  line ("Board is clear beyond these orders", no rule). Done column
+  shows the most recent 6 done tickets (name + feed + done time) for
+  on-TV verification; overflow beyond 12 shows as "+N more" in the
+  footer. Chime/flash/MISSED-chime logic untouched.
+- Front: black header replaced with a cream-dark header, maroon
+  FRONT COUNTER pill, ink clock. Every top border/rule killed on all
+  cards/panels (weigh banner, totals panel, success notice, next-up
+  rail, weigh-in rail, weigh-ins summary, Settings summary/saved
+  panels, toast variants, summary-row divider, footer rule) — verified
+  0 hits in components/globals except the Settings feed-table row
+  separator (tabular data, not a card). Separation is tone + spacing
+  only. Layout otherwise unchanged, per Westin.
+- Phone: bottom nav added (Orders / Past orders, maroon pill active
+  tab, 52px targets, safe-area padding). Past is the full done
+  record: name + qty-first feed lines + amount + done time + Bring
+  back. TV Done is the glance, phone Past is the record (§17.1).
+- Bugs found in the loop: my own borderTop removal left a dangling
+  comma in FrontApp (tsc caught it); the phone nav insert duplicated
+  a </section> and placed the nav outside the root div (tsc caught
+  both); a silent no-match python replace left the Past total
+  duplicated ("180 lbs · $50.40") — caught by eye on the 0633 shot,
+  fixed with an asserted edit, re-shot 0636. Lesson: never trust a
+  silent .replace; assert or grep after.
+- Gates: tsc 0, vitest 39/39 (7 files, +3 PhoneRemote bottom-nav
+  tests, +1 Done-column test), voice-parser 13/13, Python 29/29,
+  build pass, Playwright 4/4. Shots stamp 202611250636 (tv, front,
+  front-weigh, front-weighins, front-settings, phone, phone-past).
+  No commit, no push, no Supabase/Vercel/deploy/merge.
+
+## 19. Pass 8 — Done-column fill + brass-dash removal (built 2026-11-25 06:42 UTC)
+
+- TV Done column: with only 2 done orders its lower half sat empty bone.
+  Fixed with a "Today so far" summary pinned to the column bottom
+  (marginTop auto): "2 done · 270 lbs pulled" + "Next delivery Tuesday
+  8:00 AM". GLM 5.3 Flash agreed with the pin-to-bottom choice over
+  shrinking the panel (keeps one consistent grid, no ragged edge).
+  Tone + spacing only, no rule or border. Dex's own screenshot review
+  then caught the next-delivery line repeating in the clear band below
+  the grid, so the clear band now just says "All caught up for now";
+  the delivery line lives in one place (the Done column, which always
+  renders, even with a full 3-row queue when the clear band is gone).
+- Front totals panel: the empty-state "—" rendered at 32px in brass, a
+  stray mark, not a total. Empty state now renders blank (a non-breaking
+  space keeps the line height; the hint below already says what to do).
+  A half-filled form keeps a quiet bone-dim dash; brass appears only
+  for a real completed total.
+- Other sweep: phone checked, no new tells (its summary divider is a
+  tone block, not a border; Westin called the PWA great). The three
+  dashed OPEN slots and the quiet paper below a short queue are the
+  Pass 7 "room for more" decision, left alone.
+- Gates: tsc 0, vitest 41/41 (+2 new: Done-column Today-so-far summary,
+  totals-panel empty state has no dash), voice-parser 13/13, Python
+  29/29, build pass, Playwright 4/4. Shots stamp 202611250642 (tv,
+  front, front-weigh, front-weighins, front-settings, phone,
+  phone-past). No commit, no push, no Supabase/Vercel/deploy/merge.
+- Remaining nits (recorded, not blocking): a quiet stretch of bone
+  remains mid-Done-column between the done list and the pinned summary
+  (spacing, not a dead slab); with a short queue the board below the
+  grid is still a lot of quiet paper, inherent to 5 orders on a
+  1920px board.
+
+## 20. Pass 9 redirect — premium palette, cream killed, front tabs redone (Westin 2026-11-24 23:43 MST)
+
+Westin verdict: TV layout is finally promising, keep it and refine it from here, make it more expensive and professional, colors MORE READABLE. Front top tabs need redone to be more professional, even a new front layout would be good. Cream is NOT his favorite, kill the cream. PWA he likes, keep making it better, same new palette, bottom nav stays.
+
+### 20.1 Research — luxury / premium palettes, KDS readability
+
+Sources searched 2026-11-25: Turbologo luxury logo guide, DM Letter Studio luxury palettes, Media.io luxury combinations, MIN Designs digital menu board specs, OptiSigns menu-board readability, WCAG 1.4.3. Findings, all pointing the same way:
+- Luxury is restraint: black, deep navy, charcoal, oxblood, forest green, ivory, metallic gold or copper. Three or more colors break the luxury code. One base, one metallic or ivory accent. No gradients, no shadows, generous white space.
+- Black and gold is the dominant luxury tradition (fashion, hospitality, fragrance). Black #111111 + gold #C6A15B + warm white #F7F3EA. Ivory and charcoal is the softer editorial alternative (#F6F0E5 + #292929 + #D8CAB8). Navy and champagne #101C2C + #D7C3A3.
+- KDS / menu-board rule: WCAG AA is 4.5:1 body, 3:1 large text, but boards read at distance, at an angle, in bright light, so aim for 7:1 or better. Dark text on a light board, or light text on a dark board; keep content 5% in from edges; roughly 2.5 cm of capital height per 3 m of viewing distance.
+- The old palette failed this test in plain numbers: old brass #C9912F on white was 2.77:1 (fails even large-text 3:1), old champagne #C9A227 on white 2.42:1, old ink-soft #5A534C on cream #F4EDE1 6.5:1. Cream was not just a taste miss, it cost readability: the same ink-soft on pure white is 9.6:1. Warm beige tints compress the whole range toward the middle.
+- Contrast ratios below were computed with the WCAG relative-luminance formula in Python, not copied from a palette site.
+
+### 20.2 Three palette options (real hex, real ratios)
+
+Option A — White Marble and Oxblood (CHOSEN). Board #FFFFFF pure white, tickets #F1F2F0 cool stone grey (not cream, not beige, a neutral grey with no warm tint), Done column #EDEEF0, ink #1A1714, ink-soft #4A443E, line #D9DAD6, maroon #7A1F2B (site maroon #862835 deepened one step), brass-dark #8A6410 for text/tags, champagne #F0D08A for text on maroon, success #1F6B33.
+- Ink on white 17.85:1. Ink on ticket grey 15.89:1. Ink-soft on white 9.60:1. White on maroon 10.20:1. Maroon on white 10.20:1. Brass-dark on white 5.37:1. Champagne on maroon 6.85:1. Success on white 6.54:1. Every text pair clears AA by a wide margin, most clear AAA (7:1).
+- Where used: white board everywhere, stone-grey tickets, white NEXT UP tag on solid maroon ticket, maroon only for NEXT UP, urgency, primary buttons, active tabs. Brass-dark only as small tags and the ring-up amount label, never as body text in its old light form.
+- Maroon survives: it is the site brand, the logo red family, and deepened it is the highest-contrast accent available. Replacing it would break site identity for no readability gain.
+
+Option B — Charcoal Ledger. Board #F7F7F5, tickets #FFFFFF, NEXT UP charcoal #1C1A17 with white text (17.36:1), maroon only as small tags, brass-dark #8A6410. Rejected: white tickets on an off-white board have almost no separation at a glance, it reads as a spreadsheet, not a brand. GLM 5.3: "risks looking flat or generic, feels more like a spreadsheet than a premium brand experience."
+
+Option C — Porcelain and Slate (forest replaces maroon). Board #FFFFFF, slate ink #232A2E (14.56:1), forest #14352A (13.36:1) as the anchor, champagne brass. Rejected: forest is readable and luxurious, but it is not West Slope, it drops the brand anchor, and green reads as "go / done" in a KDS, so it collides with the success signal. GLM 5.3: "swapping maroon for forest green dilutes urgency and lacks the distinct brand personality of Oxblood." Luna agreed with A on the same grounds.
+
+Model verdicts: GLM 5.3 (free/glm-5.3) picked A, "most premium and readable, contrast exceptional, brand perception drives trust." GPT-6 Luna picked A, "superior choice, 17.9:1 ink, oxblood tickets add depth and premium character, avoids the visual noise of B." Unanimous. Taste-skill gate: white board + one bold maroon idea + quiet grey tickets is one system, one bold idea, everything else quiet. Impeccable: restraint is the premium move, the palette is now three hues (ink, oxblood, brass-dark) plus neutrals.
+
+### 20.3 Front tabs — sketches (research before code)
+
+Current tabs (Pass 7): a bone segmented control, a box with a bone-dim border holding four equal buttons, active button solid maroon. Problems: it is a box around the navigation, the box is the AI tell in a new place, the inactive buttons sit on bone so the whole strip reads as one grey slab, and the counts sit inside the box.
+- Sketch F1 (rejected): left rail tabs, vertical list down the left edge. Professional on desktop, but on an 1180px tablet it steals 200px from the form and the rail, and the clerk's thumb never goes there. Rejected.
+- Sketch F2 (rejected): underline tabs, active tab with a 3px maroon underline. Clean, but an underline is a rule, and Westin has now killed left borders, top borders, and rules on cards twice. A rule as the only active indicator is also weak at a glance from the counter.
+- Sketch F3 (CHOSEN): bare tab row, no container, no box, no border. Tabs are plain text buttons on the white board, 17px Montserrat 600, ink-soft when inactive, solid maroon pill with white text when active, counts as a maroon number next to the label (weigh-ins badge stays a maroon pill with white type). The header above it is white, logo left, clock right, Undo as a ghost button. Separation is tone and spacing only, the active pill is the one bold mark on the row. Sketch:
+```
++--------------------------------------------------------------+
+| logo  West Slope Farm & Ranch        06:18 AM   [Undo]        |
+| New order  Scheduled (2)  Weigh-ins (1)  Settings            |
+|   (active: solid maroon pill, white text)                    |
++--------------------------------------------------------------+
+| Voice panel (stone grey, no border) | Totals (maroon panel)    |
+| Customer / feed form                | Next up                  |
++--------------------------------------------------------------+
+```
+Layout otherwise unchanged (Sketch A, form + right rail), per Westin liking the layout. Voice flow, weigh banner, totals, Weigh-ins tab behavior all preserved exactly.
+
+### 20.4 What this pass changes, and what it does not
+
+- Cream is gone everywhere: paper #FAF7F2, cream #F4EDE1, cream-dark #F0EBE4, bone #EDE7E0, bone-dim #D8CFC2 all become white or cool stone greys. No warm beige tint remains in any token. Token names are kept as aliases where components reference them, values change.
+- TV: same layout (4-column compact grid + Done column), same chime/flash/MISSED logic. Readability bumps: feed lines 20px to 22px, names 30px to 32px (NEXT UP 34px), wait time 40px to 44px, status strip 24px to 26px. Done column stops spanning the full grid height: it sizes to its content, summary follows the list directly instead of being pinned to the bottom, which kills the quiet stretch of bone mid-column from Pass 8. The clear band shrinks to one quiet line, "All caught up for now", instead of a big headed band.
+- Front: header cream-dark band becomes white, tabs become the bare pill row (F3), voice panel and rail panels become stone grey with no border, totals panel stays maroon with champagne amount.
+- PWA: same new tokens, bottom nav stays, nav pill becomes stone grey with maroon active pill.
+- Not changed: order flow, weigh flow, chime, undo, scheduled, settings behavior, no commit/push, no Supabase/Vercel/deploy/merge.
+
+### 20.5 Built (2026-11-25 06:51 UTC)
+
+- Palette A implemented across TV, front, PWA, loading and privacy pages, themeColor. Every warm beige token is now white or a cool stone grey: paper #FFFFFF, ticket #F1F2F0, Done #EDEEF0, ink #1A1714, ink-soft #4A443E, line #D9DAD6, maroon #7A1F2B, brass-dark #8A6410 (white text on it, 5.37:1), champagne #F0D08A on maroon (6.85:1), success #1F6B33. Grep verified: no #FAF7F2, #F4EDE1, #EDE7E0, #F0EBE4, #D8CFC2, #E3DCD6, #C9912F, #C9A227 remains in app/components/lib except in this doc's history. Last beige tell caught by eye, not by grep: the voice warning box used Tailwind bg-warning/10, a pale yellow tint that no token change touched; fixed in VoiceEntry to a white box with warning-text, plus warning-tint token to white.
+- Front tabs rebuilt as F3: bare nav row, no container, no border, 17px Montserrat, active tab solid maroon pill, inactive plain ink-soft text, counts as maroon numbers, weigh-ins badge stays maroon pill. Header is white, logo + FRONT COUNTER pill + clock + Undo. Voice panel and rail panels are stone grey with no border. Totals panel stays maroon, amount in champagne when complete.
+- TV: same layout, type up (names 32/34px, feed lines 22px, wait time 44px, status strip 26px). Done column sizes to its content (alignSelf start, gridRow 1), summary follows the list, the Pass 8 pinned mid-gap is gone, verified by eye on the 0649 shot. Clear band shrank to one quiet line, "All caught up for now".
+- PWA: same tokens, bottom nav stays, Delivery tag is now brass-dark with white text, Mark done buttons maroon.
+- Bugs found in the loop: my python replace script failed silently on a mismatched indent and would have dropped the nav-close fix (assert-then-write lesson, again); two test failures were test-expectation mismatches, not code (jsdom style.border reads "medium", the old clear-band heading was removed), both fixed in the tests with the reason recorded.
+- Gates: vitest 42/42 (+1 front-tabs test, +1 Done-column test updated), tsc exit 0, voice-parser 13/13, Python 29/29 (unittest discover -s tests), build pass, Playwright 4/4. Shots stamp 202611250651 (tv, front, front-weigh, front-weighins, front-settings, phone, phone-past), verified by eye: TV white and readable, Done column compact, front tabs clean, warning box white. No commit, no push, no Supabase/Vercel/deploy/merge.
+- Remaining nits (recorded, not blocking): with a 5-order queue the board below the grid is still a lot of quiet white paper, inherent to 1920px; the "All caught up" line floats mid-board. Customer 16 is still placeholder demo data (real feed list is an open item Westin has not picked). The front form still scrolls below 820px, rail keeps totals visible.
+
+## 21. Pass 10 redirect — weigh banner rebuilt big/bold + multi-worker claim model (Westin 2026-11-24 23:59 MST)
+
+Westin verdict: the front weigh banner weight needs to be BIG and BOLD so you can see it at a glance, and also the customer, so that workflow and design needs redone totally. Colors look fine, palette stays White Marble and Oxblood. A single "current order you are working on" may be a bad idea: multiple guys will be working on multiple ones at once. Research that and fix it.
+
+### 21.1 Research — glanceable weigh-in notifications
+
+GLM 5.3 (short prompt): weight is biggest, it is the one datum the whole scale exists to produce, legible from several feet back. Second is the order identifier (customer name), because a number without an owner is unusable at the bin. Third is status confirmation (tare locked, reading stable, total price), kept in the top tier only because it answers "do I act now or wait". Big-number pattern: one hero numeral, everything else quiet around it; the old banner failed this in plain numbers (weight at 15px, same size as the per-feed lines, ring-up at 15px bold — the three things the clerk needs were all the same size, so nothing was glanceable).
+
+### 21.2 Research — multi-worker concurrency (KDS claim model)
+
+> SUPERSEDED — killed in §25 (Westin 2026-11-25 00:19 MST). Workers will
+> not tap to say they started a job. The claim model below was built in
+> Pass 10 and removed in Pass 11: `claimedAt`, `claimOrder`,
+> `releaseClaim`, `isClaimed`, `isClaimStale`, Start pulling / Release /
+> PULLING are all deleted. Kept here as history so nobody re-invents it.
+
+Sources searched 2026-11-25: Brite POS KDS, Fleksa "KDS Views for Shared Prep Stations", Revel Kitchen Flow, Tableview, ROCS KDS. Findings, all pointing the same way:
+- Brite KDS: per-card claim. Tap a ticket header to claim it; every other KDS sees the color flip. Bump fires the ticket ready. Claim is per ticket, not per board.
+- Fleksa: two cooks can share one prep queue safely only if they can tell who owns each item before either starts it. Routing answers where an order goes; ownership answers which cook makes it; those are separate decisions. A visible claim is attractive when cooks pick up the next available item independently. The essential question is not whether a button says "claim" but whether one accepted action creates one understandable owner across the views. Decide ownership at whole-ticket level (here: one order = one pull, one worker pulls the whole order; quantities are not split across workers). Pressure points: two cooks claiming at nearly the same time (first tap wins, the second sees it claimed), and an owner who stops work (claim must release, or it deadlocks the board).
+- Revel Kitchen Flow: orders flow station to station by bumping; each station completes its part and the ticket moves on. That is a pipeline, not our shape: our workers all do the same job (pull feed) in parallel, so the model is parallel claims on one queue, not a pipeline.
+- Decision: NO single "current order". The board is a shared queue; any worker may claim any open ticket; the claim is visible on TV, front, and phone at once. Claim = `claimedAt` timestamp on the order (separate from `status`: "weighing" already means the scale flow, overloading it would conflate pulling with weighing). Claim auto-releases after 15 minutes of no progress (stale-claim rule, `isClaimStale` in lib/data.ts) so an abandoned claim cannot deadlock the board; a worker can also release it by hand on the phone. Marking done clears the claim. TV shows a PULLING tag and the status word PULLING on claimed tickets; the front rail shows PULLING per order; the phone is where claims are made and released (it is the worker's device in the back).
+- NEXT UP on the TV stays: it is queue order (oldest first), a suggestion, not an assignment and not a lock. Anyone may claim any ticket; NEXT UP just says which one has waited longest.
+
+### 21.3 Sketches
+
+Weigh banner, new (replaces the old small card entirely):
+```
++--------------------------------------------------------------+
+| WEIGH-IN READY                                    [Got it]   |
+| John Doe #16                                     10:42 AM    |
+|                                                              |
+|   400 lbs                                    Ring up $133.45 |
+|   (56px black hero numeral)                  (28px bold)     |
+|   Cracked Corn 130 lbs · Barley 145 lbs · Layer Pellets 125  |
+|   Total feed so far: 400 lbs                                 |
+|   Full detail is on the Weigh-ins tab.                       |
++--------------------------------------------------------------+
+```
+One hero number, one owner, one price. Per-feed lines stay small: they are the receipt, not the glance. Banner is still sticky at the top and dismissible, and still shows at most 2 (a third is a "+N more" line, unchanged).
+
+Front rail "Next up on the board" (single order) becomes "On the board" (top 3 open orders, each with name, feed, lbs, wait, and status word: PULLING / READY / WAITING / MISSED). The single-current-order model is gone from the front.
+
+Phone To Pull card: "Start pulling" secondary button when unclaimed; when claimed, a PULLING tag plus a "Release" link and Mark done stays primary. Claimed tickets read as owned on every screen.
+
+### 21.4 What this pass changes, and what it does not
+
+- Front weigh banner rebuilt (FrontApp): hero weight 56px, customer 28px, ring-up 28px bold, per-feed lines small, WEIGH-IN READY tag, Got it dismiss. Rail weigh-in-ready panel weight bumped to 24px bold.
+- Claim model: `Order.claimedAt?: number | null`, `claimOrder` / `releaseClaim` in the store, `isClaimStale` (15 min) in lib/data.ts, setStatus("done") clears the claim. TV PULLING tag + status word, front rail top-3 with status words, phone Start pulling / Release.
+- Palette unchanged (White Marble and Oxblood, Westin 23:59 MST: colors look fine).
+- Not changed: order flow, weigh flow, chime, undo, scheduled, settings, no commit/push, no Supabase/Vercel/deploy/merge.
+
+## 22. Pass 10 polish push — wow without losing readability (Westin 2026-11-25 00:00 MST)
+
+Westin verdict: keep making improvements, the colors are not wow, they could get better, the UI does not look expensive and polished yet. Palette A (White Marble and Oxblood) was a readability win, not a wow win. Push further, but keep 7:1+ contrast.
+
+### 22.1 Research — what reads expensive
+
+Sources: sabaoon.dev "Polishing UIs: Combating AI Slop", anikalabs "What Makes a Website Look Expensive", Artifact Digital "Designing Products That Feel Expensive", CyderCoder senior editorial aesthetic. Consensus:
+- Premium is accumulation of small deliberate details, not layout or palette alone: spring-curve micro-animation, layered depth, typographic hierarchy with optical spacing, 8-point spatial grid, low-opacity dividers, consistency everywhere (one inconsistent button reads as uncertainty).
+- Typography carries more brand than color. Limit sizes, predictable hierarchy, tight tracking on large display type (-0.02 to -0.04em), line-height shrinking as size grows, labels tracked wide and small.
+- Tinted neutrals beat pure black on pure white: "pure #FFFFFF is the cheapest signal" — but Westin killed cream twice, so the tint must stay cool, never warm beige.
+- White space is confidence: restraint, not filling every pixel.
+
+### 22.2 GLM 5.3 critique of Palette A, and what was REJECTED
+
+GLM named three flatness causes, all verified true: (1) board-to-ticket step is 1.1:1, tickets have no edge, the board reads as one sheet; (2) nothing lives in the middle, no mid-tone or tint range; (3) brass #8A6410 is 5.37:1, so it shrinks to a hairline and the scheme collapses to two notes. Its fixes: warm the board to #FBF8F2 and add a 1px ink keyline on tickets — both REJECTED, on the record: warming the board is cream by another name (Westin killed cream 23:43 MST, twice), and a keyline is a border (Westin killed left borders, top borders, and rules). Its other two fixes were ACCEPTED: re-cut the brass deeper for type, and buy a mid-tone wash.
+
+### 22.3 Palette A2 — White Marble and Oxblood, refined (ratios computed in Python, WCAG formula)
+
+- Board stays pure white #FFFFFF. Tickets deepen to #E7E8E6 (cool stone, no warm tint): board-to-ticket step grows, ink on ticket 14.52:1.
+- Done column deepens to #E2E4E2: ink 13.96:1.
+- Brass re-cut: #6B4A0B for text/tags, 8.05:1 on white (AAA), 6.55:1 on ticket (AA, large bold tags only). Old #8A6410 survives only as a large fill with white text on it.
+- New mid-tone: oxblood wash #F0E1E1, a 10% oxblood tint. Ink on it 14.08:1, maroon on it 8.05:1. Used functionally, not decoratively: MISSED tickets get the wash (attention you can see at a glance, replacing the muddy brown tint killed in Pass 7), and the front weigh-in-ready rail panel gets the wash.
+- Typography is the wow: TV wait-time numerals and the weigh-banner hero numeral move to Roboto Slab 800 (the brand display face, tight tracking), the editorial voice the palette was missing. Ticket padding aligns to the 8-point grid (24px).
+- Everything else in Palette A stands: ink 17.85:1, maroon 10.20:1, champagne on maroon 6.85:1.
+
+## 23. How Westin critiques — the standing review rule (Westin 2026-11-25 00:08 MST)
+
+Learn his pattern and apply it in Dex's own critical review every pass, without waiting for him. This section is the gate: a pass is not done until the build survives a review written in his voice.
+
+- He judges by eye, not by description. A claim that is not visible in a fresh screenshot at real size is not a claim. Screenshots are the verdict; the code is the excuse.
+- He hates AI tells first. Left color borders, top borders/rules, generic cards, vibe-coded look, cheap feel. The tell is always the first thing he names, and it outranks everything else: a screen with a tell is gross no matter what else is right.
+- He wants premium, expensive, professional, refined, $10,000-app feel, readable at a glance and at distance, compact density with no wasted space, and real content. "Readable" means glyphs big enough to read from 3-5 m, not contrast ratios on paper.
+- He likes a layout once it lands, then wants it refined, not replaced. A layout he called promising is the foundation; the next pass refines it. Do not rebuild what he already likes.
+- He wants deep research and sketching before code. Slow down and get the foundation right. Research first, sketch in this file, then code. A pass that starts by typing code is a pass that will be redone.
+- He gives specific defect lists, not vague praise, and expects the fix named concretely. "Make it better" is not a fix. "The wait time wraps mid-phrase in the 340px rail; put it on its own nowrap line" is a fix.
+- He will say "fine" when he means "not wow yet". Keep pushing. "Colors look fine" followed by "not wow" means the palette is a pass, not a win. Never settle for fine.
+- He cares about real workflows: multiple workers on multiple orders at once, verify completed work, weigh-in weight big and bold with the customer. A screen that looks good but breaks the work is trash.
+- Critique like that: name the exact tell, say why it reads cheap, name the concrete fix, verify by eye on the screenshot. Every pass ends with a defect list written this way, even if the list is short.
+
+### 23.1 First review under this rule (Pass 10, shots stamp 202611250709, by eye)
+
+TV — defect list, Westin-style:
+1. TELL: every ticket has a ~120px empty middle (name/feed at top, wait time at bottom, void between). Why it reads cheap: the ticket is a slab with two content blocks pinned to opposite ends; the height landed in empty cells, not in the content. FIX: vertically center the feed block between the name and the time (margin auto on the feed block), so the ticket reads as three stacked zones, not two islands.
+2. TELL: the Done column is two clumps with a dead middle (list ends, ~300px of stone, summary at the foot). Why it reads cheap: anchored-at-both-ends leaves the middle dead. FIX: put the ring-up amount on every done entry (real content Westin uses to verify completed work) and let the summary follow the list directly instead of pinning it to the foot.
+3. TELL: "All caught up for now" floats in a ~90px white band between the grid and the footer. Why it reads cheap: one quiet line alone in a void. FIX: fold it into the footer line itself ("All caught up for now · (970) 874-7689 · 551 W Fifth St"), delete the floating line.
+Front weigh banner — the hero lands (400 lbs, Customer 16, $133.45 are all big and bold), but:
+4. TELL: ~600px of empty maroon between the hero weight and the ring-up. Why it reads cheap: two islands at opposite ends of a full-width slab. FIX: three zones — customer + hero left, per-feed lines as a centered middle column, ring-up right.
+5. TELL: the "On the board" rail wraps "A. Garcia #17 · Cracked Corn · 200 / lbs" mid-phrase. Why it reads cheap: the status word steals the right edge and the order text breaks in the middle of a number. FIX: name + status word on line one, feed + lbs on line two, waiting on line three.
+6. TELL: the New-order form still scrolls below 820px (Send order is below the fold). Why it reads cheap: the clerk cannot see the button that finishes the job. FIX: drop the "Try:" line (it duplicates the input placeholder), tighten voice-panel and card padding, measure scrollHeight at 1180x820 and keep cutting until it fits.
+
+### 23.2 Re-review after the fixes (shots stamp 202611250713, by eye)
+
+Defects 1-6 from §23.1 all verified fixed on the fresh shots: feed lines sit mid-ticket in three zones; Done column ends with the summary right under the list and amounts ($50.40, $36.90) on every done entry; the footer carries "All caught up for now · (970) 874-7689 · 551 W Fifth St"; the banner is three zones with the per-feed column filling the middle; rail rows never split a number mid-phrase; the form measures exactly 820/820 at 1180x820 with Send order visible at 673-721px. No AI tells survive on any screen: no left borders, no top borders, no rules on cards.
+- Impeccable gate (GLM 5.3, short prompt): "achieves restraint and clarity without borders... Currency placement in the Done column and the folded footer signal intentional hierarchy... Slab numerals anchor the brass accents." Weakest element named: the weigh banner's three zones without dividing lines risk competing priorities in one crowded strip. Rebuttal recorded: dividers are banned (Westin killed rules), and the shot shows the hierarchy is carried by size instead (56px hero vs 28px ring-up vs 16px feed lines). No change made; the banner reads as one hero with two supporting facts.
+- Remaining nit, recorded not blocking: with a 5-order queue the board below the grid is still ~230px of white paper above the footer. The footer now anchors the bottom, so it reads as bottom margin, not a floating line — but it is still the short-queue reality on a 1920px board, and stretching the tickets to fill it was worse (defect 1). A 12-order rush board fills it.
+- Gates: vitest 50/50, tsc exit 0, voice-parser 13/13, Python 29/29, build pass, Playwright 4/4. Shots stamp 202611250713 (tv, front, front-weigh, front-weighins, front-settings, phone, phone-past). No commit, no push, no Supabase/Vercel/deploy/merge.
+
+## 24. Pass 11 — TV grid fills the board, Done spans full height, phone divider killed (Westin §23 review)
+
+First review under §23, shots stamp 202611250713, by eye:
+1. TELL: ~230px of white paper below the grid above the footer. Why it reads cheap: the grid is fixed 320px rows, the section is flex-1, so the void sits between content and footer — the board reads like the page stopped loading. FIX: rows are 1fr so tickets stretch to fill the board; Done column spans all rows with its summary pinned to the foot. GLM 5.3 agreed (stretch reads premium; pulling the footer up just moves the void).
+2. TELL: the Done column is a short stub ending ~580px while the grid ends ~850px. Why it reads cheap: ragged right edge, lopsided board. FIX: same as 1 — Done spans `1 / rowsUsed+1`, alignSelf stretch.
+3. TELL: the phone summary card has a 3px vertical divider between TO PULL and DONE. Why it reads cheap: a rule on a card — the tell Westin killed twice, rotated 90 degrees. FIX: deleted outright, not hidden; justify-between does the separation.
+4. NOT a defect: "Customer 16" has no name. It is deliberate per the terminology sheet (lib/data.ts: Customer 16 is the weigh-capture test case, named by number). Giving it a fake name would break spec fidelity. The real-data open item is feed names and prices, not this.
+- Re-review, shots stamp 202611250719, by eye: defects 1-3 verified fixed. Tickets fill the board to the footer, no white paper below the grid; Done ends flush with the grid, summary pinned at its foot; phone summary has no divider. The stretch did NOT bring back the empty-middle defect: the feed block is vertically centered, so taller tickets read as bigger zones, not voids. Remaining nit, not blocking: the Done middle is ~500px of tinted breathing room inside the panel (list ends, summary at foot) — inside a tinted panel it reads as sidebar space, not white void, but it is still the emptiest thing on the TV. A 12-order rush board fills it.
+- Gates: vitest 51/51 (was 50, +1 phone divider test), tsc exit 0, voice-parser 13/13, Python 29/29, build pass, Playwright 4/4. Shots stamp 202611250713 (tv, front, front-weigh, front-weighins, front-settings, phone, phone-past). No commit, no push.
+
+## 25. Claim model killed — the ticket is the lock (Westin 2026-11-25 00:19 MST)
+
+Westin: workers are NOT going to mark when they are pulling a job. Too complicated, people will forget. Simple and straightforward or it is wrong.
+
+### 25.1 Research — what real KDS do with no claiming
+
+GLM 5.3 (short prompt): real kitchen displays do not claim either. The ticket is the lock: a ticket exists once on the rail/board; whoever's hands are on it is invisible to the system, and it disappears the moment it is bumped. Duplicate effort is corrected, not prevented — the second worker sees it gone and pivots. First done wins; the done tap is atomic and idempotent (a second consecutive done does not re-capture lastDone, so undo still restores the real prior status).
+
+### 25.2 The chosen model — no assignment at all
+
+- No Start pulling, no Release, no PULLING tag, no claimedAt, no claimOrder, no releaseClaim, no isClaimed, no isClaimStale. All deleted from lib/data.ts, lib/store.tsx, TvBoard, FrontApp, PhoneRemote, and their tests. `clientsClaim` in app/sw.ts is the service-worker API, unrelated, left alone.
+- The board is the coordination: oldest first, NEXT UP is a suggestion (which order waited longest), not an assignment. Any worker pulls any ticket. The moment anyone marks done, the ticket leaves To Pull on every screen at once and appears in Done with its amount — that is the only signal, and it is the tap the worker already makes.
+- The weigh flow is a second implicit signal: when a barrel is weighed for a customer, the weigh-in notification names the customer on the front and in the rail, so the crew can see that order is already being handled at the scale.
+- Duplicate pulls are rare and self-healing: two workers in a small back room can see each other and the one shared board; if both grab the same order, the first done wins and the second sees the ticket gone.
+
+### 25.3 What changed
+
+- lib/data.ts: `claimedAt` field deleted; isClaimed / isClaimStale / CLAIM_STALE_MIN deleted.
+- lib/store.tsx: claimOrder / releaseClaim removed from the Store interface and the provider; setStatus no longer touches claims.
+- TvBoard: PULLING tag and PULLING status word deleted; status words are READY TO GO / MISSED / WAITING only.
+- FrontApp rail: PULLING status word deleted.
+- PhoneRemote: Start pulling button and Release link deleted; Mark done is the only action on a ticket.
+- Tests: claim describes deleted in lib/data.test.ts, lib/store.test.tsx, PhoneRemote.test.tsx. Replaced with no-assignment tests: done removes the ticket from the open list at once, no claim surface survives on the order or the store, second consecutive done does not re-capture lastDone, phone has no Start pulling / Release / Pulling.
+
+## 26. Per-feed ring-up — never sum pounds across feeds (Westin 2026-11-25 00:21 MST)
+
+Westin's rule, in his words in substance: all feed is a different price, so if a customer gets 145 lbs of lay mash and 130 lbs of chicken feed you CANNOT add those pounds up and give them to the front office person. They have to ring him up PER FEED.
+
+### 26.1 The rule
+
+Every ring-up surface shows all poundages for all feeds the customer got, per feed, with the per-feed ring-up amount, instead of just total pounds. A total dollar amount is fine as a sum, but it must be broken down per feed first — never just "275 lbs" as the ring-up number. Example: Lay Mash 145 lbs · $X, Chicken Feed 130 lbs · $Y. Only the DOLLARS sum. `perFeedAmounts()` in lib/data.ts is the single source: each line is qty × that feed's price. `orderTotalLb()` stays as a physical scale fact only, marked DO NOT USE for ring-up display; after this pass nothing in display code calls it.
+
+### 26.2 Audit — every place that summed lbs, and the fix
+
+- Weigh banner (FrontApp): hero was "400 lbs" at 56px. Killed. Now per-feed lines big and bold: feed name + 40px Slab pounds + per-feed dollars each, customer 28px above, ring-up total dollars at right (36px). Weight is still big and bold at a glance — per feed, which is the only correct way to read it.
+- Front totals panel: "Total feed X lbs" hero killed. Per-feed lines now carry pounds AND dollars each; bottom row is "Amount to ring up $133.45" only.
+- "On the board" rail: summed total lbs killed; per-feed "FeedName X lbs" each.
+- Weigh-in-ready rail panel: "400 lbs · ring up $133.45" killed; per-feed lines with dollars each, then ring-up total dollars.
+- Weigh-ins tab: summary strip "Total weighed X lbs" killed, now counts feed lines weighed. Per-notification card: per-feed dollars added to each Full/Net line, "Total net" row killed, "Ring up" dollars only. "Weighed earlier" card: "Total net" killed, per-feed ordered lines with dollars each, ring-up dollars only (still quoted only when ordered lines add up to the captured total).
+- Sent card: "Order sent — Customer 16, 400 lbs" killed; now lists every feed with its own pounds.
+- TV tickets: "· Total 400 lbs" suffix killed from feedText. Single-feed tickets were already per-feed.
+- TV Done summary: "2 done · 270 lbs pulled" killed; now "2 done · $87.30 rung up" (D. Miller $50.40 + K. Brooks $36.90). Pounds across customers and feeds cannot be added either.
+- Phone To Pull / Ready / Past cards: "— 400 lbs" and "400 lbs · $133.45" killed; every card shows per-feed pounds and dollars, then the total dollars.
+- Not changed, correctly per-feed already: voice approval quantity (one feed), scheduled order lines, waiting list lines, per-feed Full/Net lines on weigh-in cards, tare (one barrel, a scale fact, not a sum).
+
+### 26.3 Tests
+
+- lib/data.test.ts: perFeedAmounts returns 130×$0.32=$41.60, 145×$0.28=$40.60, 125×$0.41=$51.25, dollars sum to orderCost $133.45.
+- TvBoard.test.tsx: multi-feed ticket shows per-feed lines and no "Total 400 lbs" / "400 lbs"; Done summary is "$87.30 rung up", no "lbs pulled".
+- FrontApp.test.tsx: weigh banner (driven through receiveWeighResult) shows $41.60 / $40.60 / $51.25 and $133.45, no "400 lbs".
+- PhoneRemote.test.tsx: To Pull card shows per-feed pounds and dollars, no "400 lbs".
+- e2e/weigh.spec.ts: "400 lbs" assertion replaced with per-feed weights and dollars, plus a count-0 assertion that "400 lbs" appears nowhere on the demo weigh page.
+
+### 26.4 Re-review after the fixes (shots stamp 202611250730, by eye)
+
+- Banner: per-feed weights land big and bold (40px Slab), each with its own dollars, customer 28px, ring-up total dollars at right. No "400 lbs" anywhere on the front.
+- Re-review defect 1, fixed: the 36px ring-up was visually lighter than the 40px per-feed weights, leaving the banner's right side empty. Ring-up is now 48px Slab 800 — a co-hero with the weights, and the gap reads as spacing between two heroes, not a void.
+- Re-review defect 2, fixed: single-feed phone cards printed their amount twice (per-feed line + total line). The total dollars line now renders only when there is more than one feed to add up. Garcia shows "$64.00" once; Customer 16 keeps its $133.45 total.
+- TV: Customer 16 ticket shows per-feed lines only, no "Total 400 lbs"; Done summary is "2 done · $87.30 rung up". Phone To Pull / Past cards show per-feed pounds and dollars. Weigh-ins tab: "Feed lines weighed 3", per-feed Full/Net/dollars, tare, ring-up dollars only.
+- Remaining nit, not blocking: the Done column middle is still ~450px of tinted breathing room inside the panel with a 2-order done list — inside a tinted panel it reads as sidebar space, not white void. A 12-order rush board fills it.
+- Gates: vitest 53/53, tsc exit 0, voice-parser 13/13, Python 29/29, build pass, Playwright 4/4. Shots stamp 202611250730. No commit, no push, no Supabase/Vercel/deploy/merge.
+
+## 27. Pass 12 — Done middle filled, totals empty state quieted, banner centered (§23 review)
+
+First review under §23, shots stamp 202611250730, by eye:
+1. TELL: the Done column middle is ~450px of tinted breathing room — the list ends, the summary is pinned to the foot, and the void sits BETWEEN two content blocks. Why it reads cheap: a void between blocks reads as unfinished, not calm; a void below all content reads as breathing room. FIX: summary follows the list directly; a real "Today by feed" ledger fills the middle (pounds summed PER FEED only — same feed, same price, legal under §26 — Barley 180 lbs · $50.40, Layer Pellets 90 lbs · $36.90), so Westin can verify the day's rung-up work feed by feed. GLM 5.3 Flash picked A+B (summary under list + ledger in the middle) over either alone. The column still spans the full grid height (Pass 11, flush right edge); whatever tinted space is left sits below all content.
+2. TELL: the totals panel in its empty state is a maroon slab with just a label and a hint. Why it reads cheap: maroon is the "money to ring up" signal, and with nothing to ring up it shouts about nothing. FIX: empty, the panel is a quiet stone panel like the rail panels below it (ink text, ink-soft label); maroon appears only once a feed and a weight are entered. Same rule as the Pass 8 brass dash: strong colour only for a real total.
+3. TELL: the weigh banner's per-feed block sat at the left edge, leaving ~450px of empty maroon between it and the ring-up — two islands in a wide slab (the same defect as §23.1 defect 4, in new clothes). Why it reads cheap: two content blocks pinned to opposite ends of a full-width slab. FIX: the per-feed block is centered in its zone, so the banner reads as three zones (customer, weights, ring-up) with the space split as deliberate spacing.
+- Re-review, shots stamp 202611250738, by eye: defects 1-3 verified fixed. Done reads as one continuous path (list, Today so far, Today by feed) with only bottom breathing room left; the front totals panel is stone and quiet until a real total exists; the banner's weights sit centered with the ring-up as co-hero. Phone and Weigh-ins unchanged and clean. Remaining nit, not blocking: ~230px of white paper below the clear band to the footer on a 5-order queue — it reads as bottom margin, anchored by the band above, and Westin liked the 0633 board which had the same.
+- Gates: vitest 56/56 (was 53, +3: Done ledger test, totals-panel stone test, banner centering test), tsc exit 0, voice-parser 13/13, Python 29/29, build pass, Playwright 4/4. Shots stamp 202611250738. No Supabase/Vercel/deploy/merge.
+
+## 28. Pass 13 — DENSITY LOCK: TV cards back to the compact size that fit 9+ (Westin 2026-11-25 00:34 MST)
+
+Westin, going to bed: TV cards keep getting BIGGER every round. First round fit 9, now down to 6. Why? He wants MORE to fit, he liked the first size. Keep running revisions overnight, he will check in in the morning.
+
+The causes, in order: Pass 10 reflowed a 5-order queue to 3 columns (3+2) and grew the type as the board got quieter (wait 44/56/64px, names up to 40/44px); Pass 11 made rows 1fr so tickets stretched to ~380px. The 0730 board showed 6 slots (5 tickets + 1 OPEN) at ~380px each; the 0633 board Westin liked showed 8 slots (5 tickets + 3 OPEN) at 250px each.
+
+The lock — these numbers are LOCKED, and the lock test in TvBoard.test.tsx fails if they drift. A future pass that wants to change them needs Westin's say-so first:
+- 4 columns ALWAYS. No reflow for a short queue.
+- Fixed 250px rows (the 0633 size). No 1fr stretch.
+- Base type ALWAYS: names 32/34px, feed 22px, wait 44px, tags 18px, ticket padding 18px 20px. No typeScale, no quiet-board growth.
+- 12 open tickets fit at rush (4 columns x 3 rows, GRID_SLOTS = 12). Overflow beyond 12 shows as "+N more" in the footer.
+- A short queue shows OPEN outlines for the empty slots in its rows, and the clear band below the grid ("BOARD IS CLEAR BEYOND THESE ORDERS / All caught up for now", restored from the 0633 board) carries the caught-up message. The delivery line is NOT repeated in the band; it lives in the Done summary (Pass 8 duplication lesson). The footer no longer prefixes "All caught up for now" — the band owns it.
+- The trade, stated plainly: a short queue leaves white paper below the clear band to the footer (~230px on a 5-order queue). That is bottom margin, and Westin prefers it to stretched cards — density is the requirement, and the 0633 board he liked had the same white space. Stretching tickets to fill the board was tried in Pass 11 and is now reversed on his word.
+
+Tests: the NEXT UP test now asserts `repeat(4, 1fr) 300px` and `repeat(2, 250px)`; the missed-chime empty-slots test now expects 3 OPEN outlines (4+1), not 1 (3+2); a new DENSITY LOCK test asserts the 4-column grid, 250px rows, 44px wait time on a quiet board, 3 OPEN slots, and the clear band. One failure in the loop was a test-expectation mismatch (the missed-chime test still encoded the Pass 10 3-column reflow), not a code bug — fixed in the test with the reason recorded.
+- Gates: vitest 56/56, tsc exit 0, voice-parser 13/13, Python 29/29, build pass, Playwright 4/4. Shots stamp 202611250738, verified by eye under §23. No Supabase/Vercel/deploy/merge.
+- PUSH TO MAIN (Westin 2026-11-25 00:36 MST): at some point push to main so we save our progress, but keep working and do not stop until it is perfect, perfect perfect. He leaves it up to Dex when to push. This pass is the save point: green on every gate, screenshot-verified, density locked, per-feed ring-up and no-claim model intact. Commit and push recorded below.

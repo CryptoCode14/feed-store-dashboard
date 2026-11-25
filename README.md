@@ -28,7 +28,7 @@ screenshots use this). TV and Front are completely different interfaces.
 
 | Role | URL | What it is |
 |---|---|---|
-| TV board | `?role=tv` | Dark board, 1920×1080. TO PULL / FILLING NOW / READY columns + Completed strip (last ~10 DONE, for recall). DELIVERY = full-width gold band + stripe. Missed flags on 15+ min tickets. New-order flash (2 pulses) until acknowledged from the front tablet or phone. Nothing to tap. |
+| TV board | `?role=tv` | Dark board, 1920×1080. One TO PULL list + Done strip (last ~10 DONE, for recall). No Filling Now. DELIVERY = gold tag on the card. Missed flags on 15+ min tickets. New-order flash (2 pulses) until acknowledged from the front tablet or phone. Nothing to tap. |
 | Front tablet | `?role=front` | The whole operation, ~1180×820. Order entry, scale capture lane, scheduled deliveries, settings. Big buttons (56–72 px), plain words, one primary action per screen, every action undoable, errors ask one short question and never wipe input. |
 | Phone remote | `?role=phone` | ~390×844 remote control for the board: incoming at a glance, mark done, un-complete, completed list. |
 

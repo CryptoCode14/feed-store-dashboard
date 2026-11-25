@@ -70,8 +70,8 @@ copied to the Pi — re-copy it after every app update.
 ## 5. Smoke test (after plugging in, in order)
 
 1. **Pi boots, services up:** `systemctl status feedstore-bot feedstore-scale feedstore-board feedstore-kiosk` — all active.
-2. **Board on the TV:** the TV shows the dark board with TO PULL / FILLING
-   NOW / READY columns. If the internet is down it must still show the
+2. **Board on the TV:** the TV shows the dark board with one TO PULL
+   list plus a Done strip. No Filling Now. If the internet is down it must still show the
    local copy — never a blank screen.
 3. **Capture test — Customer 16 example** (the terminology-sheet example):
    - Empty pallet on the scale. Telegram to the bot: `16 7 tare` → reply

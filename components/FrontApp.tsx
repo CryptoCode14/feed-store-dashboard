@@ -1,24 +1,49 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Plus, Truck, Undo2, Trash2, X } from "lucide-react";
 import { useStore } from "../lib/store";
-import { Order, money, feedName, feedPrice, CUSTOMER_16_CAPTURE } from "../lib/data";
+import { playChime, stopChime, unlockChime } from "../lib/chime";
+import { Order, money, feedName, feedPrice, CUSTOMER_16_CAPTURE, isMissed } from "../lib/data";
 import VoiceEntry from "./VoiceEntry";
 import SettingsPanel from "./SettingsPanel";
 
+/* Front counter — rebuilt from Sketch A (DESIGN.md §13.3), Westin 22:55 MST.
+ * Counter with a right rail: voice first, typed form under it, totals and
+ * next-up in the rail where the eye lands after typing. The old front was a
+ * single stacked admin form — that is the vibe-coded look.
+ * Adopted skills (DESIGN.md §14): no left color border anywhere (status is
+ * words, tags, and whole-panel background — no left or top borders
+ * anywhere (Westin 23:20 MST: the top border is the same AI tell as the
+ * left border was); no raw hex in
+ * components (every colour is a var(--color-*) token); totals live outside
+ * the form card (no card-in-card); the maroon totals panel collapses to a
+ * compact hint when nothing is typed yet (no big empty red slab). */
 export default function FrontApp() {
   const store = useStore();
   const [activeSection, setActiveSection] = useState<"orders" | "scheduled" | "settings" | "weighins">("orders");
+  // Opening the Weigh-ins tab is the only thing that clears the unread
+  // badge. Dismissing a banner does not call this.
+  const setSection = (section: "orders" | "scheduled" | "settings" | "weighins") => {
+    if (section === "weighins") store.markWeighInsRead();
+    setActiveSection(section);
+  };
   const searchParams = useSearchParams();
+  // Header clock ticks; the old render-time new Date() froze at load time.
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const t = setInterval(() => setNow(new Date()), 20000);
+    return () => clearInterval(t);
+  }, []);
 
   // Deep link: ?section=scheduled|settings|orders (kiosk links, screenshots).
   // ?section=weigh is gone — the front cannot weigh.
   useEffect(() => {
     const s = searchParams.get("section");
-    if (s === "orders" || s === "scheduled" || s === "settings") {
-      setActiveSection(s);
+    if (s === "orders" || s === "scheduled" || s === "settings" || s === "weighins") {
+      // A deep link to Weigh-ins counts as opening the tab: clears the badge.
+      setSection(s as "orders" | "scheduled" | "settings" | "weighins");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
@@ -26,15 +51,25 @@ export default function FrontApp() {
   // Demo hook: ?demoWeigh=<customerNumber> replays that customer's captures
   // from the back as if they just arrived. DEMO/TEST ONLY — not a production
   // feature. Customer 16 captures per lib/data.ts terminology sheet.
+  // Guarded by a ref: without it, a double-invoked effect (StrictMode)
+  // would post the same weigh-in twice. Also gated on hydration and on
+  // no existing notification for that customer: a page reload must not
+  // duplicate the weigh-in (persisted notifications load after the first
+  // child effects run, so the check has to wait for hydrated).
+  const demoWeighDoneRef = useRef<string | null>(null);
   useEffect(() => {
     const demo = searchParams.get("demoWeigh");
     if (!demo) return;
+    if (demoWeighDoneRef.current === demo) return;
+    if (!store.hydrated) return;
+    demoWeighDoneRef.current = demo;
     const cust = parseInt(demo, 10);
     if (!Number.isNaN(cust) && cust === CUSTOMER_16_CAPTURE.customerNumber) {
-      store.receiveWeighResult(cust, CUSTOMER_16_CAPTURE.captures);
+      const already = store.notifications.some((n) => n.customerNumber === cust);
+      if (!already) store.receiveWeighResult(cust, CUSTOMER_16_CAPTURE.captures);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams]);
+  }, [searchParams, store.hydrated, store.notifications]);
 
   const [form, setForm] = useState({ customerNumber: "", customerName: "", delivery: false as boolean, lines: [{ feed: "", qty: "" }] });
   const [formError, setFormError] = useState<string | null>(null);
@@ -60,7 +95,6 @@ export default function FrontApp() {
         const feedNumber = parseInt(line.feed, 10);
         return { feedNumber, feedName: feedName(feedNumber), qtyLb: parseFloat(line.qty) || 0, pricePerLb: priceForFeed(feedNumber) };
       });
-    const totalLb = lines.reduce((sum, l) => sum + l.qtyLb, 0);
     const order: Order = {
       id: crypto.randomUUID(),
       customerNumber: parseInt(form.customerNumber, 10),
@@ -73,7 +107,9 @@ export default function FrontApp() {
       scheduled: false,
     };
     store.addOrder(order);
-    setSentCard(`Order sent — Customer ${form.customerNumber}, ${totalLb} lbs.`);
+    // Per-feed only (§26): never sum pounds across feeds for the
+    // front. The sent card lists every feed with its own pounds.
+    setSentCard(`Order sent — Customer ${form.customerNumber}: ${lines.map((l) => `${l.feedName} ${l.qtyLb} lbs`).join(", ")}.`);
     setForm({ customerNumber: "", customerName: "", delivery: false, lines: [{ feed: "", qty: "" }] });
   };
 
@@ -100,7 +136,12 @@ export default function FrontApp() {
     setConfirmCancel(null);
   };
 
-  const dismissNotification = (id: string) => store.dismissNotification(id);
+  const dismissNotification = (id: string) => {
+    // Dismissing (Got it) silences the chime explicitly; the pointerdown
+    // listener would also stop it, but do not rely on that.
+    stopChime();
+    store.dismissNotification(id);
+  };
 
   const orderForNotification = (customerNumber: number) => store.orders.find((o) => o.customerNumber === customerNumber);
 
@@ -113,20 +154,74 @@ export default function FrontApp() {
     return `Customer ${customerNumber}`;
   };
 
+  // Weigh arrival chime: a notification id that was not there on the
+  // previous render. First mount is skipped by seeding the ref with the
+  // current ids. The flash/banner is the signal that always works; the
+  // chime never the only one (audio needs one tap to unlock).
+  // Hydration guard (same race as TvBoard): persisted notifications
+  // arriving from localStorage must be seeded, never chimed.
+  const prevNotificationIdsRef = useRef<string[]>(store.notifications.map((n) => n.id));
+  const hydratedSeenRef = useRef(false);
+  useEffect(() => {
+    const prev = prevNotificationIdsRef.current;
+    const current = store.notifications.map((n) => n.id);
+    if (!store.hydrated) {
+      prevNotificationIdsRef.current = current;
+      return;
+    }
+    if (!hydratedSeenRef.current) {
+      hydratedSeenRef.current = true;
+      prevNotificationIdsRef.current = current;
+      return;
+    }
+    if (current.some((id) => !prev.includes(id))) {
+      playChime(store.settings.soundOn);
+    }
+    prevNotificationIdsRef.current = current;
+  }, [store.notifications, store.settings.soundOn, store.hydrated]);
+
+  // Stop any ringing chime if the front unmounts (role switch).
+  useEffect(() => () => stopChime(), []);
+
+  // Banner shows only notifications not dismissed yet. Dismissed records
+  // stay in store.notifications (unread badge + Weigh-ins tab) — the
+  // banner is the only surface that hides them.
+  const visibleNotifications = store.notifications.filter((n) => !n.dismissed);
+
+  // Totals for the right rail. Pounds are live as you type; the dollar
+  // figure only appears once every line has a feed AND a weight, so a
+  // half-typed order never reads as a quote over the counter.
+  const completeLines = form.lines.filter((l) => l.feed !== "" && (parseFloat(l.qty) || 0) > 0);
+  const allComplete = completeLines.length === form.lines.length && form.lines.length > 0;
+  const formTotalCost = completeLines.reduce((sum, l) => sum + (parseFloat(l.qty) || 0) * priceForFeed(parseInt(l.feed, 10)), 0);
+  const formHasAnything = form.lines.some((l) => l.feed !== "" || (parseFloat(l.qty) || 0) > 0);
+
+  // On the board, for the right rail: the top 3 open orders, oldest
+  // first, each with its own status word. No single "current order":
+  // several workers pull several orders at once (DESIGN.md §21.2).
+  const boardTop = store.orders
+    .filter((o) => o.status === "incoming" || o.status === "weighing" || o.status === "ready")
+    .sort((a, b) => b.ageMin - a.ageMin)
+    .slice(0, 3);
+
   return (
-    <div className="min-h-screen bg-paper text-ink font-sans antialiased">
-      <header className="bg-night text-paper" style={{ padding: "16px 24px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "16px" }}>
+    <div
+      className="min-h-screen bg-paper text-ink font-sans antialiased"
+      onPointerDown={unlockChime}
+      onKeyDown={unlockChime}
+    >
+      <header style={{ padding: "10px 24px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "16px", background: "var(--color-paper)" }}>
         <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-          <img src="/brand-logo.png" alt="West Slope Farm & Ranch" style={{ height: 56, width: "auto", display: "block" }} />
-          <span className="tag" style={{ borderColor: "currentColor", background: "transparent", color: "#D6CEC3", fontSize: "13px", padding: "2px 10px", border: "2px solid #B3ABA9" }}>FRONT COUNTER</span>
+          <img src="/brand-logo.png" alt="West Slope Farm & Ranch" style={{ height: 44, width: "auto", display: "block" }} />
+          <span className="tag" style={{ background: "var(--color-maroon)", color: "var(--color-white)", fontSize: "13px", padding: "4px 12px" }}>FRONT COUNTER</span>
         </div>
         <div className="font-label tnum text-[16px]">
-          {new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+          {now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
         </div>
         {store.lastDone && (
           <button
             className="btn btn-ghost"
-            style={{ color: "#ffffff", border: "2px solid #3A332D", height: 48, borderRadius: 8 }}
+            style={{ color: "var(--color-ink)", border: "2px solid var(--color-line)", height: 48, borderRadius: 8 }}
             onClick={() => store.undoLastDone()}
           >
             <Undo2 size={16} strokeWidth={2} /> Undo last done
@@ -134,52 +229,88 @@ export default function FrontApp() {
         )}
       </header>
 
-      {/* Incoming weigh notification — impossible to miss, never blocks the next order. */}
-      {store.notifications.length > 0 && (
-        <div style={{ position: "sticky", top: 0, zIndex: 1000, display: "flex", flexDirection: "column", gap: 10 }}>
-          {store.notifications.map((n) => {
+      {/* Incoming weigh notification, rebuilt DESIGN.md §21.3: BIG and
+          BOLD weight + customer at a glance. One hero numeral (56px),
+          one owner (28px), one price (28px bold). Per-feed lines stay
+          small — they are the receipt, not the glance. Solid maroon
+          panel: the banner is the one thing that must shout. */}
+      {visibleNotifications.length > 0 && (
+        <div aria-live="polite" role="status" style={{ position: "sticky", top: 0, zIndex: 1000, display: "flex", flexDirection: "column", gap: 10 }}>
+          {visibleNotifications.slice(-2).map((n) => {
             const order = orderForNotification(n.customerNumber);
+            const ringUp = n.lines.reduce((sum, line) => sum + line.netLb * priceForFeed(line.feedNumber), 0);
+            const receivedTime = new Date(n.receivedAt ?? 0).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
             return (
-              <div key={n.id} className="card" style={{ padding: 20, background: "#FAF7F2", boxShadow: "0 10px 25px rgba(0,0,0,0.15)", margin: "12px 16px 0 16px" }}>
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-                  <div style={{ fontSize: 18, fontWeight: 700, color: "var(--color-ink)" }}>
-                    Weigh-in ready — {notificationName(n.customerNumber)}
+              <div key={n.id} className="weigh-arrive" role="status" style={{ padding: "20px 24px", background: "var(--color-maroon)", boxShadow: "0 10px 25px rgba(0,0,0,0.20)", margin: "12px 16px 0 16px", borderRadius: 10, color: "var(--color-white)" }}>
+                <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 16 }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                      <span className="tag" style={{ background: "var(--color-white)", color: "var(--color-maroon)" }}>WEIGH-IN READY</span>
+                      <span style={{ fontSize: 13, color: "var(--color-brass-text)" }}>{receivedTime}</span>
+                    </div>
+                    <div className="tnum" style={{ fontSize: 28, fontWeight: 800, lineHeight: 1.15, marginTop: 8 }}>
+                      {notificationName(n.customerNumber)}
+                    </div>
                   </div>
                   <button
                     className="icon-btn"
                     aria-label="Dismiss notification"
                     onClick={() => dismissNotification(n.id)}
-                    style={{ padding: 4 }}
+                    style={{ padding: 4, color: "var(--color-white)" }}
                   >
-                    <X size={18} strokeWidth={2} />
+                    <X size={20} strokeWidth={2} />
                   </button>
                 </div>
-                <div style={{ marginTop: 10, fontSize: 15, color: "var(--color-ink-soft)" }}>
-                  {n.lines.map((line) => (
-                    <div key={`${n.id}-${line.feedNumber}`} style={{ marginBottom: 6 }}>
-                      {feedName(line.feedNumber)} — {line.netLb} lbs
-                    </div>
-                  ))}
-                  {n.lines.length > 0 && (
-                    <div style={{ marginTop: 6, fontWeight: 700, color: "var(--color-ink)" }}>
-                      Total feed so far: {n.lines.reduce((s, l) => s + l.netLb, 0)} lbs
-                    </div>
-                  )}
+                {/* Defect 4 + §26: two zones, no summed hero weight.
+                    Left: per-feed weights, big and bold at a glance —
+                    each feed on its own line with its own pounds (40px
+                    Slab) and its own dollars, because every feed is a
+                    different price and pounds across feeds can never be
+                    added up. Right: ring-up total dollars only.
+                    Pass 12 (§27): the per-feed block sat at the left
+                    edge, leaving ~450px of empty maroon between it and
+                    the ring-up — two islands in a wide slab. The block
+                    is now centered in its zone, so the banner reads as
+                    three zones (customer, weights, ring-up) with the
+                    space split as deliberate spacing, not a void. */}
+                <div style={{ display: "flex", alignItems: "center", gap: 32, marginTop: 4, flexWrap: "wrap" }}>
+                  <div data-testid="weigh-per-feed" style={{ flex: 1, minWidth: 240, display: "flex", flexDirection: "column", alignItems: "center" }}>
+                    <div style={{ fontSize: 13, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: "var(--color-brass-text)", marginBottom: 6 }}>Net weight — per feed</div>
+                    {n.lines.map((line) => (
+                      <div key={`${n.id}-${line.feedNumber}`} style={{ display: "flex", alignItems: "baseline", gap: 12, marginBottom: 2 }}>
+                        <span style={{ fontSize: 20, color: "var(--color-bone)", minWidth: 150 }}>{feedName(line.feedNumber)}</span>
+                        <span className="tnum font-display" style={{ fontSize: 40, fontWeight: 800, lineHeight: 1.05, letterSpacing: "-0.02em", whiteSpace: "nowrap" }}>{line.netLb} lbs</span>
+                        <span className="tnum" style={{ fontSize: 24, fontWeight: 700, color: "var(--color-brass-text)", whiteSpace: "nowrap" }}>{money(line.netLb * priceForFeed(line.feedNumber))}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div style={{ textAlign: "right" }}>
+                    <div style={{ fontSize: 13, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: "var(--color-brass-text)" }}>Ring up</div>
+                    {/* §26 re-review: 36px ring-up was visually lighter
+                        than the 40px per-feed weights, leaving the right
+                        side of the banner empty. 48px Slab makes it a
+                        co-hero with the weights. */}
+                    <div className="tnum font-display" style={{ fontSize: 48, fontWeight: 800, lineHeight: 1.05, letterSpacing: "-0.02em" }}>{money(ringUp)}</div>
+                  </div>
                 </div>
                 {order && (
-                  <div style={{ marginTop: 12, paddingTop: 12, borderTop: "2px solid var(--color-line)", fontSize: 13, color: "var(--color-ink-soft)" }}>
+                  <div style={{ marginTop: 8, fontSize: 13, color: "var(--color-bone-dim)" }}>
                     Captured lines are also on the Weigh-ins tab.
                   </div>
                 )}
               </div>
             );
           })}
+          {visibleNotifications.length > 2 && (
+            <div style={{ margin: "0 16px", fontSize: 14, fontWeight: 700, color: "var(--color-ink)", textAlign: "center" }}>
+              +{visibleNotifications.length - 2} more weigh-ins — see them on the Weigh-ins tab.
+            </div>
+          )}
         </div>
       )}
 
-
-      <main className="max-w-[1180px] mx-auto" style={{ padding: 20, display: "grid", gridTemplateColumns: "1fr", gap: 12 }}>
-        <div className="seg" style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+      <main className="max-w-[1180px] mx-auto" style={{ padding: 12 }}>
+        <nav className="seg" aria-label="Front counter sections" style={{ display: "flex", gap: 4, flexWrap: "wrap", background: "transparent", border: "none", padding: 0, marginBottom: 12 }}>
           {["orders", "scheduled", "weighins", "settings"].map((key) => {
             const active = activeSection === key;
             const labels: Record<string, string> = { orders: "New order", scheduled: "Scheduled", weighins: "Weigh-ins", settings: "Settings" };
@@ -187,120 +318,217 @@ export default function FrontApp() {
               <button
                 key={key}
                 className={`seg-btn ${active ? "active" : ""}`}
-                style={{ flex: 1, minWidth: 0, height: 56 }}
-                onClick={() => setActiveSection(key as any)}
+                style={{ flex: 1, minWidth: 0, height: 48 }}
+                onClick={() => setSection(key as "orders" | "scheduled" | "weighins" | "settings")}
               >
                 {labels[key]}
+                {key === "weighins" && store.unreadWeighCount > 0 && (
+                  <span className="count-pill" style={{ marginLeft: 8 }}>{store.unreadWeighCount}</span>
+                )}
+                {key === "scheduled" && store.scheduled.length > 0 && (
+                  <span style={{ marginLeft: 8, fontSize: 14, opacity: 0.8 }}>({store.scheduled.length})</span>
+                )}
               </button>
             );
           })}
-        </div>
+        </nav>
 
         {activeSection === "orders" && (
-          <section className="card" style={{ padding: 20 }}>
-            <h2 className="font-sans text-[24px] font-bold" style={{ margin: "0 0 16px" }}>New order</h2>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 16 }}>
-              <div>
-                <label className="field-label">Customer number</label>
-                <input
-                  className="input"
-                  type="number"
-                  value={form.customerNumber}
-                  onChange={(e) => setForm((prev) => ({ ...prev, customerNumber: e.target.value }))}
-                />
-                {formError && !form.customerNumber && <p className="text-danger" style={{ fontSize: 13, marginTop: 6 }}>Which customer? Enter the customer number.</p>}
+          <div className="front-layout">
+            <section className="card" style={{ padding: 12 }}>
+              {/* Pass 10: no "New order" h2 — the active tab already says
+                  it, and the heading cost ~40px the 820px form needs. */}
+              {/* Voice first: the brief's flow is speak, double-check, send.
+                  VoiceEntry carries its own "Talk to take an order" heading;
+                  the bone panel marks it as the way in. */}
+              <div style={{ background: "var(--color-cream)", borderRadius: 8, padding: 12, marginBottom: 12 }}>
+                <VoiceEntry onOrderReady={handleVoiceReady} />
               </div>
-              <div>
-                <label className="field-label">Customer name</label>
-                <input
-                  className="input"
-                  type="text"
-                  value={form.customerName}
-                  onChange={(e) => setForm((prev) => ({ ...prev, customerName: e.target.value }))}
-                />
-              </div>
-            </div>
-            <div style={{ marginBottom: 16 }}>
-              <label className="field-label">Feed lines</label>
-              {form.lines.map((line, index) => (
-                <div key={index} style={{ display: "flex", gap: 8, alignItems: "flex-end", marginBottom: 8 }}>
-                  <select className="select" style={{ flex: 1 }}
-                    value={line.feed}
-                    onChange={(e) => setForm((prev) => { const next = [...prev.lines]; next[index].feed = e.target.value; return { ...prev, lines: next }; })}
-                  >
-                    <option value="">Pick a feed</option>
-                    {store.feeds.map((f) => (
-                      <option key={f.feedNumber} value={String(f.feedNumber)}>Feed {f.feedNumber} · {f.feedName}</option>
-                    ))}
-                  </select>
-                  <input className="input"
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 12 }}>
+                <div>
+                  <label className="field-label">Customer number</label>
+                  <input
+                    className="input"
                     type="number"
-                    value={line.qty}
-                    onChange={(e) => setForm((prev) => { const next = [...prev.lines]; next[index].qty = e.target.value; return { ...prev, lines: next }; })}
-                    placeholder="lbs"
-                    style={{ width: 90 }}
+                    value={form.customerNumber}
+                    onChange={(e) => setForm((prev) => ({ ...prev, customerNumber: e.target.value }))}
                   />
-                  <button
-                    className="icon-btn"
-                    onClick={() => removeLine(index)}
-                    disabled={form.lines.length === 1}
-                    style={{ color: "var(--color-danger)" }}
-                  >
-                    <Trash2 size={16} strokeWidth={2} />
-                  </button>
+                  {formError && !form.customerNumber && <p className="text-danger" style={{ fontSize: 13, marginTop: 6 }}>Which customer? Enter the customer number.</p>}
                 </div>
-              ))}
-              <button className="btn btn-secondary" type="button" onClick={addLine} style={{ height: 56, marginTop: 8 }}>
-                <Plus size={16} strokeWidth={2} /> Add another feed
+                <div>
+                  <label className="field-label">Customer name</label>
+                  <input
+                    className="input"
+                    type="text"
+                    value={form.customerName}
+                    onChange={(e) => setForm((prev) => ({ ...prev, customerName: e.target.value }))}
+                  />
+                </div>
+              </div>
+              <div style={{ marginBottom: 12 }}>
+                <label className="field-label">Feed lines</label>
+                {form.lines.map((line, index) => (
+                  <div key={index} style={{ display: "flex", gap: 8, alignItems: "flex-end", marginBottom: 8 }}>
+                    <select className="select" style={{ flex: 1 }}
+                      value={line.feed}
+                      onChange={(e) => setForm((prev) => { const next = [...prev.lines]; next[index].feed = e.target.value; return { ...prev, lines: next }; })}
+                    >
+                      <option value="">Pick a feed</option>
+                      {store.feeds.map((f) => (
+                        <option key={f.feedNumber} value={String(f.feedNumber)}>Feed {f.feedNumber} · {f.feedName}</option>
+                      ))}
+                    </select>
+                    <input className="input"
+                      type="number"
+                      value={line.qty}
+                      onChange={(e) => setForm((prev) => { const next = [...prev.lines]; next[index].qty = e.target.value; return { ...prev, lines: next }; })}
+                      placeholder="lbs"
+                      style={{ width: 90 }}
+                    />
+                    <button
+                      className="icon-btn"
+                      aria-label={`Remove feed line ${index + 1}`}
+                      onClick={() => removeLine(index)}
+                      disabled={form.lines.length === 1}
+                      style={{ color: "var(--color-danger)" }}
+                    >
+                      <Trash2 size={16} strokeWidth={2} />
+                    </button>
+                  </div>
+                ))}
+                <button className="btn btn-secondary" type="button" onClick={addLine} style={{ height: 48, marginTop: 6 }}>
+                  <Plus size={16} strokeWidth={2} /> Add another feed
+                </button>
+              </div>
+              <div style={{ marginBottom: 12, display: "flex", alignItems: "center", gap: 12 }}>
+                <label className="switch">
+                  <input type="checkbox" checked={form.delivery} onChange={() => setForm((prev) => ({ ...prev, delivery: !prev.delivery }))} />
+                  <span className="switch-track"><span className="switch-knob" /></span>
+                </label>
+                <span className="font-label" style={{ fontSize: 16 }}>Delivery</span>
+                {form.delivery && <span className="tag tag-delivery" style={{ marginLeft: 8 }}>Delivery</span>}
+              </div>
+              {sentCard && (
+                <div style={{ marginBottom: 16, padding: "12px 16px", background: "var(--color-success-tint)", border: "2px solid var(--color-line)", borderRadius: 8, color: "var(--color-success)", fontSize: 16 }}>
+                  {sentCard}
+                </div>
+              )}
+              <button
+                className="btn btn-primary btn-lg"
+                onClick={handleSendOrder}
+                style={{ width: "100%", height: 48 }}
+              >
+                Send order
               </button>
-            </div>
-            <div style={{ marginBottom: 16, display: "flex", alignItems: "center", gap: 12 }}>
-              <label className="switch">
-                <input type="checkbox" checked={form.delivery} onChange={() => setForm((prev) => ({ ...prev, delivery: !prev.delivery }))} />
-                <span className="switch-track"><span className="switch-knob" /></span>
-              </label>
-              <span className="font-label" style={{ fontSize: 16 }}>Delivery</span>
-              {form.delivery && <span className="tag tag-delivery" style={{ marginLeft: 8 }}>Delivery</span>}
-            </div>
-            <div style={{ background: "#FAF7F2", border: "2px solid var(--color-line)", borderRadius: 8, padding: 16, marginBottom: 16 }}>
-              <VoiceEntry onOrderReady={handleVoiceReady} />
-            </div>
-            {sentCard && (
-              <div style={{ marginBottom: 16, padding: "12px 16px", background: "#ffffff", border: "2px solid var(--color-line)", borderLeft: "6px solid var(--color-success)", borderRadius: 8, color: "var(--color-success)", fontSize: 16 }}>
-                {sentCard}
-              </div>
-            )}
-            <div style={{ background: "#FAF7F2", border: "2px solid var(--color-line)", borderRadius: 8, padding: 16, marginBottom: 16 }}>
-              <div style={{ display: "flex", gap: 12, marginBottom: 12 }}>
-                {form.lines.map((line, index) => {
-                  const feedNumber = parseInt(line.feed, 10);
-                  const qty = parseFloat(line.qty) || 0;
-                  const price = priceForFeed(feedNumber);
-                  return (
-                    <div key={index} style={{ flex: 1, fontSize: 14, color: "var(--color-ink-soft)" }}>
-                      <div style={{ fontSize: 13, color: "var(--color-ink-soft)" }}>Feed {line.feed || "—"}</div>
-                      <div style={{ fontSize: 14, color: "var(--color-ink)" }}>{qty.toFixed(0)} lbs</div>
-                      <div style={{ fontSize: 13, color: "var(--color-ink-soft)" }}>{money(price)} / lb</div>
+              <p style={{ marginTop: 6, fontSize: 13, color: "var(--color-ink-soft)" }}>
+                (prices are placeholders, the real price list is not in yet)
+              </p>
+            </section>
+
+            {/* Right rail: totals, next up, weigh-in ready. Totals live here,
+                outside the form card — no card-in-card (taste-skill nesting).
+                The maroon panel collapses to a compact hint when nothing is
+                typed yet: no big empty red slab (Pass 6 loose end, fixed). */}
+            <aside style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+              {/* Pass 12 (§27): the empty state was a maroon slab with
+                  just a label and a hint — maroon is the "money to ring
+                  up" signal, and with nothing to ring up it shouted
+                  about nothing. Empty, it is a quiet stone panel like
+                  the rail panels below it; maroon appears only once a
+                  feed and a weight are entered. Same rule as the Pass 8
+                  brass dash: strong colour only for a real total. */}
+              <div data-testid="totals-panel" style={{ background: formHasAnything ? "var(--color-maroon)" : "var(--color-cream)", borderRadius: 8, padding: 16, color: formHasAnything ? "var(--color-bone)" : "var(--color-ink)" }}>
+                {formHasAnything && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 8, marginBottom: 12 }}>
+                    {form.lines.map((line, index) => {
+                      const feedNumber = parseInt(line.feed, 10);
+                      const qty = parseFloat(line.qty) || 0;
+                      const price = priceForFeed(feedNumber);
+                      return (
+                        <div key={index} style={{ fontSize: 14, color: "var(--color-bone-dim)" }}>
+                          <div style={{ fontSize: 13, color: "var(--color-bone-dim)" }}>{line.feed ? feedName(feedNumber) : "Pick a feed"}</div>
+                          {/* §26: per-feed pounds AND per-feed dollars on
+                              every line. Pounds across feeds are never
+                              added up — each feed is its own price. */}
+                          <div style={{ fontSize: 14, color: "var(--color-bone)" }}>{qty > 0 ? `${qty.toFixed(0)} lbs` : "— lbs"}{line.feed && qty > 0 ? ` · ${money(qty * price)}` : ""}</div>
+                          <div style={{ fontSize: 13, color: "var(--color-bone-dim)" }}>{line.feed ? `${money(price)} / lb` : ""}</div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                <div style={{ display: "flex", justifyContent: "space-between", gap: 16, paddingTop: formHasAnything ? 12 : 0 }}>
+                  <div>
+                    <div style={{ fontSize: 13, color: formHasAnything ? "var(--color-bone-dim)" : "var(--color-ink-soft)" }}>Amount to ring up</div>
+                    <div className="tnum" style={{ fontSize: 32, fontWeight: 700, color: allComplete ? "var(--color-brass-text)" : formHasAnything ? "var(--color-bone-dim)" : "var(--color-ink-soft)", lineHeight: 1.1, whiteSpace: "nowrap" }}>
+                      {/* Pass 8: the empty-state "—" rendered as a big brass
+                          dash — a stray mark, not a total. Empty state shows
+                          nothing (the hint below already says what to do);
+                          a half-filled form keeps a quiet bone-dim dash. */}
+                      {allComplete ? money(formTotalCost) : formHasAnything ? "—" : " "}
                     </div>
-                  );
-                })}
+                  </div>
+                </div>
+                {!allComplete && (
+                  <div style={{ fontSize: 13, color: formHasAnything ? "var(--color-bone-dim)" : "var(--color-ink-soft)", marginTop: 8 }}>
+                    {formHasAnything ? "Enter a feed and weight on every line to see the total." : "Add a feed and a weight to see the total."}
+                  </div>
+                )}
               </div>
-              <div style={{ display: "flex", justifyContent: "space-between", fontSize: 20, fontWeight: 700, color: "var(--color-ink)" }}>
-                <span>Total</span>
-                <span className="tnum">{money(form.lines.reduce((sum, l) => sum + (parseFloat(l.qty) || 0) * priceForFeed(parseInt(l.feed, 10) || 0), 0))}</span>
+
+              <div style={{ padding: "12px 16px", background: "var(--color-cream)", borderRadius: 8, fontSize: 15, color: "var(--color-ink)" }}>
+                <div style={{ fontSize: 13, fontWeight: 700, color: "var(--color-ink-soft)", marginBottom: 4 }}>On the board</div>
+                {boardTop.length === 0 ? (
+                  "Board is clear. Nothing waiting to pull."
+                ) : (
+                  boardTop.map((o) => {
+                    const word = o.status === "ready" ? "READY" : isMissed(o) ? "MISSED" : "WAITING";
+                    const wordColor = o.status === "ready" ? "var(--color-success)" : isMissed(o) ? "var(--color-maroon-dark)" : "var(--color-ink-soft)";
+                    return (
+                      <div key={o.id} style={{ padding: "6px 0" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
+                          <strong>{o.customerName === `Customer ${o.customerNumber}` ? `Customer ${o.customerNumber}` : `${o.customerName} #${o.customerNumber}`}</strong>
+                          <span className="font-label" style={{ fontSize: 13, fontWeight: 700, color: wordColor, whiteSpace: "nowrap" }}>{word}</span>
+                        </div>
+                        {/* §26: per-feed pounds, never a summed total. */}
+                        <div>{o.lines.map((l) => `${feedName(l.feedNumber)} ${l.qtyLb} lbs`).join(", ")}</div>
+                        <div style={{ color: "var(--color-ink-soft)", whiteSpace: "nowrap" }}>waiting {o.ageMin} min</div>
+                      </div>
+                    );
+                  })
+                )}
               </div>
-            </div>
-            <button
-              className="btn btn-primary btn-lg"
-              onClick={handleSendOrder}
-              style={{ width: "100%", height: 64 }}
-            >
-              Send order
-            </button>
-            <p style={{ marginTop: 8, fontSize: 13, color: "var(--color-ink-soft)" }}>
-              (prices are placeholders — the real price list is not in yet)
-            </p>
-          </section>
+
+              {visibleNotifications.length > 0 && (
+                <div style={{ padding: "12px 16px", background: "var(--color-wash)", borderRadius: 8, fontSize: 15, color: "var(--color-ink)" }}>
+                  <div style={{ display: "flex", alignItems: "baseline", gap: 8, flexWrap: "wrap", marginBottom: 4 }}>
+                    <span style={{ fontSize: 13, fontWeight: 700, color: "var(--color-ink-soft)" }}>Weigh-in ready</span>
+                    <span className="tag tag-success">WEIGHED</span>
+                  </div>
+                  {visibleNotifications.slice(-2).map((n) => {
+                    const ringUp = n.lines.reduce((sum, line) => sum + line.netLb * priceForFeed(line.feedNumber), 0);
+                    return (
+                      <div key={n.id} style={{ marginTop: 6 }}>
+                        <strong>{notificationName(n.customerNumber)}</strong>
+                        {/* §26: per-feed pounds and dollars, never a
+                            summed poundage. The total dollars are the
+                            only number that sums across feeds. */}
+                        {n.lines.map((line) => (
+                          <div key={`${n.id}-${line.feedNumber}`} style={{ marginTop: 2 }}>
+                            {feedName(line.feedNumber)} <span className="tnum">{line.netLb} lbs</span> · <span className="tnum">{money(line.netLb * priceForFeed(line.feedNumber))}</span>
+                          </div>
+                        ))}
+                        <div style={{ marginTop: 2 }}>
+                          ring up <strong className="tnum">{money(ringUp)}</strong>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  <div style={{ marginTop: 8, fontSize: 13, color: "var(--color-ink-soft)" }}>Full detail is on the Weigh-ins tab.</div>
+                </div>
+              )}
+            </aside>
+          </div>
         )}
 
         {activeSection === "scheduled" && (
@@ -350,51 +578,212 @@ export default function FrontApp() {
 
         {activeSection === "weighins" && (
           <section className="card" style={{ padding: 20 }}>
-            <h2 className="font-sans text-[24px] font-bold" style={{ margin: "0 0 16px" }}>Weigh-ins</h2>
-            <p style={{ fontSize: 14, color: "var(--color-ink-soft)", margin: "0 0 16px" }}>Read-only view of captured weigh results per customer.</p>
-            {store.orders.length === 0 ? (
-              <div className="empty-state">
-                No orders yet.
-              </div>
-            ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                {store.orders.map((order) => {
-                  // Captured lines live ON THE ORDER (receiveWeighResult writes
-                  // them there), not in the notification: dismissing the banner
-                  // must not wipe the per-customer view. An order counts as
-                  // weighed when the back has sent a net for it.
-                  const hasCapture = order.netLb !== undefined && order.netLb > 0;
-                  const displayName = order.customerName === `Customer ${order.customerNumber}` ? `Customer ${order.customerNumber}` : `${order.customerName} #${order.customerNumber}`;
-                  return (
-                    <div key={order.id} className="card" style={{ padding: 14, display: "grid", gridTemplateColumns: "1fr auto", gap: 16, alignItems: "start" }}>
-                      <div>
-                        <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
-                          <div style={{ fontWeight: 700, fontSize: 15, color: "var(--color-ink)" }}>{displayName}</div>
-                          {hasCapture && <span className="tag" style={{ background: "#F0EBE4", color: "var(--color-ink)" }}>WEIGHED</span>}
-                        </div>
-                        <div style={{ marginTop: 10, fontSize: 13, color: "var(--color-ink-soft)" }}>
-                          {order.lines.map((line) => (
-                            <div key={`${line.feedNumber}`} style={{ marginBottom: 4 }}>
-                              {feedName(line.feedNumber)} — {line.qtyLb} lbs
-                            </div>
-                          ))}
-                          {hasCapture && (
-                            <div style={{ marginTop: 6, fontWeight: 700, color: "var(--color-ink)" }}>
-                              Total feed so far: {order.netLb} lbs
-                            </div>
-                          )}
-                        </div>
-                        {!hasCapture && (
-                          <div style={{ marginTop: 10, fontSize: 13, color: "var(--color-ink-soft)" }}>
-                            Waiting on the back - no weigh-in yet.
-                          </div>
-                        )}
+            <h2 className="font-sans text-[24px] font-bold" style={{ margin: "0 0 4px" }}>Weigh-ins</h2>
+            <p style={{ fontSize: 14, color: "var(--color-ink-soft)", margin: "0 0 16px" }}>
+              Read-only. What the back actually weighed today, per customer — full and net, with what to ring up.
+            </p>
+            {(() => {
+              // Weighed cards come from the weigh-in events themselves, most
+              // recent first. The order lines are NOT the source: a weigh-in
+              // records what was captured, and the ordered qty can differ.
+              const weighed = [...store.notifications].sort((a, b) => (b.receivedAt ?? 0) - (a.receivedAt ?? 0));
+              const totalRingUp = weighed.reduce(
+                (s, n) => s + n.lines.reduce((x, l) => x + l.netLb * priceForFeed(l.feedNumber), 0),
+                0
+              );
+              // §26: no summed poundage anywhere on this tab. Pounds
+              // across feeds cannot be added, so the strip counts feed
+              // lines weighed instead of "total lbs".
+              const weighedCustomers = new Set(weighed.map((n) => n.customerNumber));
+              // Orders with a captured total but no weigh-in event today
+              // (weighed before the event log started, or a mock seed):
+              // shown as "weighed earlier" with the total only. Per-feed
+              // detail lives in the event, so there is none to show here,
+              // and the ring-up is only quoted when the ordered lines add
+              // up to the captured total — otherwise it would be a guess.
+              const earlier = store.orders.filter(
+                (o) => o.netLb !== undefined && o.netLb > 0 && !weighedCustomers.has(o.customerNumber)
+              );
+              // Waiting: an order with no weigh-in event for its customer
+              // and no captured total, and not already done. Compact rows,
+              // so the clerk sees at a glance what has not come back from
+              // the back yet.
+              const waiting = store.orders.filter(
+                (o) => o.status !== "done" && !weighedCustomers.has(o.customerNumber) && !(o.netLb !== undefined && o.netLb > 0)
+              );
+              return (
+                <>
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "1fr 1fr 1fr",
+                      gap: 12,
+                      background: "var(--color-paper)",
+                      border: "2px solid var(--color-line)",
+                      borderRadius: 8,
+                      padding: 16,
+                      marginBottom: 16,
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontSize: 13, color: "var(--color-ink-soft)" }}>Weighed today</div>
+                      <div className="tnum" style={{ fontSize: 32, fontWeight: 700, color: "var(--color-ink)", lineHeight: 1.1 }}>
+                        {weighed.length}
                       </div>
                     </div>
-                  );
-                })}
-              </div>
-            )}
+                    <div>
+                      <div style={{ fontSize: 13, color: "var(--color-ink-soft)" }}>Feed lines weighed</div>
+                      <div className="tnum" style={{ fontSize: 32, fontWeight: 700, color: "var(--color-ink)", lineHeight: 1.1 }}>
+                        {weighed.reduce((s, n) => s + n.lines.length, 0)}
+                      </div>
+                    </div>
+                    <div style={{ textAlign: "right" }}>
+                      <div style={{ fontSize: 13, color: "var(--color-ink-soft)" }}>To ring up</div>
+                      <div className="tnum" style={{ fontSize: 32, fontWeight: 700, color: "var(--color-ink)", lineHeight: 1.1 }}>
+                        {weighed.length > 0 ? money(totalRingUp) : "—"}
+                      </div>
+                    </div>
+                  </div>
+
+                  {weighed.length === 0 ? (
+                    <div className="empty-state" style={{ padding: "24px 0" }}>
+                      Nothing weighed yet today.
+                    </div>
+                  ) : (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 12, marginBottom: 16 }}>
+                      {weighed.map((n) => {
+                        const ringUp = n.lines.reduce((s, l) => s + l.netLb * priceForFeed(l.feedNumber), 0);
+                        const receivedTime = new Date(n.receivedAt ?? 0).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+                        const tare = n.lines.length > 0 ? n.lines[0].fullWeightLb - n.lines[0].netLb : null;
+                        // Ordered qty comes from the matching order, if one
+                        // exists — shown only where it differs from the net,
+                        // so a short or over fill reads at a glance.
+                        const order = store.orders.find((o) => o.customerNumber === n.customerNumber && o.status !== "done");
+                        return (
+                          <div key={n.id} className="card" style={{ padding: 16 }}>
+                            <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
+                              <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+                                <div style={{ fontWeight: 700, fontSize: 17, color: "var(--color-ink)" }}>
+                                  {notificationName(n.customerNumber)}
+                                </div>
+                                <span className="tag tag-success">WEIGHED</span>
+                              </div>
+                              <div className="tnum" style={{ fontSize: 13, color: "var(--color-ink-soft)" }}>{receivedTime}</div>
+                            </div>
+                            <div style={{ marginTop: 10, fontSize: 15, color: "var(--color-ink)" }}>
+                              {n.lines.map((line) => {
+                                const ordered = order?.lines.find((l) => l.feedNumber === line.feedNumber)?.qtyLb;
+                                const short = ordered !== undefined && line.netLb < ordered;
+                                return (
+                                  <div key={`${n.id}-${line.feedNumber}`} style={{ display: "flex", justifyContent: "space-between", gap: 12, marginBottom: 6 }}>
+                                    <span>{feedName(line.feedNumber)}</span>
+                                    <span className="tnum" style={{ whiteSpace: "nowrap" }}>
+                                      Full <strong>{line.fullWeightLb} lbs</strong> · Net <strong>{line.netLb} lbs</strong> · <strong>{money(line.netLb * priceForFeed(line.feedNumber))}</strong>
+                                      {ordered !== undefined && ordered !== line.netLb && (
+                                        <span style={{ color: "var(--color-ink-soft)", fontWeight: 400 }}>
+                                          {" "}· ordered {ordered} lbs
+                                        </span>
+                                      )}
+                                      {short && (
+                                        <span style={{ color: "var(--color-warning-text)", fontWeight: 700 }}>
+                                          {" "}· short {ordered! - line.netLb} lbs
+                                        </span>
+                                      )}
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                            {tare !== null && (
+                              <div style={{ fontSize: 13, color: "var(--color-ink-soft)" }}>
+                                Tare (empty barrel): <span className="tnum">{tare} lbs</span>
+                              </div>
+                            )}
+                            {/* §26: no "Total net" pounds — pounds across
+                                feeds never add up. Per-feed dollars are on
+                                each line above; only the dollars total. */}
+                            <div className="summary-row" style={{ marginTop: 10 }}>
+                              <span style={{ fontSize: 15 }}>
+                                Ring up: <strong className="tnum">{money(ringUp)}</strong>
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {earlier.length > 0 && (
+                    <>
+                      <h3 className="font-sans text-[18px] font-bold" style={{ margin: "0 0 8px" }}>
+                        Weighed earlier
+                      </h3>
+                      <div style={{ display: "flex", flexDirection: "column", gap: 12, marginBottom: 16 }}>
+                        {earlier.map((order) => {
+                          const displayName = order.customerName === `Customer ${order.customerNumber}` ? `Customer ${order.customerNumber}` : `${order.customerName} #${order.customerNumber}`;
+                          const orderedTotal = order.lines.reduce((s, l) => s + l.qtyLb, 0);
+                          const matches = orderedTotal === order.netLb;
+                          const ringUp = order.lines.reduce((s, l) => s + l.qtyLb * priceForFeed(l.feedNumber), 0);
+                          return (
+                            <div key={order.id} className="card" style={{ padding: 16 }}>
+                              <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>
+                                <div style={{ fontWeight: 700, fontSize: 17, color: "var(--color-ink)" }}>{displayName}</div>
+                                <span className="tag tag-success">WEIGHED</span>
+                              </div>
+                              <p style={{ margin: "8px 0 0", fontSize: 13, color: "var(--color-ink-soft)" }}>
+                                Weighed before today — per-feed net was not kept, so this is the ordered amount per feed.
+                              </p>
+                              <div style={{ marginTop: 10, fontSize: 15, color: "var(--color-ink)" }}>
+                                {order.lines.map((l) => (
+                                  <div key={`${order.id}-${l.feedNumber}`} style={{ display: "flex", justifyContent: "space-between", gap: 12, marginBottom: 4 }}>
+                                    <span>{feedName(l.feedNumber)}</span>
+                                    <span className="tnum" style={{ whiteSpace: "nowrap" }}>
+                                      {l.qtyLb} lbs · <strong>{money(l.qtyLb * priceForFeed(l.feedNumber))}</strong>
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                              <div className="summary-row" style={{ marginTop: 10 }}>
+                                <span style={{ fontSize: 15 }}>
+                                  Ring up: <strong className="tnum">{matches ? money(ringUp) : "—"}</strong>
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
+
+                  {waiting.length > 0 && (
+                    <>
+                      <h3 className="font-sans text-[18px] font-bold" style={{ margin: "0 0 8px" }}>
+                        Still waiting ({waiting.length})
+                      </h3>
+                      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                        {waiting.map((order) => {
+                          const displayName = order.customerName === `Customer ${order.customerNumber}` ? `Customer ${order.customerNumber}` : `${order.customerName} #${order.customerNumber}`;
+                          return (
+                            <div key={order.id} style={{ padding: "12px 16px", background: "var(--color-paper)", border: "2px solid var(--color-line)", borderRadius: 8, fontSize: 14, color: "var(--color-ink)" }}>
+                              <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
+                                <strong>{displayName}</strong>
+                                <span style={{ color: "var(--color-ink-soft)", whiteSpace: "nowrap" }}>waiting {order.ageMin} min</span>
+                              </div>
+                              <div style={{ marginTop: 4, color: "var(--color-ink-soft)" }}>
+                                {order.lines.map((l) => `${feedName(l.feedNumber)} ${l.qtyLb} lbs`).join(", ")} — no weigh-in yet.
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
+                  {store.orders.length === 0 && weighed.length === 0 && (
+                    <div className="empty-state">No orders yet.</div>
+                  )}
+                </>
+              );
+            })()}
           </section>
         )}
 
@@ -405,7 +794,7 @@ export default function FrontApp() {
         )}
       </main>
 
-      <footer style={{ padding: "16px 24px", fontSize: 12, color: "var(--color-ink-soft)", borderTop: "2px solid var(--color-line)", marginTop: 24, background: "#f4efea" }}>
+      <footer style={{ padding: "12px 24px", fontSize: 12, color: "var(--color-ink-soft)", marginTop: 4, background: "var(--color-paper)" }}>
         (970) 874-7689 · 551 W Fifth St, Delta, CO · Prices and feed names are placeholders · <a href="/privacy" style={{ color: "inherit", textDecoration: "underline" }}>Privacy</a>
       </footer>
     </div>

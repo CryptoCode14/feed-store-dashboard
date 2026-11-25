@@ -52,10 +52,10 @@ West Slope Farm & Ranch Delta is a family-owned feed & supply store in Delta, CO
 | `paper` / background | `#FAF7F2` | SITE — site's own `:root` block | App background (light theme: front tablet + phone) |
 | `surface` / card | `#FFFFFF` | SITE — cards, text sections | Cards, inputs, sheets, modals on light theme |
 | `line` / border | `#E3DCD6` | SITE — site's own `:root` block | Card borders, dividers, table rules |
-| `taupe` | `#B3ABA9` | SITE — kit global secondary; logo mountains (`#A49E99` / `#BFB8B3` sampled) | Secondary text on dark, muted fills, mountain-grey accents |
+| `taupe` | `#B3ABA9` | SITE — kit global secondary; logo mountains (`#A49E99` / `#BFB8B3` sampled) | Secondary text on dark, muted fills, mountain-grey accents. **RETIRED ON TV (Pass 5, 2026-11-24):** reads as faded plastic at distance; TV uses `bone` instead. Still a site token on light. |
 | `ink` / text | `#2B2622` | SITE — site's own `:root` block | Headings + body text on light |
 | `ink-soft` / muted text | `#5A534C` | SITE — site's own `:root` block | Secondary text on light |
-| `footer-ink` / dark surface | `#141210` | SITE — footer background, also the logo's footer home | TV board background, dark headers, dark photo bands |
+| `footer-ink` / dark surface | `#141210` | SITE — footer background, also the logo's footer home | TV board background, dark headers, dark photo bands. **Pass 5:** the TV board deepened to `#100E0D` (night token) and cards to `#241E1A` so cards lift off the board; the site footer itself stays `#141210`. |
 | `footer-muted` | `#8A837E` | SITE — footer body text | Muted text on dark surfaces |
 | `grey-muted` | `#707070` | SITE — plugin text greys | Tertiary text on light only where `#5A534C` is too dark a jump; prefer `ink-soft` |
 | `grey-light` | `#F0F0F0` | SITE — plugin light greys | Hover fills on light, zebra rows |
@@ -70,10 +70,14 @@ West Slope Farm & Ranch Delta is a family-owned feed & supply store in Delta, CO
 | `success-deep` | `#1B5E20` | **EXT** | Success text on light tints |
 | `warning` | `#B7791F` | **EXT** — wheat amber | Needs-attention states (weight drifting, unconfirmed order). Tint `#FBF3DC` |
 | `danger` | `#B3261E` | **EXT** — kept in the red family but distinct from maroon | Destructive actions, errors, failed capture. Tint `#FBECEA` |
-| `delivery` | `#D9A441` | **EXT** — wheat gold | DELIVERY tag + delivery left-border. Always with dark ink text `#2B2622`, never white on gold |
+| `delivery` | `#D9A441` | **EXT** — wheat gold | DELIVERY tag + delivery left-border on light. Always with dark ink text `#2B2622`, never white on gold. **Pass 5:** on dark the DELIVERY tag uses deeper brass `#C9912F` (reads as brass, not mustard, at distance) |
+| `bone` | `#EDE7E0` | **EXT — Pass 5** | Secondary text on TV, replacing taupe. Floor for text on dark. |
+| `bone-dim` | `#D8CFC2` | **EXT — Pass 5** | Meta text on TV ("waiting", "done X min ago", footer). |
+| `brass` | `#C9912F` | **EXT — Pass 5** | Tag fills on dark (DELIVERY, NEW, NEXT UP accents). Deeper and redder than `delivery` gold. |
+| `brass-text` | `#E8BC63` | **EXT — Pass 5** | Gold text on dark (missed waiting times). |
 | `info` | — (no blue) | **EXT** — rule, not a colour | There is no info-blue in this brand. Informational states use taupe/ink on `#EFEAE3` |
 | `input-border` | `#D5CFC7` | **EXT** — one step darker than `line` | Input borders (needs more edge than cards) |
-| `tv-surface` | `#211C19` | **EXT** — derived from `footer-ink` | TV card background on dark |
+| `tv-surface` | `#241E1A` | **EXT** — derived from `footer-ink` | TV card background on dark (Pass 5: was `#211C19`; the lift to `#100E0D` background was too small to read) |
 | `tv-surface-2` | `#2E2823` | **EXT** | TV raised/hover surface |
 | `tv-border` | `#3A332D` | **EXT** | TV card borders / dividers |
 | `tv-primary` | `#A63A44` | **EXT** — maroon lightened for dark backgrounds | Primary buttons + key accents ON DARK ONLY. `#862835` is too dark to read on `#141210` |
@@ -81,7 +85,7 @@ West Slope Farm & Ranch Delta is a family-owned feed & supply store in Delta, CO
 | `tv-success` | `#7BC47F` | **EXT** — success lightened for dark | Success on dark |
 | `tv-warning` | `#E3B341` | **EXT** | Warning on dark |
 | `tv-danger` | `#E57373` | **EXT** | Danger on dark |
-| `tv-delivery` | `#E4B95B` | **EXT** | Delivery tag on dark (dark ink text still) |
+| `tv-delivery` | `#C9912F` | **EXT — Pass 5** | Delivery tag on dark (dark ink text still). Was `#E4B95B`; the deeper brass reads premium instead of mustard. |
 
 **Banned colours (seen on the site, not the brand):** slate `#2C3E50`, Elementor blue `#375EFB`, Bootstrap red `#D9534F`, link blue `#4F94D4`, WordPress admin greys (`#1D2327`, `#3C434A`, `#646970`, `#8C8F94`, `#C3C4C7`, `#DCDCDE`). If a component ships with one of these as a default, re-theme it before it reaches the user.
 
@@ -180,13 +184,13 @@ borderRadius: { card: "8px", button: "6px", pill: "999px" },
 
 - **Front tablet (order entry + scale capture): light.** Paper background, white cards, maroon primary. This matches the website and is the easiest read at arm's length for non-technical users.
 - **Phone PWA (remote): light.** Same as tablet.
-- **TV board (1920×1080, viewed from across the room): dark.** Near-black `#141210` background, paper text, `tv-surface` cards, `tv-primary` `#A63A44`. The site itself proves dark works for this brand: its footer is `#141210` with the logo on it, and its photo bands are near-black with white text. Dark also keeps a bright TV from washing out the room and makes status colours (green/gold) pop at distance. Never put the light theme on the TV; never put the dark theme on the front tablet.
+- **TV board (1920×1080, viewed from across the room): dark.** Near-black `#100E0D` background (Pass 5, was `#141210`), bone text, `tv-surface` `#241E1A` cards, solid maroon `#862835` NEXT UP hero. The site itself proves dark works for this brand: its footer is `#141210` with the logo on it, and its photo bands are near-black with white text. Dark also keeps a bright TV from washing out the room and makes status colours (green/brass) pop at distance. Never put the light theme on the TV; never put the dark theme on the front tablet.
 
 ### 3.4 Colour usage rules
 
 - Maroon is an **accent**, not a field colour. Headers, primary buttons, one key number per card, active nav. Never a full-screen maroon background, never maroon body text on white for long passages (headings + links only).
 - One status colour per card maximum. A card is never green AND gold AND maroon at once.
-- Text contrast: body text on light must be `#2B2622` or `#5A534C` (both pass AA on `#FAF7F2` and white). Muted text on dark must be `#B3ABA9` or lighter. White text on maroon `#862835` passes AA at 18px+ bold and at large sizes; for small white-on-maroon text use bold 600+ or darken to `#6A1D22`.
+- Text contrast: body text on light must be `#2B2622` or `#5A534C` (both pass AA on `#FAF7F2` and white). Muted text on dark must be bone `#EDE7E0` or lighter (Pass 5: taupe `#B3ABA9` is retired on TV — it reads as faded plastic at distance). White text on maroon `#862835` passes AA at 18px+ bold and at large sizes; for small white-on-maroon text use bold 600+ or darken to `#6A1D22`.
 - The logo red `#9E2232` and the site maroon `#862835` are two different reds. They coexist only because the logo is an image. Do not use `#9E2232` for UI on light backgrounds — it reads as a second, competing brand red.
 
 ---
@@ -289,7 +293,7 @@ All components are built from shadcn-style primitives / BoardUI blocks themed wi
 ### 6.2 Cards (order cards, capture panels, summary cards)
 
 - Light: white bg, 1px `#E3DCD6` border, radius **8px**, padding 24px (tablet) / 32px (TV), shadow `0 1px 3px rgba(43,38,34,0.08)`. Dark TV: `tv-surface` bg, `tv-border` border, same radius/padding.
-- **Status is a 6px left border + a tag, never a full-colour card:** incoming = taupe `#B3ABA9`; weighing/in-progress = maroon `#862835` (TV `#A63A44`); ready/done = success `#2E7D32` (TV `#7BC47F`); delivery = gold `#D9A441` (TV `#E4B95B`). One status per card.
+- **Status is a 6px left border + a tag, never a full-colour card:** incoming = bone-dim `#D8CFC2` on TV (`#B3ABA9` taupe on light only); weighing/in-progress = maroon `#862835` (TV `#A63A44`); ready/done = success `#2E7D32` (TV `#7BC47F`); delivery = brass `#C9912F` on TV, gold `#D9A441` on light. One status per card.
 - Hover (tablet/phone only): border darkens to `#D5CFC7`, shadow lifts to `0 6px 20px rgba(43,38,34,0.12)`. **TV cards do not hover** — nobody hovers a TV.
 - Order card content order (top to bottom): customer name/number → feed + quantity → Full Weight (big) → meta line (time, phone) → tags row → actions. Same order on all three roles; only sizes change (§4.2).
 

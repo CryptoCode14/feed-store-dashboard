@@ -39,8 +39,8 @@ function RoleRouter() {
 
   if (role === null) {
     return (
-      <main className="min-h-screen bg-[#FAF7F2] p-8">
-        <p className="text-[#5A534C]">Loading the board…</p>
+      <main className="min-h-screen bg-white p-8">
+        <p className="text-ink-soft">Loading the board…</p>
       </main>
     );
   }
@@ -53,8 +53,8 @@ export default function Home() {
   return (
     <Suspense
       fallback={
-        <main className="min-h-screen bg-[#FAF7F2] p-8">
-          <p className="text-[#5A534C]">Loading the board…</p>
+        <main className="min-h-screen bg-white p-8">
+          <p className="text-ink-soft">Loading the board…</p>
         </main>
       }
     >
