@@ -216,9 +216,11 @@ describe("TvBoard new-order flash", () => {
     // at the end of the footer — the board hid work and the
     // reconciliation was the smallest text on the screen. The footer
     // now names the hidden orders in bold maroon, in words that
-    // cannot misread as 15+3=18: the strip's TO PULL 15 already
-    // counts them. The strip itself stays untouched — a second count
-    // there would look additive (GLM 5.3 picked the footer).
+    // cannot misread as 15+3=18: the footer's Orders count (15)
+    // already counts them. Pass 68 (§83, Westin): the strip is gone,
+    // so the old "already counted in TO PULL 15" wording is now
+    // "already counted in the 15 orders" — same count, same footer,
+    // the section's new name.
     const extra = Array.from({ length: 10 }, (_, i) => ({
       ...INITIAL_ORDERS[1],
       id: `ord-9${i}`,
@@ -254,10 +256,79 @@ describe("TvBoard new-order flash", () => {
     expect(document.querySelector('[style*="repeat(3, 250px)"]')).not.toBeNull();
     expect(screen.queryByText("Board is clear beyond these orders")).toBeNull();
     // The footer names the 3 hidden newest orders, bold maroon.
-    const overflow = screen.getByText(/newest not shown, already counted in TO PULL 15/);
+    const overflow = screen.getByText(/newest not shown, already counted in the 15 orders/);
     expect(overflow.textContent).toContain("+3 more");
     expect(overflow.closest("strong")).not.toBeNull();
     expect(overflow.closest("strong")!.style.color).toBe("var(--color-maroon-dark)");
+  });
+
+  // Pass 68 (§83, Westin): the three TV changes, locked here so a
+  // future pass cannot silently re-add the strip, drop the delivery
+  // signal, or rename the section back.
+  it("Pass 68: the status counts strip is gone and the footer names the section Orders", () => {
+    // Westin: no need for those counts. The whole strip row (TO PULL
+    // / NEW / READY / ON THE SCALE / MISSED / DONE / OLDEST) is
+    // removed — not hidden, not restyled. The DONE column stays (its
+    // own header + summary), the ticket status words stay, and the
+    // footer is the one place the open count is named: "5 orders".
+    render(
+      <StoreProvider>
+        <Probe>
+          <TvBoard />
+        </Probe>
+      </StoreProvider>
+    );
+    expect(screen.queryByText(/To pull/)).toBeNull();
+    expect(screen.queryByText(/NEW 1/)).toBeNull();
+    expect(screen.queryByText(/READY 1/)).toBeNull();
+    expect(screen.queryByText(/MISSED 1/)).toBeNull();
+    expect(screen.queryByText(/DONE 2/)).toBeNull();
+    expect(screen.queryByText(/OLDEST/)).toBeNull();
+    expect(screen.queryByText(/ON THE SCALE 1/)).toBeNull();
+    // The ticket words survive: Customer 16 still says ON THE SCALE,
+    // Garcia still says MISSED — the strip carried counts, the
+    // tickets carry the facts.
+    expect(screen.getAllByText(/ON THE SCALE/).length).toBe(1);
+    const garcia = screen.getByText(/Garcia/).closest("article");
+    expect(garcia!.textContent).toContain("MISSED");
+    // The footer names the section Orders, with the counts.
+    expect(screen.getByText(/5 orders · oldest waiting 31 min · 2 done/)).toBeInTheDocument();
+    // The Done column is untouched: header, entries, summary.
+    expect(screen.getByLabelText("Done orders")).toBeInTheDocument();
+    expect(screen.getByText("2 done · $87.30 rung up")).toBeInTheDocument();
+  });
+
+  it("Pass 68: a delivery ticket wears the brass wash AND the DELIVERY tag; a pickup ticket wears neither", () => {
+    // Westin: delivery orders must be tagged clearly so the guys know
+    // it goes on the trailer for the delivery guy. The 18px tag alone
+    // was too quiet at a glance — the ticket now also wears the pale
+    // brass wash (tone + tag, the same doubling as missed). Bag and
+    // bulk are the same: no tag, no tint. NEXT UP maroon still wins
+    // over the wash (the one bold idea); a missed delivery keeps its
+    // MISSED word and maroon wait time even though the wash gives way
+    // to the delivery tint (GLM 5.3 picked this precedence).
+    render(
+      <StoreProvider>
+        <Probe>
+          <TvBoard />
+        </Probe>
+      </StoreProvider>
+    );
+    // Garcia #17 is the seed's open delivery order (also missed).
+    const garcia = screen.getByText(/Garcia/).closest("article");
+    expect(garcia).not.toBeNull();
+    expect(garcia!.style.backgroundColor).toBe("var(--color-delivery-wash)");
+    expect(within(garcia as HTMLElement).getByText("DELIVERY")).toBeInTheDocument();
+    expect(garcia!.textContent).toContain("MISSED");
+    expect(within(garcia as HTMLElement).getByText("22 min").style.color).toBe("var(--color-maroon-dark)");
+    // Chen #21 is a pickup: plain cream, no DELIVERY tag.
+    const chen = screen.getByText(/Chen/).closest("article");
+    expect(chen).not.toBeNull();
+    expect(chen!.style.backgroundColor).toBe("var(--color-cream)");
+    expect(within(chen as HTMLElement).queryByText("DELIVERY")).toBeNull();
+    // NEXT UP (Patel, a pickup) is still solid maroon, wash-free.
+    const patel = screen.getByText(/Patel/).closest("article");
+    expect(patel!.style.backgroundColor).toBe("var(--color-nextup-bg)");
   });
 
   it("Done column spans the full grid height, summary follows the list with a today-by-feed ledger, amount on every done entry", () => {
@@ -336,12 +407,16 @@ describe("TvBoard new-order flash", () => {
     expect(ticket!.textContent).not.toContain("Barley · 125");
   });
 
-  it("says ON THE SCALE for the weighing order, and counts it in the strip", () => {
+  it("says ON THE SCALE for the weighing order, on the ticket only (Pass 68: the strip is gone)", () => {
     // Pass 14 (§29): Customer 16 is weighing (status "weighing", 6
     // min) — the board used to call it WAITING, the same word as an
     // untouched incoming order, so the crew could not tell the barrel
     // was already on the scale. "ON THE SCALE", not "AT": a rancher
     // says the barrel is ON the scale.
+    // Pass 68 (§83, Westin): the status counts strip is removed, so
+    // the phrase appears ONCE now — on Customer 16's ticket. The old
+    // assertion counted 2 (ticket + strip) and looked for the strip's
+    // "ON THE SCALE 1"; both are gone with the strip, by design.
     render(
       <StoreProvider>
         <Probe>
@@ -353,8 +428,8 @@ describe("TvBoard new-order flash", () => {
     expect(ticket).not.toBeNull();
     expect(ticket!.textContent).toContain("ON THE SCALE");
     expect(ticket!.textContent).not.toContain("WAITING");
-    expect(screen.getAllByText(/ON THE SCALE/).length).toBe(2); // ticket + strip
-    expect(screen.getByText(/ON THE SCALE 1/)).toBeInTheDocument();
+    expect(screen.getAllByText(/ON THE SCALE/).length).toBe(1); // ticket only, no strip
+    expect(screen.queryByText(/ON THE SCALE 1/)).toBeNull();
   });
 
   it("missed tickets sit in the oxblood wash with MISSED said once, as the status word", () => {
@@ -366,6 +441,12 @@ describe("TvBoard new-order flash", () => {
     // wash and the maroon wait time. The pill is gone; the status word
     // carries it, once. Tags still render for facts the status word
     // does not (Garcia keeps DELIVERY).
+    // Pass 68 (§83, Westin): Garcia is missed AND a delivery order,
+    // and the delivery wash now beats the missed wash — so Garcia's
+    // ticket is brass, not oxblood, and MISSED is carried by the word
+    // and the maroon wait time alone. The oxblood wash is asserted
+    // below on a missed PICKUP order instead, so the wash itself is
+    // still locked.
     render(
       <StoreProvider>
         <Probe>
@@ -377,7 +458,15 @@ describe("TvBoard new-order flash", () => {
     expect(garcia).not.toBeNull();
     expect(within(garcia!).getAllByText("MISSED")).toHaveLength(1);
     expect(within(garcia!).getByText("DELIVERY")).toBeInTheDocument();
-    expect(garcia!.style.backgroundColor).toBe("var(--color-wash)");
+    expect(garcia!.style.backgroundColor).toBe("var(--color-delivery-wash)");
+    // A missed pickup order still wears the oxblood wash.
+    const latePickup = { ...INITIAL_ORDERS[1], id: "ord-late98", customerNumber: 98, customerName: "L. Late", status: "incoming" as const, delivery: false, ageMin: 20 };
+    act(() => captured!.addOrder(latePickup));
+    const late = screen.getByText("L. Late #98").closest("article");
+    expect(late).not.toBeNull();
+    expect(late!.style.backgroundColor).toBe("var(--color-wash)");
+    expect(within(late!).getAllByText("MISSED")).toHaveLength(1);
+    expect(within(late!).queryByText("DELIVERY")).toBeNull();
   });
 
   it("Done column is budgeted to the grid rows — entries trade for a full ledger at rush, hidden done named (§31)", () => {

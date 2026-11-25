@@ -99,10 +99,12 @@ describe("TvBoard chime + flash at volume (Pass 35, §50)", () => {
   it("at a full board a new arrival still chimes even though its ticket is not shown", () => {
     // Documented limitation, not a bug: the grid shows the 12 oldest
     // (Pass 15 overflow — the newest is hidden by design), so the new
-    // ticket has no element to flash. The chime, the TO PULL count,
-    // and the footer's "+N more — newest not shown" line are the
-    // signals that survive rush. Probe35 proved it in a real browser:
-    // 12 open + 1 arrival = TO PULL 13, 0 flashes, 1 chime.
+    // ticket has no element to flash. The chime, the footer's Orders
+    // count, and the footer's "+N more — newest not shown" line are
+    // the signals that survive rush. Probe35 proved it in a real
+    // browser: 12 open + 1 arrival = 13 orders, 0 flashes, 1 chime.
+    // Pass 68 (§83, Westin): the strip is gone, so the count lives in
+    // the footer now ("12 orders"), not in a TO PULL pill.
     const ages = [41, 36, 31, 27, 22, 19, 14, 11, 8, 6, 4, 3];
     const statuses = [
       "incoming", "incoming", "weighing", "incoming", "weighing", "incoming",
@@ -135,12 +137,14 @@ describe("TvBoard chime + flash at volume (Pass 35, §50)", () => {
         </Probe>
       </StoreProvider>
     );
-    // The strip text is "To pull" in the DOM; CSS uppercases it.
-    expect(screen.getByText(/To pull/)).toBeInTheDocument();
+    // The footer carries the open count now ("12 orders").
+    expect(screen.getByText(/12 orders · oldest waiting 41 min · 0 done/)).toBeInTheDocument();
     mockedPlayChime.mockClear();
     act(() => captured!.addOrder(freshOrder("ord-new", 95, "N. New")));
     expect(mockedPlayChime).toHaveBeenCalledTimes(1);
     expect(document.querySelectorAll(".new-flash").length).toBe(0);
     expect(screen.queryByText(/N\. New/)).toBeNull();
+    // The arrival is counted in the footer even though its ticket is hidden.
+    expect(screen.getByText(/13 orders · oldest waiting 41 min · 0 done/)).toBeInTheDocument();
   });
 });

@@ -30,6 +30,7 @@
      and brass-text time/status — words, not colour alone. */
   --color-cream: #e7e8e6; /* Pass 10 §22: tickets deepen, board-to-ticket step grows (was #F1F2F0) */
   --color-wash: #f0e1e1; /* Pass 10 §22: oxblood wash mid-tone, ink on it 14.08:1 */
+  --color-delivery-wash: #f1e6c8; /* Pass 68 (§83, Westin): pale brass wash for delivery tickets — ink on it 14.36:1, warm against cream #E7E8E6 and distinct from the oxblood wash #F0E1E1. The delivery fact reads at a glance, tone + tag, never tone alone. */
   /* Semantic layer: purpose aliases over primitives. */
   --color-brand: var(--color-maroon);
   /* Component layer (TV board). */

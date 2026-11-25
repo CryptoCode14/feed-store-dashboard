@@ -41,8 +41,10 @@ describe("TvBoard MISSED chime (Pass 6)", () => {
         </Probe>
       </StoreProvider>
     );
-    // The rebuild's status strip also says MISSED, so scope the check to
-    // the missed order's own row: Garcia's row carries the MISSED word.
+    // Pass 68 (§83): the status strip is gone, so MISSED is said on
+    // the board only by the missed order's own row — scope the check
+    // to Garcia's ticket all the same, so the assertion stays about
+    // the row, not about any other text on the board.
     const garcia = screen.getByText(/Garcia/).closest("article");
     expect(garcia).not.toBeNull();
     expect(garcia!.textContent).toContain("MISSED");
