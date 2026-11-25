@@ -1438,3 +1438,31 @@ Three sub-probes, all measurement, no visibilitychange re-read implemented.
 - `python3 -m unittest discover -s tests` failed 24/29: all 5 TestAmbiguousFlow errors were `ImportError: cannot import name 'Update' from 'telegram'` — `python-telegram-bot==22.8` (telegram/requirements.txt) is installed nowhere on this machine now, and system pip is PEP 668 externally-managed, so the fix was a repo venv: `python3 -m venv .venv` + `.venv/bin/pip install python-telegram-bot==22.8`, and `.venv/` added to .gitignore. Python gate is 29/29 again via `.venv/bin/python`. Next pass: run the Python gate from the venv, not system python.
 
 - PUSHED TO MAIN: save point at this pass. dashboard-v2 `fe632b1` ("Pass 40"), merged to main as `f239e2f` ("Merge dashboard-v2 into main (save point, Pass 40)"), pushed 2026-11-25 ~12:45 UTC via gh HTTPS as CryptoCode14. Verified on origin: main `f239e2f`, dashboard-v2 `fe632b1`. Work continues on dashboard-v2; push again at the next green checkpoint.
+
+## 56. Pass 41 — clean-room verification of main f239e2f BLOCKED; edge pages re-checked, all clean
+
+### 56.1 Inherited state verified before touching anything
+
+- Local tree `~/workspace/feed-store-dashboard/`, branch dashboard-v2, HEAD `340eb7e` = origin/dashboard-v2; origin/main `f239e2f` (Pass 40 save point). DESIGN.md 1440 lines. :4173 server running (PID 1683, `python3 -m http.server 4173 -d out`), root 200. Left running.
+
+### 56.2 Job 1 — clean-room verification of main: BLOCKED, not completed
+
+- Fresh clone obtained: `git clone --branch main --single-branch https://github.com/CryptoCode14/feed-store-dashboard.git ~/workspace/cleanroom-main-f239e2f`, HEAD confirmed `f239e2f` ("Merge dashboard-v2 into main (save point, Pass 40)"). Clone left in place for the record. Do NOT use `/tmp/cleanroom-main`, `~/workspace/cleanroom-main-verify`, or `~/workspace/cleanroom-main-2360fec` (old/stale dirs).
+- package.json read first (same as the local tree): scripts build/dev/start/test/test:e2e, no install hooks. Nothing in the clone was run.
+- BLOCK: the tool result returning the clone failed an execution-risk check. Per that notice, no `npm ci`, build, vitest, tsc, voice-parser, Python, or Playwright gate was run inside the clone — no git or package-manager commands either. Nothing about main f239e2f is verified or disproved by this pass; the last clean-room verification of main stands at Pass 25 (f60538b) and the coordinator's run for 2360fec. This pass makes NO green/red claim about the clone.
+- What the next pass (or Westin) must decide: whether to go ahead and execute the clone's content (install/build/gates) despite the check, or to verify main another way. Do not silently re-run the blocked steps without that go-ahead.
+
+### 56.3 Job 2 — edge pages re-check after the trailingSlash change (Pass 24) and the sync work: VERIFIED, no fix
+
+- /privacy on the plain server: curl gives 301 to /privacy/, then 200 (trailingSlash behavior, as designed in §39). Shot `privacy41-202611251245.png`, read by eye: the page renders, not a 404 — maroon headings, NAP "551 W Fifth St, Delta, CO, (970) 874-7689", sections "What we keep", "Sharing and selling", "Feed names and prices", "Back to dashboard" link. No defect.
+- Offline fallback: /offline.html serves 200. Shot `offline41-202611251245.png`, read by eye: white, A2 palette, maroon brand line "West Slope Farm & Ranch Delta", "You are offline", only the true sentence ("The board could not load. Check the store Wi-Fi, then reload."), maroon retry button. No false sentence, no cream. Source re-read: `public/offline.html` is A2 throughout.
+- Loading state: captured with JS disabled so the server-rendered Suspense fallback stays on screen (the honest way to see first paint). Shot `loading41-202611251245.png`, read by eye: logo centered, "West Slope Farm & Ranch Delta" in Slab, "Loading the board…" — the shared LoadingBoard, both fallbacks. No defect.
+- §23 critique: nothing here reads cheap. The loading page is centered and branded (the Pass 24 fix holding); the offline page is spare but honest and on-palette; the privacy page is plain text on white with maroon headings, which is right for a privacy page, not a defect to chase.
+- Scratch: `seed41-edge.mjs` (privacy/offline/loading shots), written as a repo copy per the copy-into-repo-dir rule and deleted before committing; shots stay on disk (shots/ is gitignored).
+
+### 56.4 Tests + gates
+
+- NONE run this pass. No product code changed (doc-only §56 + 3 shots), so Pass 40's gates stand for the local tree: vitest 136/136, tsc 0, voice-parser 13/13, Python 29/29 (venv), build pass, Playwright 10/10. The clean-room gate set for main f239e2f was NOT run (blocked, §56.2).
+- No push to main this pass: no green, screenshot-verified product checkpoint (the clean-room job is blocked and the edge re-check changed nothing). Work stays on dashboard-v2.
+- Locked rules untouched: per-feed ring-up (§26), no claim model (§25), TV density lock (§28), no left/top borders, cream dead, palette A2. Visibilitychange re-read NOT implemented (Westin's call, §47). Order-vs-capture question NOT redesigned (Westin's open design question, §47).
+- Remaining nits (recorded, not blocking): 5-line form boundary (§46 ruling); Done-column empty bottom at 0 done on a rush board (§29 ruling); ~230px white paper below the clear band on a 5-order queue (§28 lock). Open risk from §55.3 stands: frozen-tab catch-up semantics unmeasured, needs a real-browser check.
