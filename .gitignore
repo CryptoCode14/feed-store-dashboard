@@ -21,3 +21,5 @@ shots/
 
 # playwright run output
 test-results/
+
+.venv/
