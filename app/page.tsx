@@ -2,6 +2,7 @@
 
 import { Suspense, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { Save } from "lucide-react";
 import { useStore } from "../lib/store";
 import TvBoard from "../components/TvBoard";
 import FrontApp from "../components/FrontApp";
@@ -25,8 +26,18 @@ function LoadingBoard() {
 
 function RoleRouter() {
   const params = useSearchParams();
-  const { settings, updateSettings } = useStore();
+  const { settings, updateSettings, roleNotice, setRoleNotice } = useStore();
   const [role, setRole] = useState<Role | null>(null);
+  // Pass 27 (§42): the role-switch notice clears itself after 2s.
+  // The timer lives here, at app level — a setTimeout inside the
+  // Settings panel would die with the panel on the switch, rebuilding
+  // the dead message one level up (GLM 5.3). setRoleNotice is a stable
+  // useCallback, so the effect only re-runs when the notice changes.
+  useEffect(() => {
+    if (!roleNotice) return;
+    const t = setTimeout(() => setRoleNotice(null), 2000);
+    return () => clearTimeout(t);
+  }, [roleNotice, setRoleNotice]);
   // ?role= is an initial value (kiosk links, screenshots), not a lock:
   // apply it once on load, then follow the persisted Settings role so
   // switching roles in Settings actually takes effect.
@@ -58,9 +69,46 @@ function RoleRouter() {
   if (role === null) {
     return <LoadingBoard />;
   }
-  if (role === "tv") return <TvBoard />;
-  if (role === "phone") return <PhoneRemote />;
-  return <FrontApp />;
+  // Pass 27 (§42): the role-switch notice is a toast over whichever
+  // screen the device just became. It used to live in SettingsPanel,
+  // where it could never paint — the switch unmounts the panel in the
+  // same commit. Same box as the old in-panel message (white, 2px
+  // line, success green, Save icon), plus a shadow so it reads as a
+  // floating toast over the board instead of a panel row.
+  const screen = role === "tv" ? <TvBoard /> : role === "phone" ? <PhoneRemote /> : <FrontApp />;
+  return (
+    <>
+      {screen}
+      {roleNotice && (
+        <div aria-live="polite" role="status" style={{ position: "fixed", top: 12, left: "50%", transform: "translateX(-50%)", zIndex: 100, maxWidth: "calc(100vw - 24px)" }}>
+          <div
+            style={{
+              padding: "12px 16px",
+              background: "var(--color-white)",
+              border: "2px solid var(--color-line)",
+              borderRadius: 8,
+              color: "var(--color-success)",
+              fontSize: 15,
+              display: "flex",
+              alignItems: "center",
+              gap: 6,
+              boxShadow: "0 4px 16px rgba(26, 23, 20, 0.18)",
+              // One line, not a stack: a fixed box anchored at left: 50%
+              // shrink-to-fits against the remaining half-viewport, so
+              // the sentence wrapped mid-phrase over the phone header
+              // ("Saved — this device / is now the Phone / remote.").
+              // nowrap keeps it one line; the translateX(-50%) centers
+              // the whole line, and the outer max-width is the guard
+              // for a viewport narrower than the sentence.
+              whiteSpace: "nowrap",
+            }}
+          >
+            {roleNotice} <Save className="w-4 h-4" />
+          </div>
+        </div>
+      )}
+    </>
+  );
 }
 
 export default function Home() {

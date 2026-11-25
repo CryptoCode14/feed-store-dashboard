@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from "react";
-import { Settings, Tv, Tablet, Smartphone, Clock, DollarSign, Mic, Info, Save, Bell } from "lucide-react";
+import { Settings, Tv, Tablet, Smartphone, Clock, DollarSign, Mic, Info, Bell } from "lucide-react";
 import { useStore } from "../lib/store";
 import { voiceServiceConnected } from "../lib/voice";
 
@@ -21,8 +21,12 @@ export default function SettingsPanel() {
     updateSettings,
     feeds,
     updateFeedPrice,
+    // The role-switch notice lives in the store, not here: switching
+    // the role unmounts this panel in the same commit, so a local
+    // saved message could never paint (Pass 27, §42). The role router
+    // renders it as a toast on the screen the device becomes.
+    setRoleNotice,
   } = useStore();
-  const [savedMessage, setSavedMessage] = useState<string | null>(null);
   // Role change is two-tap: switching a kiosk's role by accident is
   // disruptive, so the first tap arms the button and the second confirms.
   const [confirmRole, setConfirmRole] = useState<RoleKey | null>(null);
@@ -45,11 +49,6 @@ export default function SettingsPanel() {
   const priceDraft = (feedNumber: number, pricePerLb: number) =>
     priceDrafts[feedNumber] ?? pricePerLb.toFixed(2);
 
-  useEffect(() => {
-    const timer = setTimeout(() => setSavedMessage(null), 2000);
-    return () => clearTimeout(timer);
-  }, [savedMessage]);
-
   const handleRoleChange = (key: string) => {
     const roleKey = key as RoleKey;
     if (!(roleKey in ROLE_CONFIG)) return;
@@ -59,7 +58,7 @@ export default function SettingsPanel() {
     }
     setConfirmRole(null);
     updateSettings({ role: roleKey });
-    setSavedMessage(`Saved — this device is now the ${ROLE_CONFIG[roleKey].label}.`);
+    setRoleNotice(`Saved — this device is now the ${ROLE_CONFIG[roleKey].label}.`);
   };
 
   const handleTimeChange = (event: React.ChangeEvent<HTMLSelectElement>) => {
@@ -131,33 +130,6 @@ export default function SettingsPanel() {
           Voice {connected ? "connected" : "not connected"}
         </span>
       </div>
-
-      {/* Saved feedback: renders only when there is a message (Pass 15,
-          §30). It used to reserve a permanent 44px empty slot above
-          "This device" — a ghost band on every Settings visit, the same
-          class as the Pass 14 totals ghost line. The layout shifts only
-          at the moment of a save, when the eye is on the control just
-          changed; a settings page can afford that, a permanent void it
-          cannot. */}
-      {savedMessage && (
-        <div aria-live="polite" role="status" style={{ marginBottom: 8 }}>
-          <div
-            style={{
-              padding: "12px 16px",
-              background: "var(--color-white)",
-              border: "2px solid var(--color-line)",
-              borderRadius: 8,
-              color: "var(--color-success)",
-              fontSize: 15,
-              display: "flex",
-              alignItems: "center",
-              gap: 6,
-            }}
-          >
-            {savedMessage} <Save className="w-4 h-4" />
-          </div>
-        </div>
-      )}
 
       {/* 1. This device */}
       <div style={{ background: "var(--color-paper)", border: "2px solid var(--color-line)", borderRadius: 8, padding: 16, marginBottom: 12 }}>

@@ -215,3 +215,31 @@ test("front Weigh-ins at the 20 cap: 20 cards, exact summary, sticky tabs return
   const backY = await page.evaluate(() => window.scrollY);
   expect(Math.abs(backY - bottomY)).toBeLessThan(60);
 });
+
+test("role switch shows the saved notice on the new screen, then clears it", async ({ page }) => {
+  // Pass 27 (§42): the "Saved — this device is now the …" notice used
+  // to live in SettingsPanel state, but the switch unmounts the panel
+  // in the same commit, so it could never paint. It now lives in the
+  // store and renders as a toast from the role router, on whichever
+  // screen the device becomes. The unit test that "proved" it in
+  // isolation is what let this hide (the Pass 24 flash trap) — this
+  // test asserts the notice in a real browser, on the new screen.
+  await page.goto("/?role=front&section=settings");
+  await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+  await page.getByRole("button", { name: /Phone remote/ }).click();
+  await page.getByRole("button", { name: "Tap again to confirm" }).click();
+  // The phone screen is up, and the notice is on it. Exact match:
+  // the toast text ("…now the Phone remote.") also contains
+  // "Phone remote", so a substring getByText would match twice
+  // (strict-mode violation — the Pass 25 e2e scaffolding class).
+  await expect(page.getByText("PHONE REMOTE", { exact: true })).toBeVisible();
+  const notice = page.getByText("Saved — this device is now the Phone remote.");
+  await expect(notice).toBeVisible();
+  // The role persisted, not just the screen: a reload stays phone.
+  const role = await page.evaluate(() => JSON.parse(localStorage.getItem("feedstore-v2-state-v1")!).settings.role);
+  expect(role).toBe("phone");
+  // The toast clears itself after 2s; the screen stays phone.
+  await page.waitForTimeout(2500);
+  await expect(notice).toHaveCount(0);
+  await expect(page.getByText("PHONE REMOTE", { exact: true })).toBeVisible();
+});
