@@ -16,7 +16,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useStore } from "../lib/store";
 import { playChime, stopChime, unlockChime } from "../lib/chime";
-import { Order, orderCost, money, isMissed, newlyMissed, perFeedAmounts, type PerFeedAmount } from "../lib/data";
+import { Order, orderCost, money, isMissed, newlyMissed, boardStatus, perFeedAmounts, type PerFeedAmount } from "../lib/data";
 import { Truck } from "lucide-react";
 
 const GRID_SLOTS = 12; // 4 columns x 3 rows of open tickets
@@ -146,6 +146,10 @@ export default function TvBoard() {
   const newCount = openOrders.filter((o) => o.ageMin <= 5).length;
   const readyCount = byStatus("ready").length;
   const missedCount = openOrders.filter(isMissed).length;
+  // Pass 14 (§29): how many orders are on the scale right now — the
+  // strip says it in one number, so the crew sees at a glance that
+  // work is already in hand at the scale, not just waiting.
+  const onScaleCount = openOrders.filter((o) => boardStatus(o) === "weighing").length;
   const shownOpen = openOrders.slice(0, GRID_SLOTS);
   const overflowCount = openOrders.length - shownOpen.length;
   // DENSITY LOCK (Pass 13, §28, Westin 2026-11-25 00:34 MST): the TV
@@ -177,15 +181,34 @@ export default function TvBoard() {
   const customerLabel = (o: Order) =>
     o.customerName === `Customer ${o.customerNumber}` ? `Customer ${o.customerNumber}` : `${o.customerName} #${o.customerNumber}`;
 
-  // Feed lines, quantity first (KDS rule): "260 lbs Alfalfa Pellets".
+  // Feed lines, quantity first (KDS rule), one feed per line (Pass 14,
+  // §29): joining them with "·" into one wrapping string split a
+  // quantity from its feed name mid-phrase ("145 lbs" ended line 1,
+  // "Barley" started line 2 on the Customer 16 ticket). Every other
+  // screen lists feeds one per line (§26); the TV does now too.
   // Per-feed only (Westin 00:21 MST, §26): pounds across feeds are
   // never added up — no "Total 400 lbs" suffix. Each feed is priced
   // on its own, so a summed poundage would be a wrong ring-up number.
-  const feedText = (o: Order) =>
-    o.lines.map((l) => `${l.qtyLb} lbs ${l.feedName}`).join(" · ");
+  const feedLines = (o: Order) => (
+    <>
+      {o.lines.map((l) => (
+        <div key={l.feedName}>
+          <span style={{ whiteSpace: "nowrap" }}>
+            {l.qtyLb} lbs {l.feedName}
+          </span>
+        </div>
+      ))}
+    </>
+  );
 
-  const statusWord = (o: Order) =>
-    o.status === "ready" ? "READY TO GO" : isMissed(o) ? "MISSED" : "WAITING";
+  // Pass 14 (§29): an order ON the scale is not WAITING — a worker
+  // already has the barrel on the scale. "ON THE SCALE", not "AT":
+  // a rancher says the barrel is ON the scale. Precedence lives in
+  // boardStatus (lib/data.ts): READY, MISSED, ON THE SCALE, WAITING.
+  const statusWord = (o: Order) => {
+    const s = boardStatus(o);
+    return s === "ready" ? "READY TO GO" : s === "missed" ? "MISSED" : s === "weighing" ? "ON THE SCALE" : "WAITING";
+  };
 
   return (
     <main
@@ -224,6 +247,7 @@ export default function TvBoard() {
         </span>
         <span className="tnum" style={{ fontSize: 24, color: "var(--color-ink)" }}>NEW {newCount}</span>
         <span className="tnum" style={{ fontSize: 24, color: "var(--color-success)" }}>READY {readyCount}</span>
+        <span className="tnum" style={{ fontSize: 24, color: "var(--color-ink)" }}>ON THE SCALE {onScaleCount}</span>
         <span className="tnum" style={{ fontSize: 24, color: "var(--color-maroon-dark)" }}>MISSED {missedCount}</span>
         <span className="tnum" style={{ fontSize: 24, color: "var(--color-ink-soft)" }}>DONE {doneOrders.length}</span>
         <span className="tnum" style={{ fontSize: 24, color: "var(--color-ink-soft)", marginLeft: "auto" }}>OLDEST {oldestWaitMin} MIN</span>
@@ -259,7 +283,9 @@ export default function TvBoard() {
               ? "var(--color-success)"
               : missed
                 ? "var(--color-maroon-dark)"
-                : "var(--color-ink-soft)";
+                : boardStatus(o) === "weighing"
+                  ? "var(--color-ink)"
+                  : "var(--color-ink-soft)";
           return (
             <article
               key={o.id}
@@ -308,7 +334,7 @@ export default function TvBoard() {
                 </div>
               </div>
               <div className="font-medium leading-snug" style={{ fontSize: feedSize, marginTop: "auto", marginBottom: "auto", padding: "12px 0" }}>
-                {feedText(o)}
+                {feedLines(o)}
               </div>
               <div className="flex items-baseline justify-between gap-4" style={{ marginTop: 12 }}>
                 <span className="tnum font-display font-black leading-none" style={{ fontSize: waitSize, color: timeColor, letterSpacing: "-0.02em" }}>
@@ -362,8 +388,17 @@ export default function TvBoard() {
               {doneOrders.slice(0, DONE_COL_MAX).map((o) => (
                 <div key={o.id}>
                   <div className="font-bold leading-tight" style={{ fontSize: 22 }}>{customerLabel(o)}</div>
+                  {/* Pass 14 (§29): one feed per line here too — the
+                      joined "·" string could split a quantity from its
+                      feed name mid-phrase on a multi-feed done order. */}
                   <div style={{ fontSize: 18, color: "var(--color-ink-soft)", marginTop: 2 }}>
-                    {o.lines.map((l) => `${l.qtyLb} lbs ${l.feedName}`).join(" · ")}
+                    {o.lines.map((l) => (
+                      <div key={l.feedName}>
+                        <span style={{ whiteSpace: "nowrap" }}>
+                          {l.qtyLb} lbs {l.feedName}
+                        </span>
+                      </div>
+                    ))}
                   </div>
                   <div className="tnum" style={{ fontSize: 16, color: "var(--color-success)", marginTop: 2 }}>
                     done {o.doneMinAgo ?? 0} min ago · {money(orderCost(o))}

@@ -7,6 +7,7 @@ import {
   orderCost,
   money,
   isMissed,
+  boardStatus,
   perFeedAmounts
 } from '../lib/data'
 import {
@@ -132,7 +133,7 @@ export default function PhoneRemote() {
                       <span className="whitespace-nowrap">
                         {l.qtyLb} lbs {l.feedName} · {formatMoney(l.amount)}
                       </span>
-                      {i < order.lines.length - 1 ? ", " : ""}
+                      {i < order.lines.length - 1 ? " " : ""}
                     </span>
                   ))}
                 </p>
@@ -149,12 +150,17 @@ export default function PhoneRemote() {
                     {formatMoney(orderCost(order))}
                   </p>
                 )}
-                {order.delivery || isMissed(order) ? (
+                {order.delivery || isMissed(order) || boardStatus(order) === "weighing" ? (
                   <div className="flex gap-2 mb-3">
                     {order.delivery && (
                       <span className="tag tag-delivery">
                         <Truck className="w-3 h-3 mr-1" />
                         Delivery
+                      </span>
+                    )}
+                    {boardStatus(order) === "weighing" && (
+                      <span className="tag tag-waiting">
+                        On the scale
                       </span>
                     )}
                     {isMissed(order) && (
@@ -215,7 +221,7 @@ export default function PhoneRemote() {
                       <span className="whitespace-nowrap">
                         {l.qtyLb} lbs {l.feedName} · {formatMoney(l.amount)}
                       </span>
-                      {i < order.lines.length - 1 ? ", " : ""}
+                      {i < order.lines.length - 1 ? " " : ""}
                     </span>
                   ))}
                 </p>
@@ -258,7 +264,7 @@ export default function PhoneRemote() {
                   {perFeedAmounts(order).map((l, i) => (
                     <span key={l.feedName}>
                       <span className="whitespace-nowrap">{l.qtyLb} lbs {l.feedName} · {formatMoney(l.amount)}</span>
-                      {i < order.lines.length - 1 ? ", " : ""}
+                      {i < order.lines.length - 1 ? " " : ""}
                     </span>
                   ))}
                 </p>

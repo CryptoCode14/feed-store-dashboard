@@ -106,6 +106,23 @@ describe("Per-feed ring-up on the phone (DESIGN.md §26)", () => {
     expect(screen.getByText(/125 lbs Layer Pellets · \$51\.25/)).toBeInTheDocument();
     expect(screen.queryByText(/400 lbs/)).toBeNull();
     expect(screen.getByText("$133.45")).toBeInTheDocument();
+    // Pass 14 (§29): the per-feed separator was ", " — at the end of a
+    // wrapped line it read as stray punctuation ("$41.60,"). Each feed
+    // is its own nowrap span now, separated by a plain space.
+    expect(document.body.textContent).not.toContain("$41.60,");
+    expect(document.body.textContent).not.toContain("$40.60,");
+  });
+
+  it("tags the weighing order On the scale, not just waiting", () => {
+    // Pass 14 (§29): Customer 16 is weighing — a worker has the barrel
+    // on the scale. The card used to say only "waiting 6 min", the
+    // same as an untouched order.
+    render(
+      <StoreProvider>
+        <PhoneRemote />
+      </StoreProvider>
+    );
+    expect(screen.getByText("On the scale")).toBeInTheDocument();
   });
 
   it("single-feed card prints its amount once — the per-feed line is the total", () => {

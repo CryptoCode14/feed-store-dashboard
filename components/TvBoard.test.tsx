@@ -262,6 +262,37 @@ describe("TvBoard new-order flash", () => {
     expect(ticket!.textContent).toContain("125 lbs Layer Pellets");
     expect(ticket!.textContent).not.toContain("Total 400 lbs");
     expect(ticket!.textContent).not.toContain("400 lbs");
+    // Pass 14 (§29): one feed per line — the joined "·" string split a
+    // quantity from its feed name mid-phrase ("145 lbs" ended line 1,
+    // "Barley" started line 2). Each feed is its own element now, so
+    // the exact feed text resolves to one element each, and no "·"
+    // joins two feeds anywhere on the ticket.
+    expect(screen.getByText("130 lbs Cracked Corn")).toBeInTheDocument();
+    expect(screen.getByText("145 lbs Barley")).toBeInTheDocument();
+    expect(screen.getByText("125 lbs Layer Pellets")).toBeInTheDocument();
+    expect(ticket!.textContent).not.toContain("Cracked Corn · 145");
+    expect(ticket!.textContent).not.toContain("Barley · 125");
+  });
+
+  it("says ON THE SCALE for the weighing order, and counts it in the strip", () => {
+    // Pass 14 (§29): Customer 16 is weighing (status "weighing", 6
+    // min) — the board used to call it WAITING, the same word as an
+    // untouched incoming order, so the crew could not tell the barrel
+    // was already on the scale. "ON THE SCALE", not "AT": a rancher
+    // says the barrel is ON the scale.
+    render(
+      <StoreProvider>
+        <Probe>
+          <TvBoard />
+        </Probe>
+      </StoreProvider>
+    );
+    const ticket = screen.getByText("Customer 16").closest("article");
+    expect(ticket).not.toBeNull();
+    expect(ticket!.textContent).toContain("ON THE SCALE");
+    expect(ticket!.textContent).not.toContain("WAITING");
+    expect(screen.getAllByText(/ON THE SCALE/).length).toBe(2); // ticket + strip
+    expect(screen.getByText(/ON THE SCALE 1/)).toBeInTheDocument();
   });
 
   it("missed tickets sit in the oxblood wash plus a MISSED tag", () => {

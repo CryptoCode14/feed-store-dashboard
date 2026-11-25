@@ -5,7 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { Plus, Truck, Undo2, Trash2, X } from "lucide-react";
 import { useStore } from "../lib/store";
 import { playChime, stopChime, unlockChime } from "../lib/chime";
-import { Order, money, feedName, feedPrice, CUSTOMER_16_CAPTURE, isMissed } from "../lib/data";
+import { Order, money, feedName, feedPrice, CUSTOMER_16_CAPTURE, boardStatus } from "../lib/data";
 import VoiceEntry from "./VoiceEntry";
 import SettingsPanel from "./SettingsPanel";
 
@@ -267,14 +267,17 @@ export default function FrontApp() {
                     Slab) and its own dollars, because every feed is a
                     different price and pounds across feeds can never be
                     added up. Right: ring-up total dollars only.
-                    Pass 12 (§27): the per-feed block sat at the left
-                    edge, leaving ~450px of empty maroon between it and
-                    the ring-up — two islands in a wide slab. The block
-                    is now centered in its zone, so the banner reads as
-                    three zones (customer, weights, ring-up) with the
-                    space split as deliberate spacing, not a void. */}
-                <div style={{ display: "flex", alignItems: "center", gap: 32, marginTop: 4, flexWrap: "wrap" }}>
-                  <div data-testid="weigh-per-feed" style={{ flex: 1, minWidth: 240, display: "flex", flexDirection: "column", alignItems: "center" }}>
+                    Pass 14 (§29, supersedes the Pass 12 centering):
+                    centering the weights in their own flex:1 zone
+                    still left ~400px of dead maroon between the
+                    weights and the ring-up — one-sided dead space
+                    reads as a layout accident, and the total floats
+                    unowned. The weights and the ring-up are now one
+                    centered group with a fixed gap, so the leftover
+                    maroon is symmetric outer margin, not a void
+                    between two content blocks. */}
+                <div data-testid="weigh-row" style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 96, marginTop: 4, flexWrap: "wrap" }}>
+                  <div data-testid="weigh-per-feed" style={{ minWidth: 240, display: "flex", flexDirection: "column", alignItems: "center" }}>
                     <div style={{ fontSize: 13, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: "var(--color-brass-text)", marginBottom: 6 }}>Net weight — per feed</div>
                     {n.lines.map((line) => (
                       <div key={`${n.id}-${line.feedNumber}`} style={{ display: "flex", alignItems: "baseline", gap: 12, marginBottom: 2 }}>
@@ -460,13 +463,18 @@ export default function FrontApp() {
                 <div style={{ display: "flex", justifyContent: "space-between", gap: 16, paddingTop: formHasAnything ? 12 : 0 }}>
                   <div>
                     <div style={{ fontSize: 13, color: formHasAnything ? "var(--color-bone-dim)" : "var(--color-ink-soft)" }}>Amount to ring up</div>
-                    <div className="tnum" style={{ fontSize: 32, fontWeight: 700, color: allComplete ? "var(--color-brass-text)" : formHasAnything ? "var(--color-bone-dim)" : "var(--color-ink-soft)", lineHeight: 1.1, whiteSpace: "nowrap" }}>
-                      {/* Pass 8: the empty-state "—" rendered as a big brass
-                          dash — a stray mark, not a total. Empty state shows
-                          nothing (the hint below already says what to do);
-                          a half-filled form keeps a quiet bone-dim dash. */}
-                      {allComplete ? money(formTotalCost) : formHasAnything ? "—" : " "}
-                    </div>
+                    {/* Pass 14 (§29): the empty state rendered a blank
+                        32px value line — a ghost of a total that pushed
+                        the hint to the bottom of the panel, two islands
+                        in a quiet stone panel. Empty, there is no value
+                        line at all; the hint sits right under the label.
+                        The quiet bone-dim "—" survives only once a line
+                        is half-filled (Pass 8). */}
+                    {formHasAnything && (
+                      <div className="tnum" style={{ fontSize: 32, fontWeight: 700, color: allComplete ? "var(--color-brass-text)" : "var(--color-bone-dim)", lineHeight: 1.1, whiteSpace: "nowrap" }}>
+                        {allComplete ? money(formTotalCost) : "—"}
+                      </div>
+                    )}
                   </div>
                 </div>
                 {!allComplete && (
@@ -482,16 +490,25 @@ export default function FrontApp() {
                   "Board is clear. Nothing waiting to pull."
                 ) : (
                   boardTop.map((o) => {
-                    const word = o.status === "ready" ? "READY" : isMissed(o) ? "MISSED" : "WAITING";
-                    const wordColor = o.status === "ready" ? "var(--color-success)" : isMissed(o) ? "var(--color-maroon-dark)" : "var(--color-ink-soft)";
+                    // Pass 14 (§29): an order ON the scale is not
+                    // WAITING — same shared boardStatus as the TV.
+                    const s = boardStatus(o);
+                    const word = s === "ready" ? "READY" : s === "missed" ? "MISSED" : s === "weighing" ? "ON THE SCALE" : "WAITING";
+                    const wordColor = s === "ready" ? "var(--color-success)" : s === "missed" ? "var(--color-maroon-dark)" : s === "weighing" ? "var(--color-ink)" : "var(--color-ink-soft)";
                     return (
                       <div key={o.id} style={{ padding: "6px 0" }}>
                         <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
                           <strong>{o.customerName === `Customer ${o.customerNumber}` ? `Customer ${o.customerNumber}` : `${o.customerName} #${o.customerNumber}`}</strong>
                           <span className="font-label" style={{ fontSize: 13, fontWeight: 700, color: wordColor, whiteSpace: "nowrap" }}>{word}</span>
                         </div>
-                        {/* §26: per-feed pounds, never a summed total. */}
-                        <div>{o.lines.map((l) => `${feedName(l.feedNumber)} ${l.qtyLb} lbs`).join(", ")}</div>
+                        {/* §26: per-feed pounds, never a summed total.
+                            Pass 14 (§29): one feed per line, so a
+                            quantity never splits from its feed name. */}
+                        {o.lines.map((l) => (
+                          <div key={l.feedName}>
+                            <span style={{ whiteSpace: "nowrap" }}>{feedName(l.feedNumber)} {l.qtyLb} lbs</span>
+                          </div>
+                        ))}
                         <div style={{ color: "var(--color-ink-soft)", whiteSpace: "nowrap" }}>waiting {o.ageMin} min</div>
                       </div>
                     );
