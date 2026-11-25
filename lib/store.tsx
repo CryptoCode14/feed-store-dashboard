@@ -132,6 +132,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   // target up in the memo closure's `orders` can read a stale status and
   // record the wrong prior status for undo.
   const ordersRef = useRef<Order[]>(orders);
+  // Latest feeds, same class as ordersRef (Pass 54, §69): a
+  // receiveWeighResult captured before a price edit must price a
+  // foreign feed at the CURRENT list, not the list its closure was
+  // built with — the memo closure's `feeds` is stale until the next
+  // render, and the Pi layer can hold the handler across the edit.
+  const feedsRef = useRef<Store["feeds"]>(feeds);
   const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
@@ -373,10 +379,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       },
       cancelScheduled: (id) => setScheduled((prev) => prev.filter((x) => x.id !== id)),
       updateSettings: (patch) => setSettings((prev) => ({ ...prev, ...patch })),
-      updateFeedPrice: (feedNumber, pricePerLb) =>
-        setFeeds((prev) =>
-          prev.map((f) => (f.feedNumber === feedNumber ? { ...f, pricePerLb } : f))
-        ),
+      updateFeedPrice: (feedNumber, pricePerLb) => {
+        // Set the ref synchronously, like setStatus does for
+        // lastDoneRef: a receiveWeighResult in the same tick as the
+        // edit (before a re-render flushes the effect below) must
+        // still see the new price.
+        const next = feedsRef.current.map((f) =>
+          f.feedNumber === feedNumber ? { ...f, pricePerLb } : f
+        );
+        feedsRef.current = next;
+        setFeeds(next);
+      },
       /** Back/Pi sync layer calls this when a weigh result arrives.
        * MATCHING RULE (Pass 51, §66 — Westin's decision): the capture
        * is attached to the ORDER itself, as capturedLines, so TV,
@@ -438,9 +451,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         // Captured lines, priced at the order's own line price for
         // that feed (§37: a price edit never re-prices an existing
         // order or capture). A feed weighed that is not on the order
-        // has no order-time price, so it takes the current list price
-        // — the only honest source — and the notification still names
-        // exactly what was weighed.
+        // has no order-time price, so it takes the CURRENT list price
+        // — the live store feeds, not the static placeholder list
+        // (Pass 54, §69: feedPrice() reads PLACEHOLDER_FEEDS, so a
+        // capture arriving after a Settings edit baked the OLD price
+        // into capturedLines while the banner priced the same weigh
+        // at the new list — the ticket and the banner disagreed).
+        // A new weigh prices at the list current when it arrives;
+        // the baked price is then frozen, and the front reads it
+        // back through priceForCapturedLine, so no later edit can
+        // move it. The static feedPrice is only the last-resort
+        // fallback.
         const capturedLines =
           target && lines.length > 0
             ? lines.map((c) => ({
@@ -449,6 +470,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
                 qtyLb: c.netLb,
                 pricePerLb:
                   target.lines.find((l) => l.feedNumber === c.feedNumber)?.pricePerLb ??
+                  // Read the live list through feedsRef, not the memo
+                  // closure's `feeds`: a handler captured before the
+                  // edit would otherwise bake the pre-edit price
+                  // (same stale-closure class as ordersRef, §69).
+                  feedsRef.current.find((f) => f.feedNumber === c.feedNumber)?.pricePerLb ??
                   feedPrice(c.feedNumber),
               }))
             : undefined;
@@ -511,6 +537,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     ordersRef.current = orders;
   }, [orders]);
+
+  useEffect(() => {
+    feedsRef.current = feeds;
+  }, [feeds]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

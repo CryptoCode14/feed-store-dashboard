@@ -138,3 +138,33 @@ describe("Captured lines replace ordered lines on display (Pass 51, §66)", () =
     expect(ledger[1].amount).toBeCloseTo(28, 2);
   });
 });
+
+describe("Captured amounts never re-derive from the placeholder list (Pass 54, §69)", () => {
+  // displayLines / perFeedAmounts / orderCost / aggregateByFeed take
+  // no price input at all: they read the line's own pricePerLb. A
+  // captured order's display amount is therefore invariant under a
+  // stored-price edit by construction — but only if nothing in the
+  // chain consults the list. This test pins the chain: a captured
+  // price that DIFFERS from the placeholder list (Corn captured at
+  // $0.50 while the list says $0.32) must price at the captured
+  // $0.50 on every surface that reads through these functions.
+  it("perFeedAmounts, orderCost, and the ledger read the captured line's own price", () => {
+    const captured = base({
+      status: "weighing",
+      lines: [{ feedNumber: 7, feedName: "Cracked Corn", qtyLb: 200, pricePerLb: 0.32 }],
+      capturedLines: [{ feedNumber: 7, feedName: "Cracked Corn", qtyLb: 180, pricePerLb: 0.5 }],
+      netLb: 180,
+    });
+    expect(perFeedAmounts(captured)).toEqual([{ feedName: "Cracked Corn", qtyLb: 180, amount: 90 }]);
+    expect(orderCost(captured)).toBeCloseTo(90, 2);
+    const ledger = aggregateByFeed([captured]);
+    expect(ledger).toHaveLength(1);
+    expect(ledger[0].amount).toBeCloseTo(90, 2);
+    // And the ordered lines still price at their own $0.32 once the
+    // capture is gone — the list is never consulted either way.
+    const ordered = base({
+      lines: [{ feedNumber: 7, feedName: "Cracked Corn", qtyLb: 200, pricePerLb: 0.32 }],
+    });
+    expect(orderCost(ordered)).toBeCloseTo(64, 2);
+  });
+});

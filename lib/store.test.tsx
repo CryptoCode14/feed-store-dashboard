@@ -296,6 +296,63 @@ describe("receiveWeighResult: ordered lines survive, one order only", () => {
   });
 });
 
+describe("price freeze at attach (Pass 54, §69)", () => {
+  // A Settings edit prices NEW orders only (§37). The attach is
+  // where that rule is enforced for captures: the captured lines
+  // bake the price at weigh time, and the front reads the baked
+  // price back, so no later edit can move them (probe54-B caught
+  // the hole: a foreign feed baked the STATIC placeholder price
+  // while the banner priced it at the live list).
+  it("a price edit before the weigh still prices the ordered feed at the order's own price", () => {
+    const store = getStore();
+    act(() => store.updateFeedPrice(7, 0.5));
+    act(() =>
+      store.receiveWeighResult(17, [{ feedNumber: 7, fullWeightLb: 380, netLb: 180 }])
+    );
+    const after = getStore().orders.find((o) => o.id === "ord-17")!;
+    expect(after.capturedLines).toEqual([
+      { feedNumber: 7, feedName: "Cracked Corn", qtyLb: 180, pricePerLb: 0.32 },
+    ]);
+    expect(orderCost(after)).toBeCloseTo(57.6, 2);
+  });
+
+  it("a foreign feed in a mixed capture takes the LIVE list price at weigh time, not the static placeholder", () => {
+    const store = getStore();
+    act(() => store.updateFeedPrice(8, 0.5));
+    act(() =>
+      store.receiveWeighResult(17, [
+        { feedNumber: 7, fullWeightLb: 380, netLb: 180 },
+        { feedNumber: 8, fullWeightLb: 480, netLb: 100 },
+      ])
+    );
+    const after = getStore().orders.find((o) => o.id === "ord-17")!;
+    expect(after.capturedLines).toEqual([
+      { feedNumber: 7, feedName: "Cracked Corn", qtyLb: 180, pricePerLb: 0.32 },
+      { feedNumber: 8, feedName: "Barley", qtyLb: 100, pricePerLb: 0.5 },
+    ]);
+    // 180 × 0.32 + 100 × 0.50 = $107.60 — the weigh arrived after
+    // the edit, so the foreign feed prices at the then-current list,
+    // and the baked price is what every surface reads from here on.
+    expect(orderCost(after)).toBeCloseTo(107.6, 2);
+  });
+
+  it("without an edit, the foreign feed takes the placeholder list price", () => {
+    const store = getStore();
+    act(() =>
+      store.receiveWeighResult(17, [
+        { feedNumber: 7, fullWeightLb: 380, netLb: 180 },
+        { feedNumber: 8, fullWeightLb: 480, netLb: 100 },
+      ])
+    );
+    const after = getStore().orders.find((o) => o.id === "ord-17")!;
+    expect(after.capturedLines).toEqual([
+      { feedNumber: 7, feedName: "Cracked Corn", qtyLb: 180, pricePerLb: 0.32 },
+      { feedNumber: 8, feedName: "Barley", qtyLb: 100, pricePerLb: 0.28 },
+    ]);
+    expect(orderCost(after)).toBeCloseTo(85.6, 2);
+  });
+});
+
 describe("store undo + lastDone persistence", () => {
   it("undo after done-from-weighing restores weighing status", () => {
     const store = getStore();

@@ -364,3 +364,96 @@ test("footers carry the site address and the copyright line (Pass 50, §65.7)", 
   await expect(page.getByText("551 W 5th St, Delta, CO")).toBeVisible();
   await expect(page.getByText(/Developed by Kropf Technologies/)).toBeVisible();
 });
+
+test("a Settings price edit does not move a captured Done total (Pass 54, §69)", async ({ page }) => {
+  // Garcia ordered 200 lbs Cracked Corn ($64.00 @ $0.32); the back
+  // weighed 180 lbs ($57.60). The Corn price is edited in the real
+  // Settings UI ($0.32 -> $0.50), Garcia is marked done on the phone,
+  // and the Done total must still read $144.90 (87.30 + 57.60) on the
+  // TV and on phone Past — never $177.30 (87.30 + 90.00). The freeze
+  // was last proven for the front surfaces in Pass 37, before the
+  // Pass 51 captured-lines switch; this test drives the whole chain
+  // through the real UI after the switch. Customer numbers only,
+  // feeds only from the placeholder list.
+  const seed = JSON.stringify({
+    orders: [
+      { id: "ord-17", customerNumber: 17, customerName: "A. Garcia",
+        lines: [{ feedNumber: 7, feedName: "Cracked Corn", qtyLb: 200, pricePerLb: 0.32 }],
+        capturedLines: [{ feedNumber: 7, feedName: "Cracked Corn", qtyLb: 180, pricePerLb: 0.32 }],
+        status: "weighing", delivery: true, scheduled: false, ageMin: 22, acknowledged: false,
+        tareLb: 200, fullWeightLb: 380, netLb: 180 },
+      { id: "ord-18", customerNumber: 18, customerName: "R. Thompson",
+        lines: [{ feedNumber: 10, feedName: "Sweet Feed", qtyLb: 150, pricePerLb: 0.36 }],
+        status: "incoming", delivery: false, scheduled: false, ageMin: 3, acknowledged: false },
+      { id: "ord-21", customerNumber: 21, customerName: "L. Chen",
+        lines: [{ feedNumber: 8, feedName: "Barley", qtyLb: 110, pricePerLb: 0.28 }],
+        status: "incoming", delivery: false, scheduled: false, ageMin: 14, acknowledged: false },
+      { id: "ord-14", customerNumber: 14, customerName: "D. Miller",
+        lines: [{ feedNumber: 8, feedName: "Barley", qtyLb: 180, pricePerLb: 0.28 }],
+        status: "done", delivery: false, scheduled: false, ageMin: 58, doneMinAgo: 12, acknowledged: true, netLb: 180 },
+      { id: "ord-15", customerNumber: 15, customerName: "K. Brooks",
+        lines: [{ feedNumber: 9, feedName: "Layer Pellets", qtyLb: 90, pricePerLb: 0.41 }],
+        status: "done", delivery: true, scheduled: false, ageMin: 74, doneMinAgo: 25, acknowledged: true, netLb: 90 },
+    ],
+    scheduled: [],
+    feeds: [
+      { feedNumber: 7, feedName: "Cracked Corn", pricePerLb: 0.32 },
+      { feedNumber: 8, feedName: "Barley", pricePerLb: 0.28 },
+      { feedNumber: 9, feedName: "Layer Pellets", pricePerLb: 0.41 },
+      { feedNumber: 10, feedName: "Sweet Feed", pricePerLb: 0.36 },
+      { feedNumber: 11, feedName: "Alfalfa Pellets", pricePerLb: 0.3 },
+    ],
+    lastDone: null,
+    lastDoneStatus: null,
+    notifications: [
+      { id: "n-garcia", customerNumber: 17,
+        lines: [{ feedNumber: 7, fullWeightLb: 380, netLb: 180 }],
+        receivedAt: Date.now() },
+    ],
+    lastWeighInsReadAt: 0,
+  });
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await page.addInitScript((s) => localStorage.setItem("feedstore-v2-state-v1", s), seed);
+  await page.goto("/?role=front&section=settings");
+  const cornInput = page.getByLabel("Price per lb for Feed 7 Cracked Corn");
+  await expect(cornInput).toHaveValue("0.32");
+  await cornInput.fill("0.50");
+  await cornInput.press("Tab");
+  await expect(cornInput).toHaveValue("0.50");
+  // Confirm the edit persisted before the other tabs read it.
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const s = JSON.parse(localStorage.getItem("feedstore-v2-state-v1")!);
+        return s.feeds.find((f: { feedNumber: number }) => f.feedNumber === 7).pricePerLb;
+      })
+    )
+    .toBe(0.5);
+  // Mark Garcia done on the phone (same context, shared localStorage).
+  const phonePage = await page.context().newPage();
+  await phonePage.setViewportSize({ width: 390, height: 844 });
+  await phonePage.goto("/?role=phone");
+  await expect(phonePage.getByText("180 lbs Cracked Corn")).toBeVisible();
+  await expect(phonePage.getByText("$57.60")).toBeVisible();
+  await phonePage.locator("article", { hasText: "A. Garcia" }).getByRole("button", { name: "Mark done" }).click();
+  // The per-card "Marked done" block unmounts with the card when it
+  // leaves the waiting list; the undo banner at the top is the
+  // confirmation that stays: "Undo: A. Garcia #17 marked done by
+  // mistake?"
+  await expect(phonePage.getByText(/marked done by mistake/)).toBeVisible();
+  // TV Done column: 3 done · $144.90, ledger Cracked Corn $57.60.
+  const tvPage = await page.context().newPage();
+  await tvPage.setViewportSize({ width: 1920, height: 1080 });
+  await tvPage.goto("/?role=tv");
+  await expect(tvPage.getByText("3 done · $144.90 rung up")).toBeVisible();
+  // Both $57.60s: the Done entry ("done 0 min ago · $57.60") and the
+  // per-feed ledger ("180 lbs · $57.60") — a bare getByText("$57.60")
+  // is a strict-mode violation (2 elements), so assert each in full.
+  await expect(tvPage.getByText("done 0 min ago · $57.60")).toBeVisible();
+  await expect(tvPage.getByText("180 lbs · $57.60")).toBeVisible();
+  await expect(tvPage.getByText("$90.00")).toHaveCount(0);
+  // Phone Past agrees.
+  await phonePage.getByRole("button", { name: /Past orders/ }).click();
+  await expect(phonePage.getByText("3 done · $144.90 rung up")).toBeVisible();
+  await expect(phonePage.getByText("$90.00")).toHaveCount(0);
+});

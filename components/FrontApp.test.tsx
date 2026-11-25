@@ -1530,3 +1530,83 @@ describe("Pass 53 (§68): combined-seed strip — re-weigh plus other customers 
     expect(screen.getAllByTestId("weighed-card-21")).toHaveLength(1);
   });
 });
+
+describe("Pass 54 (§69): a price edit never re-prices a captured foreign feed — banner, strip, and card read the baked captured price", () => {
+  it("mixed capture (ordered Corn + foreign Barley), then a Barley edit: front stays $85.60, never $107.60", () => {
+    // The probe54-B case, locked in unit tests. Garcia ordered Corn
+    // only; the capture adds 100 lbs Barley the order never had.
+    // The Barley price baked into capturedLines is the list price at
+    // weigh time ($0.28 → $28.00). Editing Barley to $0.50 must not
+    // move it: before the fix the banner, strip, and card all priced
+    // the foreign feed at the LIVE list, so the strip read $107.60
+    // while the phone still said $85.60 — a $22.00 overcharge on the
+    // ring-up surface. The Corn line keeps its short annotation.
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <StoreProvider>
+        <Probe>{children}</Probe>
+      </StoreProvider>
+    );
+    render(<FrontApp />, { wrapper });
+    act(() =>
+      captured!.receiveWeighResult(17, [
+        { feedNumber: 7, fullWeightLb: 380, netLb: 180 },
+        { feedNumber: 8, fullWeightLb: 480, netLb: 100 },
+      ])
+    );
+    const banner = document.querySelector(".weigh-arrive") as HTMLElement;
+    expect(within(banner).getByText("$57.60")).toBeInTheDocument();
+    expect(within(banner).getByText("$28.00")).toBeInTheDocument();
+    expect(within(banner).getByText("$85.60")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
+    const priceInput = screen.getByLabelText("Price per lb for Feed 8 Barley");
+    fireEvent.change(priceInput, { target: { value: "0.50" } });
+    fireEvent.blur(priceInput);
+    fireEvent.click(screen.getByRole("button", { name: /New order/i }));
+    expect(within(banner).getByText("$28.00")).toBeInTheDocument();
+    expect(within(banner).getByText("$85.60")).toBeInTheDocument();
+    expect(within(banner).queryByText("$50.00")).toBeNull();
+    expect(within(banner).queryByText("$107.60")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Weigh-ins/ }));
+    // The two $85.60s on the tab: strip "To ring up" + card ring-up row.
+    expect(screen.getAllByText("$85.60")).toHaveLength(2);
+    expect(screen.queryByText("$107.60")).toBeNull();
+    expect(screen.queryByText("$50.00")).toBeNull();
+    const card = screen.getByTestId("weighed-card-17");
+    expect(within(card).getByText("$28.00")).toBeInTheDocument();
+    expect(within(card).getByText(/ordered 200 lbs/)).toBeInTheDocument();
+    expect(within(card).getByText(/short 20 lbs/)).toBeInTheDocument();
+  });
+
+  it("captured Garcia stays $57.60 on the front after a Corn edit, even once marked done", () => {
+    // The captured Done-total invariant at the front level: the
+    // weigh-in record is the notification, and the strip sums the
+    // latest event per customer through the same baked-price lookup.
+    // A Corn edit to $0.50 must move nothing — no $90.00 anywhere.
+    // (The TV Done total itself is locked by the Pass 54 e2e test,
+    // which drives the real Settings UI and the phone's Mark done.)
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <StoreProvider>
+        <Probe>{children}</Probe>
+      </StoreProvider>
+    );
+    render(<FrontApp />, { wrapper });
+    act(() =>
+      captured!.receiveWeighResult(17, [{ feedNumber: 7, fullWeightLb: 380, netLb: 180 }])
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
+    const priceInput = screen.getByLabelText("Price per lb for Feed 7 Cracked Corn");
+    fireEvent.change(priceInput, { target: { value: "0.50" } });
+    fireEvent.blur(priceInput);
+    fireEvent.click(screen.getByRole("button", { name: /New order/i }));
+    const banner = document.querySelector(".weigh-arrive") as HTMLElement;
+    expect(within(banner).getByText("$57.60")).toBeInTheDocument();
+    expect(within(banner).queryByText("$90.00")).toBeNull();
+    act(() => captured!.setStatus("ord-17", "done"));
+    fireEvent.click(screen.getByRole("button", { name: /Weigh-ins/ }));
+    // Strip + card line: the notification is the record, and it
+    // survives the order being done.
+    expect(screen.getAllByText("$57.60")).toHaveLength(2);
+    expect(screen.queryByText("$90.00")).toBeNull();
+    expect(screen.queryByText("$64.00")).toBeNull();
+  });
+});
