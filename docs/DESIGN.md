@@ -1436,3 +1436,5 @@ Three sub-probes, all measurement, no visibilitychange re-read implemented.
 ### 55.6 Environment fix (not product code): the Python gate broke
 
 - `python3 -m unittest discover -s tests` failed 24/29: all 5 TestAmbiguousFlow errors were `ImportError: cannot import name 'Update' from 'telegram'` — `python-telegram-bot==22.8` (telegram/requirements.txt) is installed nowhere on this machine now, and system pip is PEP 668 externally-managed, so the fix was a repo venv: `python3 -m venv .venv` + `.venv/bin/pip install python-telegram-bot==22.8`, and `.venv/` added to .gitignore. Python gate is 29/29 again via `.venv/bin/python`. Next pass: run the Python gate from the venv, not system python.
+
+- PUSHED TO MAIN: save point at this pass. dashboard-v2 `fe632b1` ("Pass 40"), merged to main as `f239e2f` ("Merge dashboard-v2 into main (save point, Pass 40)"), pushed 2026-11-25 ~12:45 UTC via gh HTTPS as CryptoCode14. Verified on origin: main `f239e2f`, dashboard-v2 `fe632b1`. Work continues on dashboard-v2; push again at the next green checkpoint.
