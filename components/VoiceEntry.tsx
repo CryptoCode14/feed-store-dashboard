@@ -234,7 +234,7 @@ export default function VoiceEntry({
           <>
             <VolumeX size={18} strokeWidth={2} color="var(--color-warning)" />
             <span className="text-[14px] px-3 py-1.5 rounded-md" style={{ color: "var(--color-warning-text)", background: "var(--color-white)" }}>
-              Voice listening is not connected yet. The Pi voice service is not set up. Type the order below and it works the same way.
+              Voice listening is not connected yet. Type the order below and it works the same way.
             </span>
           </>
         )}
