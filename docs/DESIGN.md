@@ -3392,3 +3392,7 @@ Three classes, all the probe's fault, all fixed in the re-run probe before any r
 - Banner priority for re-weighs (§68.6): a re-weigh that is not among the two newest arrivals gets no banner — the Weigh-ins tab/badge carries it. Design call for Westin, not a bug fix.
 - Known limitation, NOT fixed (out of scope — needs the live Pi-to-front sync, §47): a bot capture still creates no front order. The delivery flag survives inside the bot's own world (reply + SQLite + /board); the front only learns of a delivery when the order is entered there.
 - Flake watch carried forward: `e2e/tv69.spec.ts:151` passed in both full runs this pass (45/45 twice) after flaking once in Pass 74 with no captured detail. Two clean runs do not prove it dead — the next pass still watches it, and if it flakes again the full error detail gets captured BEFORE `test-results/` is touched.
+
+### 90.7 Push record
+
+- Work commit `c49d30e` merged dashboard-v2 INTO main as `90b4a0b`, pushed to origin 2026-11-25 ~20:10 UTC. Verified on origin: main `90b4a0b`; dashboard-v2 is this record commit.
