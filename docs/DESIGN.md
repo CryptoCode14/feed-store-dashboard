@@ -3684,4 +3684,4 @@ Fresh Chromium context per screen (fresh seed, no localStorage overwrite, no §8
 
 ### 94.7 Push record
 
-- Work commit `TBD` merged dashboard-v2 INTO main as `TBD`, pushed to origin 2026-11-25 ~21:10 UTC. Verified on origin: main `TBD`; dashboard-v2 is this record commit.
+- Work commit `646f91f` merged dashboard-v2 INTO main as `83f09ce`, pushed to origin 2026-11-25 ~21:10 UTC. Verified on origin: main `83f09ce`; dashboard-v2 is this record commit.
