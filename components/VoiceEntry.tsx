@@ -184,8 +184,14 @@ export default function VoiceEntry({
         // override above) is read as an order. This keeps the locked
         // weigh fragment flow ("customer 42" -> "feed 7" -> "tare",
         // e2e/weigh65.spec.ts) working exactly as probed.
+        // Pass 93 (§107): the first question for "customer 42" is now
+        // "Which feed?", not the weigh question — feed is the next
+        // missing fact on both paths, so it is asked first and the
+        // weigh question follows once the feed is known. The flow
+        // below is unchanged: feed known + action unknown still asks
+        // "Tare or full weight?" until a weigh word arrives.
         if (parsed.customerNumber === undefined) parsed.question = "Which customer?";
-        else if (parsed.action === "full" && parsed.feedNumber === undefined) parsed.question = "Which feed?";
+        else if (parsed.feedNumber === undefined) parsed.question = "Which feed?";
         else if (parsed.action === undefined) parsed.question = "Tare or full weight?";
         else delete parsed.question;
         // Pass 92 (§106): the "pellets" word raises a FEED question, not
@@ -294,7 +300,10 @@ export default function VoiceEntry({
     else resolved.customerNumber = parseInt(choice, 10);
     delete resolved.ambiguousField;
     if (resolved.customerNumber === undefined) resolved.question = "Which customer?";
-    else if (resolved.action === "full" && resolved.feedNumber === undefined) resolved.question = "Which feed?";
+    // Pass 93 (§107): feed before action, same as the parser — a
+    // resolved number that still leaves the feed missing asks "Which
+    // feed?" instead of assuming weigh intent.
+    else if (resolved.feedNumber === undefined) resolved.question = "Which feed?";
     else if (resolved.action === undefined) resolved.question = "Tare or full weight?";
     else delete resolved.question;
     // Pass 92 (§106): the resolved parse may still carry the pellets

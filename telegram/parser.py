@@ -163,7 +163,13 @@ def parse_command(raw: str) -> dict:
         )
         if lead:
             out["customer_number"] = _words_to_number(lead.group(1))
-            out["feed_number"] = int(lead.group(2))
+            # Pass 93 (§107): "16 400 pounds" — the second number is the
+            # quantity, not a feed. Take it as the feed only when it is
+            # not immediately followed by a pounds/lb unit; the quantity
+            # regex below still reads it as the quantity. "16 7 capture"
+            # is unaffected (7 is not followed by a unit).
+            if not re.match(r"\s*(?:pounds?|lbs?)\b", text[lead.end():]):
+                out["feed_number"] = int(lead.group(2))
             if not lead.group(1).isdigit():
                 lead_cust_word = lead.group(1)
 
@@ -246,6 +252,15 @@ def parse_command(raw: str) -> dict:
             out["ambiguous_options"] = [NUMBER_WORDS[bare_pair[0]], NUMBER_WORDS[bare_pair[1]]]
 
     # The one short question when something is missing
+    # Pass 93 (§107): feed is asked BEFORE action. "customer 16 400
+    # pounds" — customer known, feed missing, action unknown — used to
+    # ask "Tare or full weight?", assuming weigh intent for a sentence
+    # that is genuinely ambiguous between an order and a weigh capture.
+    # Feed is the next missing fact on BOTH paths (an order needs its
+    # feed; a capture needs its feed too), so "Which feed?" asks the
+    # next fact in order and the action question still follows once the
+    # feed is known. A tare with no feed now asks too — before, it
+    # asked nothing and would have approved with no feed line.
     if out["customer_number"] is None:
         out["question"] = "Which customer?"
     # "pellets" with a known customer asks WHICH pellets, not the generic
@@ -255,7 +270,7 @@ def parse_command(raw: str) -> dict:
     # A missing customer still asks first — the candidates ride along.
     elif out["feed_number"] is None and pellets_word:
         out["question"] = PELLETS_QUESTION
-    elif out["action"] == "full" and out["feed_number"] is None:
+    elif out["feed_number"] is None:
         out["question"] = "Which feed?"
     elif out["action"] is None:
         out["question"] = "Tare or full weight?"

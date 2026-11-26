@@ -270,6 +270,11 @@ class TestHandleVoiceFailures(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("sixteen or sixty" in r for r in replies))
         replies, ctx = await self._voice_transcript("sixty", ctx=ctx)
         self.assertFalse(any("sixteen or sixty" in r for r in replies))
+        # Pass 93 (§107): resolving the customer asks "Which feed?"
+        # first (feed before action); the action question follows once
+        # the feed is named.
+        self.assertTrue(any("Which feed?" in r for r in replies))
+        replies, ctx = await self._voice_transcript("feed 7", ctx=ctx)
         self.assertTrue(any("Tare or full weight?" in r for r in replies))
         self.assertEqual(self._db_counts(), (0, 0))
 

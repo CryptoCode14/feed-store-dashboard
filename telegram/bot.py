@@ -464,12 +464,20 @@ async def run_parse_flow(update: Update, context: ContextTypes.DEFAULT_TYPE, tex
 
     # 3. Still missing something? Ask the one short question and remember
     #    the partial order for the reply.
+    #    Pass 93 (§107): feed is asked BEFORE action, same as the parsers
+    #    — "customer 16 400 pounds" asks "Which feed?" instead of
+    #    assuming weigh intent. The old "action == full" guard on the feed
+    #    question is gone: a missing feed asks first whatever the action
+    #    is (a tare with no feed used to sail through to completion with
+    #    no feed line). The action question still follows once the feed
+    #    is known. The "feed is None" check in the full-weight branch
+    #    below is now unreachable defence, left in place.
     if customer is None:
         user_data["pending"] = pending
         user_data["awaiting"] = "customer"
         await update.message.reply_text("Which customer?")
         return
-    if action == "full" and feed is None:
+    if feed is None:
         user_data["pending"] = pending
         user_data["awaiting"] = "feed"
         await update.message.reply_text("Which feed?")

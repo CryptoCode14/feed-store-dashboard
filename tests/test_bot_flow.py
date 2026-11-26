@@ -90,8 +90,12 @@ class TestBotParseFlow(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("sixteen or sixty" in r for r in replies))
         # The word answer, not just the digits: a voice transcript says
         # "sixty", and the bot must take it as 60 and move on.
+        # Pass 93 (§107): resolving the customer now asks "Which feed?"
+        # (feed before action), then the feed, then the action question.
         replies = await self._send(ctx, "sixty")
         self.assertFalse(any("sixteen or sixty" in r for r in replies))
+        self.assertTrue(any("Which feed?" in r for r in replies))
+        replies = await self._send(ctx, "feed 7")
         self.assertTrue(any("Tare or full weight?" in r for r in replies))
         replies = await self._send(ctx, "tare")
         self.assertTrue(any("Tare saved for Customer 60" in r for r in replies))
@@ -101,6 +105,9 @@ class TestBotParseFlow(unittest.IsolatedAsyncioTestCase):
         await self._send(ctx, "customer sixteen")
         replies = await self._send(ctx, "sixteen")
         self.assertFalse(any("sixteen or sixty" in r for r in replies))
+        # Pass 93 (§107): feed is asked before action.
+        self.assertTrue(any("Which feed?" in r for r in replies))
+        replies = await self._send(ctx, "feed 7")
         self.assertTrue(any("Tare or full weight?" in r for r in replies))
         replies = await self._send(ctx, "tare")
         self.assertTrue(any("Tare saved for Customer 16" in r for r in replies))
@@ -109,6 +116,9 @@ class TestBotParseFlow(unittest.IsolatedAsyncioTestCase):
         ctx = _FakeContext()
         await self._send(ctx, "customer sixteen")
         replies = await self._send(ctx, "60")
+        # Pass 93 (§107): feed is asked before action.
+        self.assertTrue(any("Which feed?" in r for r in replies))
+        replies = await self._send(ctx, "feed 7")
         self.assertTrue(any("Tare or full weight?" in r for r in replies))
         replies = await self._send(ctx, "tare")
         self.assertTrue(any("Tare saved for Customer 60" in r for r in replies))
@@ -200,6 +210,38 @@ class TestBotParseFlow(unittest.IsolatedAsyncioTestCase):
         replies = await self._send(ctx, "customer 16 feed 8 capture")
         self.assertTrue(any("Feed 8" in r for r in replies))
         self.assertTrue(any("Net 130 lb" in r for r in replies))
+
+    # --- Pass 93 (§107): feed asked before action ---
+
+    async def test_customer_pounds_asks_feed_first_then_action_then_tare(self):
+        # "customer 16 400 pounds" is genuinely ambiguous (order or
+        # weigh) — it asks "Which feed?", not "Tare or full weight?".
+        # The action question follows once the feed is known.
+        ctx = _FakeContext()
+        replies = await self._send(ctx, "customer 16 400 pounds")
+        self.assertTrue(any("Which feed?" in r for r in replies))
+        self.assertFalse(any("Tare or full weight?" in r for r in replies))
+        self.assertEqual(ctx.user_data.get("awaiting"), "feed")
+        replies = await self._send(ctx, "feed 7")
+        self.assertTrue(any("Tare or full weight?" in r for r in replies))
+        self.assertEqual(ctx.user_data.get("awaiting"), "action")
+        replies = await self._send(ctx, "tare")
+        self.assertTrue(any("Tare saved for Customer 16" in r for r in replies))
+        self.assertNotIn("pending", ctx.user_data)
+
+    async def test_tare_word_before_feed_reasks_feed_not_save(self):
+        # A tare word with no feed must not save a feed-less tare: the
+        # word is kept in pending, the feed is asked, and the tare
+        # completes once the feed arrives.
+        ctx = _FakeContext()
+        replies = await self._send(ctx, "customer 16")
+        self.assertTrue(any("Which feed?" in r for r in replies))
+        replies = await self._send(ctx, "tare")
+        self.assertTrue(any("Which feed?" in r for r in replies))
+        self.assertFalse(any("Tare saved" in r for r in replies))
+        replies = await self._send(ctx, "feed 7")
+        self.assertTrue(any("Tare saved for Customer 16" in r for r in replies))
+        self.assertNotIn("pending", ctx.user_data)
 
     # --- Missing action ---
 

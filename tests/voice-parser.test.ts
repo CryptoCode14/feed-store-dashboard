@@ -261,13 +261,54 @@ describe("parseVoiceText", () => {
 
   it("'feed' with no number and a zero-match word do not resolve either", () => {
     // "feed" is the numeric keyword and matches every feed; "mash"
-    // matches none. Both stay unresolved, questions exactly as before.
+    // matches none. Both stay unresolved. Pass 93 (§107): the
+    // zero-match word now asks "Which feed?" — feed is asked before
+    // action — instead of the old "Tare or full weight?".
     const bare = parseVoiceText("customer 16 feed capture");
     assert.equal(bare.feedNumber, undefined);
     assert.equal(bare.question, "Which feed?");
     const zero = parseVoiceText("customer 16 mash 200 pounds");
     assert.equal(zero.feedNumber, undefined);
-    assert.equal(zero.question, "Tare or full weight?");
+    assert.equal(zero.question, "Which feed?");
+  });
+
+  // Pass 93 (§107): feed is asked BEFORE action — "customer 16 400
+  // pounds" asks "Which feed?" instead of assuming weigh intent, and
+  // the action question still follows once the feed is known.
+  it("asks which feed before tare-or-full when the feed is missing", () => {
+    for (const text of [
+      "customer 16 400 pounds",
+      "customer 16 order 400 pounds",
+      "customer 16",
+      "customer 16 mash 200 pounds",
+    ]) {
+      const p = parseVoiceText(text);
+      assert.equal(p.feedNumber, undefined);
+      assert.equal(p.question, "Which feed?");
+    }
+    // A tare with no feed asks too — before, it asked nothing and
+    // would have approved with no feed line.
+    assert.equal(parseVoiceText("customer 16 tare").question, "Which feed?");
+    // Once the feed is known the action question still follows.
+    assert.equal(parseVoiceText("customer 16 feed 7").question, "Tare or full weight?");
+    // Complete weigh sentences still ask nothing.
+    assert.equal(parseVoiceText("16 7 capture").question, undefined);
+    assert.equal(parseVoiceText("customer 42 feed 7 tare").question, undefined);
+  });
+
+  it("a bare lead followed by pounds is a quantity, not a feed", () => {
+    // "16 400 pounds": the second number is the quantity — before, the
+    // bare lead took 400 as the feed and approved a phantom Feed 400
+    // with no question at all.
+    const p = parseVoiceText("16 400 pounds");
+    assert.equal(p.customerNumber, 16);
+    assert.equal(p.feedNumber, undefined);
+    assert.equal(p.quantityLb, 400);
+    assert.equal(p.question, "Which feed?");
+    // "16 7 capture" still reads the second number as the feed.
+    const capture = parseVoiceText("16 7 capture");
+    assert.equal(capture.feedNumber, 7);
+    assert.equal(capture.question, undefined);
   });
 });
 
