@@ -14,6 +14,10 @@
 //  - delivery: "delivery" / "it's a delivery" / "deliver it" / "for delivery"
 //  - quantity: "<n> pounds" / "<n> lb" / "<n> lbs"
 //  - number words: sixteen, sixty, etc. (ambiguous pairs flagged, never guessed)
+//  - feed name: "cracked corn" / "barley" / "layer pellets" / "sweet feed" /
+//    "alfalfa pellets" (Pass 90, §104 — the placeholder names themselves)
+
+import { PLACEHOLDER_FEEDS } from "./data.ts";
 
 export interface ParsedOrder {
   customerNumber?: number;
@@ -114,9 +118,31 @@ export function parseVoiceText(raw: string): ParsedOrder {
   // instead of silently dropping the word. Longest-first alternation +
   // a word boundary: "seventy" must not match as "seven" (same for
   // eighty/ninety, seventeen/eighteen/nineteen).
+  // Feed NAMES resolve before the numeric feed regex (Pass 90, §104).
+  // The regex alone turns "customer 16 sweet feed 200 pounds" into
+  // feedNumber 200, because "feed 200" reads as a feed reference inside
+  // the name "sweet feed". Names are tried longest-first with word
+  // boundaries, so a name match wins on contradiction too: "customer 16
+  // feed 8 cracked corn" resolves to feed 7, the named feed, not the
+  // stated number. A name match also skips the ambiguous-word flag from
+  // the number regex, so "feed sixteen cracked corn" cannot flag a feed
+  // the name already settled.
+  let nameMatched = false;
+  const feedNames = [...PLACEHOLDER_FEEDS].sort((a, b) => b.feedName.length - a.feedName.length);
+  for (const candidate of feedNames) {
+    const escaped = candidate.feedName
+      .toLowerCase()
+      .replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (new RegExp(`\\b${escaped}\\b`).test(text)) {
+      out.feedNumber = candidate.feedNumber;
+      nameMatched = true;
+      break;
+    }
+  }
+
   const feed = text.match(/(?:feed|product)(?:\s+(?:number|code))?\s+(\d+|seventy|eighty|ninety|seventeen|eighteen|nineteen|sixteen|fifteen|fourteen|thirteen|twelve|eleven|twenty|thirty|forty|fifty|sixty|hundred|seven|eight|nine|ten)\b/);
-  const feedWord = feed?.[1];
-  if (feed) out.feedNumber = wordsToNumber(feed[1]);
+  const feedWord = nameMatched ? undefined : feed?.[1];
+  if (feed && !nameMatched) out.feedNumber = wordsToNumber(feed[1]);
 
   // quantity: "400 pounds" / "400 lb"
   const qty = text.match(/(\d+)\s*(?:pounds?|lbs?)\b/);

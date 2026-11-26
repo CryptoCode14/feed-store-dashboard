@@ -10,9 +10,21 @@ Terminology sheet rules:
 - delivery: "delivery" / "it's a delivery" / "deliver it" / "for delivery"
 - quantity: "<n> pounds" / "<n> lb"
 - number words: sixteen, sixty, etc. Ambiguous pairs are flagged, never guessed.
+- feed name: "cracked corn" / "barley" / "layer pellets" / "sweet feed" /
+  "alfalfa pellets" (Pass 90, §104 — the placeholder names themselves)
 """
 
 import re
+
+# Feed placeholders: mirrors lib/data.ts PLACEHOLDER_FEEDS exactly
+# (feed_number, lowercase name). Same names, same numbers, same order rule.
+PLACEHOLDER_FEEDS = [
+    (7, "cracked corn"),
+    (8, "barley"),
+    (9, "layer pellets"),
+    (10, "sweet feed"),
+    (11, "alfalfa pellets"),
+]
 
 NUMBER_WORDS = {
     "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
@@ -121,6 +133,24 @@ def parse_command(raw: str) -> dict:
             if not lead.group(1).isdigit():
                 lead_cust_word = lead.group(1)
 
+    # Feed NAMES resolve before the numeric feed regex (Pass 90, §104),
+    # mirroring lib/voice.ts. The regex alone turns "customer 16 sweet
+    # feed 200 pounds" into feed_number 200, because "feed 200" reads as
+    # a feed reference inside the name "sweet feed". Names are tried
+    # longest-first with word boundaries, so a name match wins on
+    # contradiction too: "customer 16 feed 8 cracked corn" resolves to
+    # feed 7, the named feed. A name match also skips the ambiguous-word
+    # flag from the number regex, so "feed sixteen cracked corn" cannot
+    # flag a feed the name already settled.
+    name_matched = False
+    for feed_number, feed_name in sorted(
+        PLACEHOLDER_FEEDS, key=lambda item: len(item[1]), reverse=True
+    ):
+        if re.search(rf"\b{re.escape(feed_name)}\b", text):
+            out["feed_number"] = feed_number
+            name_matched = True
+            break
+
     feed = re.search(
         # All number words, not just seven..eleven: a feed word outside
         # the known list must still parse (and flag if ambiguous) instead
@@ -130,8 +160,8 @@ def parse_command(raw: str) -> dict:
         r"(?:feed|product)(?:\s+(?:number|code))?\s+(\d+|seventy|eighty|ninety|seventeen|eighteen|nineteen|sixteen|fifteen|fourteen|thirteen|twelve|eleven|twenty|thirty|forty|fifty|sixty|hundred|seven|eight|nine|ten)\b",
         text,
     )
-    feed_word = feed.group(1) if feed else None
-    if feed:
+    feed_word = feed.group(1) if feed and not name_matched else None
+    if feed and not name_matched:
         out["feed_number"] = _words_to_number(feed.group(1))
 
     qty = re.search(r"(\d+)\s*(?:pounds?|lbs?)\b", text)
