@@ -137,7 +137,14 @@ export function parseVoiceText(raw: string): ParsedOrder {
     const lead = text.match(/^(\d+|seventy|eighty|ninety|seventeen|eighteen|nineteen|sixteen|fifteen|fourteen|thirteen|twelve|eleven|twenty|thirty|forty|fifty|sixty|ten|nine|eight|seven|six|five|four|three|two|one)\s+(\d+)/);
     if (lead) {
       out.customerNumber = wordsToNumber(lead[1]);
-      out.feedNumber = parseInt(lead[2], 10);
+      // Pass 93 (§107): "16 400 pounds" — the second number is the
+      // quantity, not a feed. Take it as the feed only when it is not
+      // immediately followed by a pounds/lb unit; the quantity regex
+      // below still reads it as the quantity. "16 7 capture" is
+      // unaffected (7 is not followed by a unit).
+      if (!/^\s*(?:pounds?|lbs?)\b/.test(text.slice(lead[0].length))) {
+        out.feedNumber = parseInt(lead[2], 10);
+      }
       if (!/^\d+$/.test(lead[1])) leadCustWord = lead[1];
     }
   }
@@ -224,6 +231,15 @@ export function parseVoiceText(raw: string): ParsedOrder {
   }
 
   // the one short question when something is missing
+  // Pass 93 (§107): feed is asked BEFORE action. "customer 16 400
+  // pounds" — customer known, feed missing, action unknown — used to
+  // ask "Tare or full weight?", assuming weigh intent for a sentence
+  // that is genuinely ambiguous between an order and a weigh capture.
+  // Feed is the next missing fact on BOTH paths (an order needs its
+  // feed; a capture needs its feed too), so "Which feed?" asks the
+  // next fact in order and the action question still follows once the
+  // feed is known. A tare with no feed now asks too — before, it
+  // asked nothing and would have approved with no feed line.
   if (out.customerNumber === undefined) out.question = "Which customer?";
   // "pellets" with a known customer asks WHICH pellets, not the generic
   // question (Pass 92, §106): the order variant asked "Tare or full
@@ -231,7 +247,7 @@ export function parseVoiceText(raw: string): ParsedOrder {
   // variant asked nothing at all and would have approved with no feed.
   // A missing customer still asks first — the candidates ride along.
   else if (out.feedNumber === undefined && pelletsWord) out.question = PELLETS_QUESTION;
-  else if (out.action === "full" && out.feedNumber === undefined) out.question = "Which feed?";
+  else if (out.feedNumber === undefined) out.question = "Which feed?";
   else if (out.action === undefined) out.question = "Tare or full weight?";
 
   return out;

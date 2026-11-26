@@ -248,7 +248,7 @@ export default function SettingsPanel() {
             <option key={time} value={time}>{time}</option>
           ))}
         </select>
-        <p style={{ marginTop: 8, fontSize: 13, color: "var(--color-ink-soft)" }}>Change it once here — every Tuesday delivery shows at the new time.</p>
+        <p style={{ marginTop: 8, fontSize: 13, color: "var(--color-ink-soft)" }}>Change it once here, every Tuesday delivery shows at the new time.</p>
       </div>
 
       {/* 3. Feed list and prices */}

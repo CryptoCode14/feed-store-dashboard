@@ -1090,15 +1090,16 @@ describe("Voice transcript: follows itself, asks each question once (DESIGN.md �
 
   it("asks the pending question once — as the pi bubble, not also under the input", () => {
     // "customer 16" names a customer but no feed and no action, so the
-    // board asks "Tare or full weight?". It used to render twice:
-    // the pi bubble in the transcript AND an italic line under the input.
-    // The bubble is the prompt now that the box auto-scrolls to it.
+    // board asks "Which feed?" (Pass 93, §107: feed before action).
+    // It used to render twice: the pi bubble in the transcript AND an
+    // italic line under the input. The bubble is the prompt now that
+    // the box auto-scrolls to it.
     // (Pass 90, §104: "customer 16 feed 7" no longer asks — a complete
     // order sentence approves as an order — so the once-rendering case
     // uses the shape that still asks.)
     renderApp();
     typeOrder("customer 16");
-    expect(screen.getAllByText("Tare or full weight?")).toHaveLength(1);
+    expect(screen.getAllByText("Which feed?")).toHaveLength(1);
     expect(screen.getByTestId("voice-transcript")).toBeInTheDocument();
   });
 
@@ -1290,19 +1291,20 @@ describe("Pass 90 (§104): a plain typed order sentence lands as an order, not t
     expect(voice.queryByText("Order", { exact: true })).toBeNull();
   });
 
-  it("answering the weigh question with a feed re-asks it, then 'tare' completes the capture", () => {
-    // "customer 16" alone still asks "Tare or full weight?" (no feed to
-    // complete an order with), and a feed fragment answers THAT question:
-    // the feed fills in, the weigh question stands until a weigh word
-    // arrives. This is the locked weigh fragment flow ("customer 42" ->
-    // "feed 7" -> "tare", e2e/weigh65.spec.ts) in miniature — the feed
-    // does NOT convert a pending weigh question into an order. Only a
-    // FRESH complete sentence does that (the tests above).
+  it("answering the feed question with a feed asks the weigh question, then 'tare' completes the capture", () => {
+    // "customer 16" alone asks "Which feed?" (Pass 93, §107: feed
+    // before action — no feed to complete an order with, and no weigh
+    // word to assume a capture), and a feed fragment answers THAT
+    // question: the feed fills in, the weigh question follows until a
+    // weigh word arrives. This is the locked weigh fragment flow
+    // ("customer 42" -> "feed 7" -> "tare", e2e/weigh65.spec.ts) in
+    // miniature — the feed does NOT convert a pending question into an
+    // order. Only a FRESH complete sentence does that (the tests above).
     renderApp();
     typeOrder("customer 16");
-    expect(screen.getByText("Tare or full weight?", { exact: true })).toBeInTheDocument();
+    expect(screen.getByText("Which feed?", { exact: true })).toBeInTheDocument();
     typeOrder("feed 7");
-    expect(screen.queryAllByText("Tare or full weight?", { exact: true })).toHaveLength(2);
+    expect(screen.getByText("Tare or full weight?", { exact: true })).toBeInTheDocument();
     expect(screen.queryByText("Order", { exact: true })).toBeNull();
     typeOrder("tare");
     const voice = within(voiceSection());
@@ -1331,6 +1333,31 @@ describe("Pass 91 (§105): a single-word feed shorthand lands as an order, a rej
   };
   const voiceSection = () =>
     screen.getByText("Talk to take an order").closest("section") as HTMLElement;
+
+  it("Pass 93 (§107): 'customer 16 400 pounds' asks which feed, then the weigh question, then tare completes", () => {
+    // The sentence is genuinely ambiguous (order or weigh) — the board
+    // must not assume weigh intent by asking "Tare or full weight?".
+    renderApp();
+    typeOrder("customer 16 400 pounds");
+    expect(screen.getByText("Which feed?", { exact: true })).toBeInTheDocument();
+    expect(screen.queryByText("Tare or full weight?", { exact: true })).toBeNull();
+    expect(screen.queryByText("Order", { exact: true })).toBeNull();
+    typeOrder("feed 7");
+    expect(screen.getByText("Tare or full weight?", { exact: true })).toBeInTheDocument();
+    typeOrder("tare");
+    const voice = within(voiceSection());
+    expect(voice.getByText("Customer 16", { exact: true })).toBeInTheDocument();
+    expect(voice.getByText("Feed 7 · Cracked Corn")).toBeInTheDocument();
+    expect(voice.getByText("Tare", { exact: true })).toBeInTheDocument();
+  });
+
+  it("Pass 93 (§107): '16 400 pounds' asks which feed instead of approving a phantom Feed 400", () => {
+    renderApp();
+    typeOrder("16 400 pounds");
+    expect(screen.getByText("Which feed?", { exact: true })).toBeInTheDocument();
+    expect(screen.queryByText("Feed 400", { exact: true })).toBeNull();
+    expect(screen.queryByText("Order", { exact: true })).toBeNull();
+  });
 
   it("'customer 16 corn 400 pounds' approves as an order for Cracked Corn", () => {
     renderApp();
@@ -1378,7 +1405,7 @@ describe("Pass 92 (§106): 'Which pellets?' is a tap-choice — Layer or Alfalfa
   const voiceSection = () =>
     screen.getByText("Talk to take an order").closest("section") as HTMLElement;
   const tapChoice = (name: string) => {
-    fireEvent.click(screen.getByRole("button", { name, exact: true }));
+    fireEvent.click(screen.getByRole("button", { name }));
   };
 
   it("asks which pellets with two tap choices, no approval card yet", () => {
@@ -1386,8 +1413,8 @@ describe("Pass 92 (§106): 'Which pellets?' is a tap-choice — Layer or Alfalfa
     typeOrder("customer 16 pellets 200 pounds");
     const voice = within(voiceSection());
     expect(voice.getByText("Which pellets: Layer or Alfalfa?", { exact: true })).toBeInTheDocument();
-    expect(voice.getByRole("button", { name: "Layer Pellets", exact: true })).toBeInTheDocument();
-    expect(voice.getByRole("button", { name: "Alfalfa Pellets", exact: true })).toBeInTheDocument();
+    expect(voice.getByRole("button", { name: "Layer Pellets" })).toBeInTheDocument();
+    expect(voice.getByRole("button", { name: "Alfalfa Pellets" })).toBeInTheDocument();
     expect(voice.queryByText("Order", { exact: true })).toBeNull();
     expect(screen.queryByText("Tare or full weight?", { exact: true })).toBeNull();
     expect(screen.queryByText("Which feed?", { exact: true })).toBeNull();
@@ -1404,8 +1431,8 @@ describe("Pass 92 (§106): 'Which pellets?' is a tap-choice — Layer or Alfalfa
     expect(voice.getByText("Order", { exact: true })).toBeInTheDocument();
     // The question bubble stays in the transcript as the record of what
     // was asked — but the choice buttons are gone once tapped.
-    expect(voice.queryByRole("button", { name: "Layer Pellets", exact: true })).toBeNull();
-    expect(voice.queryByRole("button", { name: "Alfalfa Pellets", exact: true })).toBeNull();
+    expect(voice.queryByRole("button", { name: "Layer Pellets" })).toBeNull();
+    expect(voice.queryByRole("button", { name: "Alfalfa Pellets" })).toBeNull();
   });
 
   it("tapping Alfalfa Pellets approves as ORDER for Feed 11", () => {
@@ -1462,7 +1489,7 @@ describe("Pass 92 (§106): 'Which pellets?' is a tap-choice — Layer or Alfalfa
     renderApp();
     typeOrder("pellets 200 pounds");
     expect(screen.getByText("Which customer?", { exact: true })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Layer Pellets", exact: true })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Layer Pellets" })).toBeNull();
     typeOrder("customer 16");
     expect(screen.getByText("Which pellets: Layer or Alfalfa?", { exact: true })).toBeInTheDocument();
     tapChoice("Alfalfa Pellets");
@@ -1475,7 +1502,7 @@ describe("Pass 92 (§106): 'Which pellets?' is a tap-choice — Layer or Alfalfa
     renderApp();
     typeOrder("customer sixteen pellets 200 pounds");
     expect(screen.getByText("Did you say 16 or 60? Tap one:", { exact: true })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "16", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "16" }));
     expect(screen.getByText("Which pellets: Layer or Alfalfa?", { exact: true })).toBeInTheDocument();
     tapChoice("Layer Pellets");
     const voice = within(voiceSection());

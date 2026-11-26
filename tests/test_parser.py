@@ -273,13 +273,53 @@ class TestParseCommand(unittest.TestCase):
 
     def test_bare_feed_and_zero_match_word_do_not_resolve(self):
         # "feed" is the numeric keyword and matches every feed; "mash"
-        # matches none. Both stay unresolved, questions exactly as before.
+        # matches none. Both stay unresolved. Pass 93 (§107): the
+        # zero-match word now asks "Which feed?" — feed is asked before
+        # action — instead of the old "Tare or full weight?".
         p = parse_command("customer 16 feed capture")
         self.assertIsNone(p["feed_number"])
         self.assertEqual(p["question"], "Which feed?")
         p = parse_command("customer 16 mash 200 pounds")
         self.assertIsNone(p["feed_number"])
+        self.assertEqual(p["question"], "Which feed?")
+
+    # Pass 93 (§107): feed is asked BEFORE action — "customer 16 400
+    # pounds" asks "Which feed?" instead of assuming weigh intent.
+    def test_feed_asked_before_action(self):
+        for text in (
+            "customer 16 400 pounds",
+            "customer 16 order 400 pounds",
+            "customer 16",
+            "customer 16 mash 200 pounds",
+        ):
+            with self.subTest(text=text):
+                p = parse_command(text)
+                self.assertIsNone(p["feed_number"])
+                self.assertEqual(p["question"], "Which feed?")
+        # A tare with no feed asks too — before, it asked nothing and
+        # would have approved with no feed line.
+        p = parse_command("customer 16 tare")
+        self.assertEqual(p["question"], "Which feed?")
+        # Once the feed is known the action question still follows.
+        p = parse_command("customer 16 feed 7")
         self.assertEqual(p["question"], "Tare or full weight?")
+        # Complete weigh sentences still ask nothing.
+        self.assertIsNone(parse_command("16 7 capture")["question"])
+        self.assertIsNone(parse_command("customer 42 feed 7 tare")["question"])
+
+    def test_bare_lead_pounds_is_quantity_not_feed(self):
+        # "16 400 pounds": the second number is the quantity — before,
+        # the bare lead took 400 as the feed and approved a phantom
+        # Feed 400 with no question at all.
+        p = parse_command("16 400 pounds")
+        self.assertEqual(p["customer_number"], 16)
+        self.assertIsNone(p["feed_number"])
+        self.assertEqual(p["quantity_lb"], 400)
+        self.assertEqual(p["question"], "Which feed?")
+        # "16 7 capture" still reads the second number as the feed.
+        p = parse_command("16 7 capture")
+        self.assertEqual(p["feed_number"], 7)
+        self.assertIsNone(p["question"])
 
 
 class TestNetWeight(unittest.TestCase):
@@ -426,7 +466,9 @@ class TestAllowedChatIds(unittest.TestCase):
 
 
 class TestLocalApiCapture(unittest.TestCase):
-    """POST /api/capture: a tare with no feed must not print 'None'."""
+    """POST /api/capture: a tare with no feed asks "Which feed?" instead
+    of saving (Pass 93, §107); a tare with a feed saves and its reply
+    must not print 'None'."""
 
     def _start_server(self):
         import local_api
@@ -445,10 +487,27 @@ class TestLocalApiCapture(unittest.TestCase):
             local_api._latest["stable"] = True
             local_api._latest["updated_at"] = __import__("time").time()
             conn = HTTPConnection("127.0.0.1", port, timeout=5)
+            # Pass 93 (§107): a tare with no feed no longer saves at all
+            # — it asks "Which feed?" — so there is no reply to print
+            # 'None' in, and nothing is saved.
             conn.request(
                 "POST",
                 "/api/capture",
                 body=json.dumps({"text": "customer 16 tare"}),
+                headers={"Content-Type": "application/json"},
+            )
+            resp = conn.getresponse()
+            data = json.loads(resp.read())
+            self.assertEqual(data, {"question": "Which feed?"})
+            self.assertNotIn("None", json.dumps(data))
+            conn.close()
+            # The feed-complete tare still saves, and its reply still
+            # carries no 'None'.
+            conn = HTTPConnection("127.0.0.1", port, timeout=5)
+            conn.request(
+                "POST",
+                "/api/capture",
+                body=json.dumps({"text": "customer 16 feed 7 tare"}),
                 headers={"Content-Type": "application/json"},
             )
             resp = conn.getresponse()
@@ -504,7 +563,10 @@ class TestLocalApiCapture(unittest.TestCase):
                 conn.request(
                     "POST",
                     "/api/capture",
-                    body=json.dumps({"text": "customer 16 tare"}),
+                    # Pass 93 (§107): "customer 16 tare" would ask
+                    # "Which feed?" (200) before touching the DB, so the
+                    # DB-error path needs a feed-complete tare.
+                    body=json.dumps({"text": "customer 16 feed 7 tare"}),
                     headers={"Content-Type": "application/json"},
                 )
                 resp = conn.getresponse()
@@ -563,7 +625,9 @@ class TestLocalApiDeleteRechain(unittest.TestCase):
         server, port, local_api = self._start_server()
         try:
             # Tare 210, then 340/485/610 -> nets 130/145/125, total 400.
-            self._capture(port, local_api, "customer 16 tare", 210)
+            # Pass 93 (§107): the tare needs its feed named, or the
+            # capture asks "Which feed?" and saves nothing.
+            self._capture(port, local_api, "customer 16 feed 7 tare", 210)
             r1 = self._capture(port, local_api, "customer 16 feed 7 capture", 340)
             r2 = self._capture(port, local_api, "customer 16 feed 8 capture", 485)
             r3 = self._capture(port, local_api, "customer 16 feed 9 capture", 610)
@@ -612,7 +676,9 @@ class TestLocalApiDeleteRechain(unittest.TestCase):
         # number (340) and nothing tells the worker to re-tare.
         server, port, local_api = self._start_server()
         try:
-            self._capture(port, local_api, "customer 16 tare", 210)
+            # Pass 93 (§107): the tare needs its feed named, or the
+            # capture asks "Which feed?" and saves nothing.
+            self._capture(port, local_api, "customer 16 feed 7 tare", 210)
             r1 = self._capture(port, local_api, "customer 16 feed 7 capture", 340)
             self.assertEqual(r1["net_lb"], 130)
             status, data = self._delete(port, local_api, 16, 7)
