@@ -5020,7 +5020,7 @@ One pill per tab set, all three sets: front nav `front-tab-pill` (`components/Fr
 
 ### 113.9 Push record
 
-§113 save-point push 2026-11-26 UTC: `dashboard-v2` WORK-COMMIT merged into `main` as MAIN-COMMIT, both pushed to `CryptoCode14/feed-store-dashboard` and verified with `git ls-remote`. No Vercel deploy, no Supabase project (both still blocked on Westin's accounts, §112.9).
+§113 save-point push 2026-11-26 UTC: `dashboard-v2` a34fca5 merged into `main` as 25b41a8, both pushed to `CryptoCode14/feed-store-dashboard` and verified with `git ls-remote`. No Vercel deploy, no Supabase project (both still blocked on Westin's accounts, §112.9).
 
 ### 113.10 Open items + what was NOT done
 
