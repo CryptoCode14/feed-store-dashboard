@@ -5,7 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { Plus, Truck, Undo2, Trash2, X } from "lucide-react";
 import { useStore } from "../lib/store";
 import { playChime, stopChime, unlockChime } from "../lib/chime";
-import { Order, money, feedName, feedPrice, boardStatus, displayLines } from "../lib/data";
+import { Order, money, feedName, feedPrice, boardStatus, displayLines, localDay, salesByDay, salesByFeed } from "../lib/data";
 import VoiceEntry from "./VoiceEntry";
 import SettingsPanel from "./SettingsPanel";
 import OnlineStatus from "./OnlineStatus";
@@ -59,7 +59,7 @@ export default function FrontApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
 
-  const [form, setForm] = useState({ customerNumber: "", customerName: "", delivery: false as boolean, lines: [{ feed: "", qty: "" }] });
+  const [form, setForm] = useState({ customerNumber: "", customerName: "", customerPhone: "", customerAddress: "", delivery: false as boolean, lines: [{ feed: "", qty: "" }] });
   const [formError, setFormError] = useState<string | null>(null);
   // Pass 30 (§45): a half-filled feed line used to send anyway — a feed
   // with no weight sent "Feed 7 0 lbs", a weight with no feed was
@@ -90,33 +90,34 @@ export default function FrontApp() {
   // the Pass 27 test locks it — so a weigh-in ring-up must use the
   // matching order line's own pricePerLb. The banner, rail panel, and
   // Weigh-ins tab all priced captures at the LIVE price, so editing
-  // a feed price 0.32 → 0.50 re-priced an already-weighed order from
-  // $133.45 to $170.75 (and to $240.75 once the "1." keystroke bug had
-  // stored a feed at $1.00) while the phone Past ledger — which
-  // uses the order lines — still said $133.45. Two dollars for one
+  // a feed price re-priced an already-weighed order to a new total
+  // (and higher still once the "1." keystroke bug had stored a feed
+  // at a whole-dollar price) while the phone Past ledger — which
+  // uses the order lines — still said the old total. Two dollars for one
   // order, and the counter would have rung up the wrong one. Falls back
   // to the live price when no matching order exists on the board.
   // Pass 53 (§68): the order lookup is FEED-AWARE. It used to take the
   // first order for the customer, so with two open orders for one
-  // customer (the §66.2/§67.3 family) a Barley weigh read the Cracked
-  // Corn order, found no Barley line, and fell back to the live price
-  // — wrong whenever the order's price was edited — and the Weigh-ins
-  // card lost its "ordered … · short …" annotation for the same
-  // reason (probe53-b: Barley 140 lbs showed no "ordered 150 lbs ·
-  // short 10 lbs"). Feed overlap first (same principle as the
+  // customer (the §66.2/§67.3 family) a weigh for one feed read the
+  // order for another feed, found no line for the weighed feed, and
+  // fell back to the live price — wrong whenever the order's price
+  // was edited — and the Weigh-ins card lost its "ordered … · short …"
+  // annotation for the same reason (probe53-b: the weighed feed
+  // showed no "ordered … · short …" annotation at all). Feed overlap first (same principle as the
   // receiveWeighResult match, §66.2), then the first open order, then
   // any order for the customer. A multi-feed notification can span two
   // orders, so the lookup is per feed, not per notification.
   // Pass 54 (§69): the order lookup is CAPTURE-AWARE as well as
   // feed-aware. It used to match on ordered lines only, so a MIXED
-  // capture — ordered Corn plus a foreign feed the customer never
+  // capture — one ordered feed plus a foreign feed the customer never
   // ordered, attached to the order by receiveWeighResult — read the
   // foreign feed at the LIVE list price on the banner, strip, and
   // cards, while the ticket, the phone, and Done priced the same
   // weigh at the price baked into capturedLines. A 0.28 → 0.50 edit
-  // re-priced a weighed order on the front (strip $85.60 → $107.60)
+  // re-priced a weighed order on the front (the strip read the new
+  // total)
   // while the phone
-  // still said $85.60 — two dollars for one weigh, a $22.00
+  // still said the old total — two dollars for one weigh, an
   // overcharge on the ring-up surface (probe54-B). The match now
   // also finds the order actually CARRYING the capture, and the
   // price reads the captured price first: it is the price the
@@ -211,6 +212,11 @@ export default function FrontApp() {
       id: crypto.randomUUID(),
       customerNumber: parseInt(form.customerNumber, 10),
       customerName: form.customerName || `Customer ${form.customerNumber}`,
+      // Optional contact (§112): stored on the order, then on the
+      // customer record and the sale when the order is rung up.
+      // Blank stays blank — never an invented phone or address.
+      customerPhone: form.customerPhone.trim() || undefined,
+      customerAddress: form.customerAddress.trim() || undefined,
       status: "incoming",
       ageMin: 0,
       acknowledged: true,
@@ -222,7 +228,7 @@ export default function FrontApp() {
     // Per-feed only (§26): never sum pounds across feeds for the
     // front. The sent card lists every feed with its own pounds.
     setSentCard(`Order sent — Customer ${form.customerNumber}: ${lines.map((l) => `${l.feedName} ${l.qtyLb} lbs`).join(", ")}.`);
-    setForm({ customerNumber: "", customerName: "", delivery: false, lines: [{ feed: "", qty: "" }] });
+    setForm({ customerNumber: "", customerName: "", customerPhone: "", customerAddress: "", delivery: false, lines: [{ feed: "", qty: "" }] });
   };
 
   const handleVoiceReady = (draft: { customerNumber: number; feedNumber?: number; quantityLb?: number; delivery: boolean }) => {
@@ -477,8 +483,8 @@ export default function FrontApp() {
                             breakdown — they render only when there is
                             more than one feed to break down. On a
                             single-feed banner the dollars would repeat
-                            the ring-up hero next to it ("180 lbs
-                            $57.60" + RING UP "$57.60"), the same echo
+                            the ring-up hero next to it (the per-feed
+                            dollars + RING UP the same dollars), the same echo
                             §26.4 killed on the phone. The ring-up
                             hero always renders: it is the charge. */}
                         {n.lines.length > 1 && (
@@ -588,6 +594,33 @@ export default function FrontApp() {
                     type="text"
                     value={form.customerName}
                     onChange={(e) => setForm((prev) => ({ ...prev, customerName: e.target.value }))}
+                  />
+                </div>
+              </div>
+              {/* Optional contact (§112): phone and address ride on the
+                  order, then on the customer record and the sale. The
+                  address is asked for every order but matters most for
+                  deliveries — the label says so, instead of hiding the
+                  field behind the Delivery toggle. */}
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 8 }}>
+                <div>
+                  <label className="field-label" htmlFor="customer-phone">Phone (optional)</label>
+                  <input
+                    className="input"
+                    id="customer-phone"
+                    type="tel"
+                    value={form.customerPhone}
+                    onChange={(e) => setForm((prev) => ({ ...prev, customerPhone: e.target.value }))}
+                  />
+                </div>
+                <div>
+                  <label className="field-label" htmlFor="customer-address">Address (optional, for deliveries)</label>
+                  <input
+                    className="input"
+                    id="customer-address"
+                    type="text"
+                    value={form.customerAddress}
+                    onChange={(e) => setForm((prev) => ({ ...prev, customerAddress: e.target.value }))}
                   />
                 </div>
               </div>
@@ -776,8 +809,8 @@ export default function FrontApp() {
                             Pass 17 (§32): the per-feed dollars render
                             only when there is more than one feed — on
                             a single-feed panel they would repeat the
-                            "ring up" line below ("180 lbs Cracked
-                            Corn · $57.60" + "ring up $57.60"). The
+                            "ring up" line below (the per-feed dollars
+                            + "ring up" the same dollars). The
                             ring-up line always renders: it is the
                             charge. */}
                         {n.lines.map((line) => (
@@ -879,9 +912,9 @@ export default function FrontApp() {
               // event per customer. A re-weigh REPLACES the captured
               // lines on the order (Pass 51), so the ticket, the phone,
               // and Done all ring up the new capture only — but this
-              // strip summed every event, and a re-weigh (190 lbs
-              // $60.80, then 180 lbs $57.60) read $118.40 for a $57.60
-              // order. The loop reads store.notifications in arrival
+              // strip summed every event, and a re-weigh (a heavier
+              // first weigh, then a lighter second one) read the sum
+              // of both for an order worth only the second weigh. The loop reads store.notifications in arrival
               // order (oldest first, receiveWeighResult appends) and
               // the last write per customer wins — so a tie on
               // receivedAt still picks the truly latest arrival, where
@@ -927,7 +960,7 @@ export default function FrontApp() {
               // (the per-feed net and dollars the back actually
               // weighed), not the ordered lines with a "—" ring-up —
               // probe64 proved the old shape quoted the ordered
-              // dollars ($32.00 for a $28.80 weigh) under a
+              // dollars for a lighter weigh under a
               // "Weighed before today" note. The ticket and the phone
               // still carry the capture; this card must agree with
               // them. A legacy order with only a captured total keeps
@@ -940,11 +973,24 @@ export default function FrontApp() {
               // so the clerk sees at a glance what has not come back from
               // the back yet.
               // Pass 19 (§34): oldest first, like the rail and the phone
-              // (§31). Insertion order put Thompson (3 min) ahead of Chen
-              // (14 min) — the least urgent job read as the most urgent.
+              // (§31). Insertion order put the freshest order ahead of
+              // the longest-waiting one — the least urgent job read as
+              // the most urgent.
               const waiting = store.orders.filter(
                 (o) => o.status !== "done" && !weighedCustomers.has(o.customerNumber) && !(o.netLb !== undefined && o.netLb > 0)
               ).sort((a, b) => b.ageMin - a.ageMin);
+              // Sales (§112): the frozen sale records, not the weigh
+              // notifications — a sale exists only once an order is
+              // marked done, so this section is the rung-up record and
+              // the weigh strip above stays the weighed record. Today
+              // is the local calendar day; the per-day list groups by
+              // that day, newest first. Per-feed only (§26): the
+              // ledger sums pounds within one feed, dollars across.
+              const todayDay = localDay(Date.now());
+              const salesToday = store.sales.filter((s) => s.day === todayDay);
+              const salesTodayTotal = salesToday.reduce((sum, s) => sum + s.totalAmount, 0);
+              const salesTodayLedger = salesByFeed(salesToday);
+              const salesDays = salesByDay(store.sales);
               return (
                 <>
                   <div
@@ -983,6 +1029,89 @@ export default function FrontApp() {
                         {weighed.length > 0 ? money(totalRingUp) : "—"}
                       </div>
                     </div>
+                  </div>
+
+                  {/* Sales (§112): what was actually rung up, from the
+                      frozen sale records. A sale is recorded when an
+                      order is marked done (and removed if the order
+                      comes back), so this is the completed record —
+                      the weigh events above are what the back weighed,
+                      this is what the front charged. */}
+                  <div
+                    data-testid="sales-section"
+                    style={{
+                      background: "var(--color-paper)",
+                      border: "2px solid var(--color-line)",
+                      borderRadius: 8,
+                      padding: 16,
+                      marginBottom: 16,
+                    }}
+                  >
+                    <h3 className="font-sans text-[18px] font-bold" style={{ margin: "0 0 8px" }}>
+                      Sales
+                    </h3>
+                    {store.sales.length === 0 ? (
+                      <div className="empty-state" style={{ padding: "12px 0" }}>
+                        No sales recorded yet.
+                      </div>
+                    ) : (
+                      <>
+                        <div
+                          style={{
+                            display: "grid",
+                            gridTemplateColumns: "1fr 1fr",
+                            gap: 12,
+                            marginBottom: salesToday.length > 0 ? 12 : 0,
+                          }}
+                        >
+                          <div>
+                            <div style={{ fontSize: 13, color: "var(--color-ink-soft)" }}>Sales today</div>
+                            <div className="tnum" style={{ fontSize: 32, fontWeight: 700, color: "var(--color-ink)", lineHeight: 1.1 }}>
+                              {salesToday.length}
+                            </div>
+                          </div>
+                          <div style={{ textAlign: "right" }}>
+                            <div style={{ fontSize: 13, color: "var(--color-ink-soft)" }}>Total rung up today</div>
+                            <div className="tnum" style={{ fontSize: 32, fontWeight: 700, color: "var(--color-ink)", lineHeight: 1.1 }}>
+                              {salesToday.length > 0 ? money(salesTodayTotal) : "—"}
+                            </div>
+                          </div>
+                        </div>
+                        {salesToday.length > 0 && (
+                          <div style={{ marginBottom: 12, fontSize: 15, color: "var(--color-ink)" }}>
+                            <div style={{ fontSize: 13, fontWeight: 700, color: "var(--color-ink-soft)", marginBottom: 4 }}>Today, per feed</div>
+                            {salesTodayLedger.map((l) => (
+                              <div key={l.feedName} style={{ display: "flex", justifyContent: "space-between", gap: 12, marginBottom: 2 }}>
+                                <span>{l.feedName}</span>
+                                <span className="tnum" style={{ whiteSpace: "nowrap" }}>{l.qtyLb} lbs · <strong>{money(l.amount)}</strong></span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                          {salesDays.map((d) => (
+                            <div key={d.day} data-testid={`sales-day-${d.day}`} style={{ padding: "12px 16px", background: "var(--color-cream)", borderRadius: 8, fontSize: 14, color: "var(--color-ink)" }}>
+                              <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+                                <strong style={{ whiteSpace: "nowrap" }}>
+                                  {new Date(`${d.day}T12:00:00`).toLocaleDateString([], { weekday: "short", month: "short", day: "numeric", year: "numeric" })}
+                                </strong>
+                                <span className="tnum" style={{ whiteSpace: "nowrap" }}>
+                                  {d.count} sale{d.count === 1 ? "" : "s"} · <strong>{money(d.totalAmount)}</strong>
+                                </span>
+                              </div>
+                              <div style={{ marginTop: 4, color: "var(--color-ink-soft)" }}>
+                                {d.lines.map((l) => (
+                                  <div key={l.feedName} style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
+                                    <span>{l.feedName}</span>
+                                    <span className="tnum" style={{ whiteSpace: "nowrap" }}>{l.qtyLb} lbs · <strong>{money(l.amount)}</strong></span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </>
+                    )}
                   </div>
 
                   {weighed.length === 0 ? (
@@ -1083,8 +1212,8 @@ export default function FrontApp() {
                                 one feed — the same rule Pass 15 applied
                                 to the earlier cards and §26.4 to the
                                 phone. A single-feed card printed its
-                                only dollar twice ("Full 390 · Net 180 ·
-                                $57.60" + "Ring up: $57.60"). */}
+                                only dollar twice (the per-feed dollars
+                                + "Ring up:" the same dollars). */}
                             {n.lines.length > 1 && (
                               <div className="summary-row" style={{ marginTop: 10 }}>
                                 <span style={{ fontSize: 15 }}>

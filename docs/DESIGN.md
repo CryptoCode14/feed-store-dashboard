@@ -4864,5 +4864,88 @@ Stamp 202611260413 (UTC), build id R5QtfXXtOFQcTI3XLyHcK, served from :4173. Emp
 - **Rename / remove feed not built.** A mistyped feed can only be fixed by editing its price, not its name, and cannot be removed. Noted for the next job.
 - **Telegram bot still carries the placeholder vocabulary** (§111.2) — needs the real list wired when it exists.
 - **NOT deployed to Vercel** (per instruction — deploy steps documented, no account connected, no deploy attempted).
-- **NOT pushed yet** (pending the Playwright run + screenshots in §111.5/§111.6; save-point push only if all green).
+- **Pushed as a save point** — see §111.8.
 - Standing nits from Pass 96 §110.6 untouched (DONE column "2" count, white below the TV clear band, settings role labels at 390px, etc.).
+
+### 111.8 Push record
+
+- Work commit `829e77c` on `dashboard-v2` (§111: Vercel prep + placeholder removal).
+- Merged to `main` as `8a83353` ("Merge dashboard-v2 into main (save point, §111)"), pushed to `origin/main` 2026-11-26 ~04:20 UTC. All gates green at push time: tsc 0, vitest 212/212, voice-parser 37/37, Python 139/139, build pass, Playwright 84/84, shots stamp 202611260413 read by eye.
+
+## 112. Backend + database: customers, sales, feed CRUD, Supabase sync path (2026-11-26, new job, not a pass)
+
+Extends the stack, does not replace it: the board stays local-first (localStorage, cross-tab sync), the pure rules in `lib/data.ts` stay the seam, and Supabase arrives as a best-effort sync outbox, not a rewrite. No Vercel deploy, no live Supabase project (per instruction). No real feed names or prices invented anywhere live; the list still starts empty.
+
+### 112.1 Weigh-ins placeholder audit (file, line, what it was)
+
+§111 reworded the probe comments to generic feed numbers but kept the probe dollar figures "as evidence where they were the measured defect". §112 finishes the job on the Weigh-ins data path: every comment naming a demo feed/customer with a dollar figure is reworded to generic feed numbers with no invented prices. The defect mechanism each comment describes is preserved; the invented amounts are not — the same arithmetic still lives in the test suites, asserted on fixture data. Comments only, no behavior change.
+
+Live code reworded:
+
+- `components/FrontApp.tsx` — `priceForCapturedLine` header: the Pass 37 re-price story (a weighed total re-priced to a new total, then higher still after the "1." keystroke bug stored a whole-dollar price; the phone Past ledger kept the old total); the Pass 53 feed-aware lookup (a weigh for one feed reading the order for another feed, probe53-b losing the "ordered … · short …" annotation); the Pass 54 capture-aware lookup (a mixed capture — one ordered feed plus a foreign feed — the strip reading the new total while the phone kept the old one, an overcharge on the ring-up surface); the banner / rail-panel / earlier-card echo notes (per-feed dollars repeating the ring-up hero); the Pass 52 strip (a re-weigh reading the sum of both weighs for an order worth only the second); the probe64 earlier card (the old shape quoting the ordered dollars for a lighter weigh); the Pass 19 waiting sort (the freshest order ahead of the longest-waiting one, named customers removed).
+- `components/SettingsPanel.tsx` — the Pass 37 commit-on-blur note (the banner reading a much higher total in the probe).
+- `components/VoiceEntry.tsx` — the pending-order merge note ("customer 16" → the generic "customer 42" stand-in used across the test suites) and the typed-input placeholder, the one customer-visible demo reference on this path ("customer 16 feed 7" → "customer 42 feed 7").
+- `lib/voice.ts` — parser-rule examples ("customer 16", a full feed name vs its shorthand, a feed name ending in "feed" plus a quantity, a named feed vs a stated number, "feed 8 pellets" / a full pellet name).
+- `lib/data.ts` — header comment naming the demo seed (now just "the old demo seed").
+- `lib/store.tsx` — CLEAN, verified by grep: no demo feed/customer names and no dollar figures in its comments. The matches were all in `lib/store.test.tsx`.
+
+Customer-visible check: the Weigh-ins tab itself showed nothing demo — strip labels, "Nothing weighed yet today.", "Weighed earlier", "Still waiting" are all generic, and the live tab still starts empty. "Weighed earlier" legacy handling is KEPT, not placeholder content: orders with a captured total but no weigh-in event today still list there (Pass 64 shape — captured lines when present, ordered lines with a "—" ring-up otherwise), because it is the record for weighs whose event aged out of the last 20.
+
+Deliberately NOT reworded: test files and `tests/fixtures.ts` (fixture values are test data, asserted on — e.g. the $133.45 three-feed total and the $57.60 captured total); `telegram/parser.py` + `pi/` (out of scope, §111.2); the runtime "Which pellets: …?" question builder in `lib/voice.ts` (built from the live list at runtime, not a hardcoded name); the README capture-math worked example (labelled terminology-sheet example).
+
+### 112.2 Schema — `supabase/migrations/002_sales_customers.sql` (001 untouched)
+
+001 is immutable. 002 supersedes its placeholder seed by deleting the five placeholder feed rows — but ONLY where the row still matches the placeholder values exactly (`(feed_number, feed_name, price_per_lb)` in the five 001 tuples), so a real feed the store has since entered under the same number is never wiped.
+
+- `customers` — `customer_number` PK, `name`, `phone`, `address`, `first_seen_at`, `last_seen_at`. The number is the identity; contact is whatever the form last gave.
+- `sales` — one row per completed order: `id` uuid PK, `order_id` uuid unique FK orders (set null on delete), `customer_number`, `customer_name`, `customer_phone`, `customer_address`, `delivery`, `total_amount` numeric(10,2), `rung_up_at` timestamptz, `day` date. Lines are the DISPLAY lines (captured when weighed, ordered otherwise), frozen at ring-up.
+- `sale_lines` — `sale_id` FK (cascade), `feed_number` FK feeds, `feed_name`, `qty_lb`, `price_per_lb`, `amount`. Names/prices frozen: a later rename or price edit never re-prices a sale.
+- `weigh_ins` — `id` uuid, `order_id` uuid nullable FK orders (a capture with no matching order is still recorded, never lost), `customer_number`, `received_at`, `tare_lb`. `weigh_in_lines` — `weigh_in_id` FK (cascade), `feed_number` (NO FK on purpose: a feed removed from the list must not orphan its weigh history — the frozen `feed_name` is the record), `feed_name`, `full_weight_lb`, `net_lb`, `price_per_lb`, `amount`.
+- `orders` gains `customer_phone`, `customer_address` (`add column if not exists`; `created_at`/`done_at` already existed). `captures` gains `order_id` uuid nullable FK (guarded `DO` block on the constraint name).
+- Views: `sales_by_day` (day, sale_count, total_amount) and `sales_by_feed` (feed_name, qty_lb, amount, line_count). Indexes on `sales(day)`, `sales(customer_number, day)`, `sale_lines(sale_id)`, `sale_lines(feed_name)`, `weigh_ins(customer_number, received_at)`, `customers(last_seen_at)`.
+- Grants + RLS match 001's pattern: anon reads the feed list only; authenticated has all on the new tables; `select` on the views to authenticated; RLS enabled with "all authenticated" policies.
+
+### 112.3 Local-first persistence — `lib/data.ts` + `lib/store.tsx`
+
+- `Order` / `ScheduledOrder` gain optional `customerPhone`, `customerAddress`, `createdAtMs`, `doneAtMs`.
+- New types in `lib/data.ts`: `Customer` {customerNumber, name, phone, address, lastSeenAtMs, orderCount, totalSpent} and `SaleRecord` {id (store-minted uuid), orderId, customerNumber, customerName, phone, address, delivery, lines: `SaleLine[]` (`PerFeedAmount` + feedNumber + pricePerLb), totalAmount, rungUpAtMs, day (local YYYY-MM-DD)}. New pure helpers: `localDay(ms)`, `saleRecordForOrder(order, rungUpAtMs?, id?)` (display lines, per-feed amounts, total = `orderCost`; rung-up moment is `doneAtMs` when present), `salesByFeed(sales)` (same within-one-feed rule as `aggregateByFeed`), `salesByDay(sales)` (newest day first: day, count, total dollars, day ledger).
+- Store: `customers` + `sales` live in the same LS payload (`feedstore-v2-state-v1`), with hydration, persistence, and cross-tab sync alongside orders/feeds. A sale is recorded EXACTLY ONCE when an order is marked done (`setStatus` done, idempotent by orderId — a second consecutive done records nothing) and removed on `undoLastDone` or any status change away from done, so re-marking done records a fresh one. The sale freezes the display lines, so a weighed order rings up its captured amount. The customer is upserted on `addOrder` (orderCount +1, contact from the form; blank phone/address never overwrite a known one) and again on sale (totalSpent += rung-up dollars; orderCount +1 only when the customer is new to the store, e.g. an order taken before §112). No seed customers/sales; empty start kept.
+- Front form (`FrontApp.tsx`): optional Phone and Address fields (address shown for all orders, labelled for deliveries). Stored on the order; blank stays blank. Voice drafts leave them alone.
+
+### 112.4 Supabase sync path — `lib/backend.ts` (no new npm dependency)
+
+Plain `fetch` to the Supabase REST API. `getBackendConfig()` reads `NEXT_PUBLIC_SUPABASE_URL` + `NEXT_PUBLIC_SUPABASE_ANON_KEY` (both required, else null); `isBackendConfigured()`. A localStorage-backed outbox (`feedstore-v2-sync-outbox-v1`): `enqueueSync(table, row, {op, dedupeKey, deleteKey})`, `flushSync(fetchImpl?)` best-effort, oldest first, stops at the first failure, never throws, never blocks the UI. Repeat upserts for the same row coalesce by dedupeKey (a feed re-priced three times syncs once, with the latest values). Upserts POST with `Prefer: resolution=merge-duplicates`; deletes use `?column=eq.value`. Pure, unit-tested helpers: `createSyncEntry`, `queueAdd`/`queueRemove`, `buildSyncRequest`, `feedSyncRow`/`customerSyncRow`/`saleSyncRows` (the sale's store-minted uuid id lets its lines reference it without waiting on an insert response). Wired in `store.tsx`: a sale row + its lines on record (and a sale delete on undo/bring-back), a feed upsert on add/price/rename, a feed delete on remove, a customer upsert on addOrder/sale — only when configured; when not configured the app stays local-only and the outbox simply waits. Settings About now names the two env vars the connection needs (and says "connected" when they are set).
+
+### 112.5 Feed CRUD — `lib/store.tsx` + `SettingsPanel.tsx`
+
+- `renameFeed(feedNumber, newName)` — inline name edit with Save/Cancel; blank ignored with an inline error. Orders and sales keep the name they were taken with.
+- `removeFeed(feedNumber)` — two-tap confirm (10s arm, like the role switch). Returns the blocking reason, or null on success. Blocked while any OPEN order uses the feed ("Feed N is on M open orders — finish or remove those orders first."); allowed once only done orders/sales reference it, since sales freeze names/prices. Also reports a number not on the list.
+- Bulk import — textarea + Import button, one feed per line, "number,name,price", comma or semicolon separated. Validated per line (whole number over 0, non-empty name, price over $0.00); a bad line never blocks the good ones; an existing number is SKIPPED, never re-priced or renamed, and reported. Result line reports added / skipped with reasons. No invented names or prices: every line comes from the paste; the list still starts empty.
+
+### 112.6 Sales visibility — Weigh-ins tab `Sales` section (`FrontApp.tsx`)
+
+Reads the persisted sale records, not the notifications. Strip: Sales today count + Total rung up today $. Today's per-feed ledger (`salesByFeed` over today's sales). Per-day list (`salesByDay`, newest first): day, count, total $, per-feed lines. Empty state: "No sales recorded yet." Existing weigh-in event cards, "Weighed earlier", and "Still waiting" are untouched. No summed pounds anywhere. One existing test expectation moved with the feature: the Pass 54 test that marks a weighed order done and counts "$57.60" on the Weigh-ins tab went from 2 to 6 — the sale the done now records shows the same rung-up dollars four more times (Sales strip total, today's ledger line, per-day header, per-day per-feed line). The invariant it locks (no ordered $64.00, no edited $90.00) is unchanged.
+
+### 112.7 Gates + screenshots
+
+- `npx tsc --noEmit`: exit 0.
+- Vitest: **254/254, 11 files** (baseline 212/212, 10 files; +42: backend 15, data 4, store 11, FrontApp 10, plus the updated Pass 54 count test).
+- `node --test tests/voice-parser.test.ts`: **37/37**.
+- `.venv/bin/python -m unittest discover -s tests`: **139/139**.
+- `npm run build`: pass (routes `/`, `/_not-found`, `/privacy`; First Load 155 kB).
+- Migration check (PGlite, in-memory Postgres, `/tmp/pgcheck/check.mjs`, dev-time check only): 001 then 002, then 002 again (idempotency) — **passed**. Placeholder feeds deleted (0 rows), all tables/views present, views return correct aggregates, duplicate sale for one order rejected by the unique constraint, RLS enabled on all five new tables. Note: the harness creates the Supabase roles (`anon`, `authenticated`, `service_role`) first; bare Postgres does not have them, which is expected and is not a migration defect.
+- Playwright: **89/89, 23 files** (baseline 84/84, 22 files; +5 `e2e/sales112.spec.ts`). First run of this pass showed 57 passed / 32 failed, all 32 `ERR_CONNECTION_REFUSED` on `localhost:4173` because the dev server was not running; re-run with it up passed clean.
+- Run note: 8 spec files hardcode `http://localhost:4173` (the `npm start` dev server), so the suite needs that server running alongside the Playwright webServer on :3000.
+- Screenshots (stamp 202611260545 UTC, read by eye at real sizes, `shots/`): `tv-202611260545.png` (empty board, 0 done · $0.00 rung up), `front-202611260545.png` (empty, Phone/Address fields visible, "No feeds in the list yet" note), `phone-202611260545.png` (empty, 0/0), `front-weighins-202611260545.png` (fixture-seeded: Sales section with Sales today 1, Total rung up today $50.40, today's per-feed ledger, per-day card Thu Nov 26 2026, labels distinct from the weigh strip above), `front-settings-feeds-202611260545.png` (full page, fixture feed list: Rename/Remove per row, Add feed, bulk import, About line naming the two env vars). Two shot-script fixes made while verifying: the settings-feeds shot now dismisses the weigh banner and takes a full page, or the table sat below the fold. Note: the 0545 settings-feeds file was written twice in the same minute (viewport, then full page); the file on disk is the full-page version.
+
+### 112.8 Push record
+
+TBD — filled after a green checkpoint push.
+
+### 112.9 Open items + what was NOT done
+
+- **Live Vercel + Supabase approved by Westin 2026-11-25 22:41 MST — NOT created yet, on purpose.** Vercel is not connected (the parent agent is asking Westin to connect it now); Supabase has no connector here, so the project goes through the browser dashboard. The agent must NOT deploy to Vercel or create a live Supabase project until the accounts are connected. The exact steps are in README ("Deploy on Vercel" + "Supabase project steps"): create the Supabase project, run 001 then 002 in the SQL Editor (or CLI `supabase link` + `db push`), copy Project URL + `anon` key, set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` in Vercel, redeploy, verify a sale appears in Table Editor (`sales` / `sale_lines` / `customers`). Until then the app works local-only; writes wait in the device sync outbox.
+- **Real feed list still needed (Westin).** The list is empty until he supplies it; Add-feed and bulk import are the ways in.
+- **Telegram bot still carries the placeholder vocabulary** (§111.2) — needs the real list wired when it exists.
+- **Weigh-in history sync is schema-only:** `weigh_ins` / `weigh_in_lines` exist in 002, but the app does not enqueue weigh events yet (sales + customers + feeds only). The Pi sync layer should write captures there when it lands.
+- Standing nits from Pass 96 §110.6 untouched.

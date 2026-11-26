@@ -11,8 +11,8 @@
 // feed list and no built-in price — feedName() / feedPrice() below
 // are last-resort fallbacks for a feed number with no list entry
 // ("Feed 7", $0.00), never a real name or price. The old demo seed
-// (Cracked Corn, Garcia, Customer 16, …) moved to tests/fixtures.ts
-// and is test data only — it must never ship to the live app.
+// moved to tests/fixtures.ts and is test data only — it must never
+// ship to the live app.
 
 export type OrderStatus = "incoming" | "weighing" | "ready" | "done";
 
@@ -30,6 +30,16 @@ export interface Order {
   id: string;
   customerNumber: number;
   customerName: string;
+  /** Optional contact, from the front form (§112): phone and address
+   *  are stored on the order so the sale record and the customer
+   *  record can carry them. Both optional — an order taken without
+   *  them still rings up. */
+  customerPhone?: string;
+  customerAddress?: string;
+  /** Epoch ms the order was taken / marked done. Absent on orders
+   *  saved before §112; the sale record falls back to "now" then. */
+  createdAtMs?: number;
+  doneAtMs?: number;
   lines: FeedLine[];
   status: OrderStatus;
   delivery: boolean;
@@ -59,6 +69,10 @@ export interface ScheduledOrder {
   id: string;
   customerNumber: number;
   customerName: string;
+  customerPhone?: string;
+  customerAddress?: string;
+  createdAtMs?: number;
+  doneAtMs?: number;
   lines: FeedLine[];
   delivery: true;
   day: string;
@@ -172,6 +186,135 @@ export function aggregateByFeed(orders: Order[]): PerFeedAmount[] {
 
 export function money(n: number): string {
   return `$${n.toFixed(2)}`;
+}
+
+/** One customer, built up from the front form (§112): the store
+ *  upserts this record on addOrder and again when the order is rung
+ *  up. orderCount counts orders taken; totalSpent counts dollars
+ *  rung up (sales only — an order that never reaches done adds no
+ *  dollars). Phone/address are whatever the form last gave; empty
+ *  strings mean "never given", never an invented value. */
+export interface Customer {
+  customerNumber: number;
+  name: string;
+  phone: string;
+  address: string;
+  lastSeenAtMs: number;
+  orderCount: number;
+  totalSpent: number;
+}
+
+/** One rung-up feed line inside a sale: the per-feed amount plus the
+ *  feed number and the price that was actually charged (frozen at
+ *  order/weigh time, like every other ring-up line). */
+export interface SaleLine extends PerFeedAmount {
+  feedNumber: number;
+  pricePerLb: number;
+}
+
+/** One completed order, frozen at ring-up (§112): the sale is the
+ *  record the Weigh-ins tab's Sales section reads, and the row the
+ *  Supabase sync path sends (sales + sale_lines). Lines are the
+ *  DISPLAY lines — captured when a weigh landed, ordered otherwise —
+ *  so the sale always prices what was actually rung up. The total is
+ *  orderCost, never a re-derived sum. `day` is the local calendar day
+ *  of rungUpAtMs (YYYY-MM-DD), the grouping key for the per-day list.
+ *  `id` is a uuid minted by the store at record time (the sales table
+ *  PK); saleRecordForOrder defaults it to `sale-<orderId>` when the
+ *  caller does not supply one. */
+export interface SaleRecord {
+  id: string;
+  orderId: string;
+  customerNumber: number;
+  customerName: string;
+  phone: string;
+  address: string;
+  delivery: boolean;
+  lines: SaleLine[];
+  totalAmount: number;
+  rungUpAtMs: number;
+  day: string;
+}
+
+/** Local calendar day (YYYY-MM-DD) for an epoch-ms timestamp. */
+export function localDay(ms: number): string {
+  const d = new Date(ms);
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${m}-${day}`;
+}
+
+/** Freeze an order into its sale record: display lines (captured
+ *  when weighed, ordered otherwise), per-feed amounts, total from
+ *  orderCost. The rung-up moment is the order's doneAtMs when it has
+ *  one, else the `rungUpAtMs` argument, else now — a sale is always
+ *  stamped at the moment the order was marked done, never at the
+ *  moment the order was taken. */
+export function saleRecordForOrder(o: Order, rungUpAtMs?: number, id?: string): SaleRecord {
+  const at = o.doneAtMs ?? rungUpAtMs ?? Date.now();
+  const lines: SaleLine[] = displayLines(o).map((l) => ({
+    feedNumber: l.feedNumber,
+    feedName: l.feedName,
+    qtyLb: l.qtyLb,
+    pricePerLb: l.pricePerLb,
+    amount: l.qtyLb * l.pricePerLb,
+  }));
+  return {
+    id: id ?? `sale-${o.id}`,
+    orderId: o.id,
+    customerNumber: o.customerNumber,
+    customerName: o.customerName,
+    phone: o.customerPhone ?? "",
+    address: o.customerAddress ?? "",
+    delivery: o.delivery,
+    lines,
+    totalAmount: orderCost(o),
+    rungUpAtMs: at,
+    day: localDay(at),
+  };
+}
+
+/** Per-feed ledger over a set of sales: pounds add up only within
+ *  one feed (same rule as aggregateByFeed, §26); dollars are the
+ *  only number that sums across feeds. First-seen feed order. */
+export function salesByFeed(sales: SaleRecord[]): PerFeedAmount[] {
+  return sales
+    .flatMap((s) => s.lines)
+    .reduce<PerFeedAmount[]>((acc, l) => {
+      const found = acc.find((a) => a.feedName === l.feedName);
+      if (found) {
+        found.qtyLb += l.qtyLb;
+        found.amount += l.amount;
+      } else {
+        acc.push({ feedName: l.feedName, qtyLb: l.qtyLb, amount: l.amount });
+      }
+      return acc;
+    }, []);
+}
+
+/** One row per day of sales, newest day first: day, sale count,
+ *  total dollars, and that day's per-feed ledger. */
+export interface SaleDay {
+  day: string;
+  count: number;
+  totalAmount: number;
+  lines: PerFeedAmount[];
+}
+export function salesByDay(sales: SaleRecord[]): SaleDay[] {
+  const byDay = new Map<string, SaleRecord[]>();
+  for (const s of sales) {
+    const list = byDay.get(s.day);
+    if (list) list.push(s);
+    else byDay.set(s.day, [s]);
+  }
+  return [...byDay.entries()]
+    .sort((a, b) => b[0].localeCompare(a[0]))
+    .map(([day, list]) => ({
+      day,
+      count: list.length,
+      totalAmount: list.reduce((sum, s) => sum + s.totalAmount, 0),
+      lines: salesByFeed(list),
+    }));
 }
 
 /** Missed flag: ticket waiting 15+ minutes and not ready/done. */

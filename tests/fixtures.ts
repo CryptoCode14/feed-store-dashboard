@@ -7,7 +7,7 @@
 // values, not the store's real feed list — Westin has not supplied
 // the real list yet.
 
-import type { FeedItem, Order, ScheduledOrder } from "../lib/data";
+import type { Customer, FeedItem, Order, SaleRecord, ScheduledOrder } from "../lib/data";
 
 /** The old placeholder feed list, as test data: numbers 7-11 with
  *  invented names and prices. The live app has no such list. */
@@ -156,6 +156,8 @@ export function fixtureState(overrides: {
   orders?: Order[];
   scheduled?: ScheduledOrder[];
   feeds?: FeedItem[];
+  customers?: Customer[];
+  sales?: SaleRecord[];
   settings?: { role: "tv" | "front" | "phone"; tuesdayShowTime: string; soundOn: boolean; voiceEndpoint: string };
   notifications?: unknown[];
   lastWeighInsReadAt?: number;
@@ -170,6 +172,8 @@ export function fixtureState(overrides: {
       voiceEndpoint: "",
     },
     feeds: overrides.feeds ?? TEST_FEEDS,
+    customers: overrides.customers ?? [],
+    sales: overrides.sales ?? [],
     lastDone: null,
     lastDoneStatus: null,
     notifications: overrides.notifications ?? [],

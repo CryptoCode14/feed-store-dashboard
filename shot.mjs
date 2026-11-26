@@ -73,6 +73,59 @@ const seedWeigh = async (page) => {
   );
 };
 
+// Sales seed for the Weigh-ins shot only (test data, never shipped):
+// the weigh seed plus one DONE order and its frozen sale record, so
+// the new Sales section has something to show. The front-weigh shot
+// above keeps the plain weigh seed, unchanged from §111.
+const localDay = (ms) => {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+const SALES_SEED = {
+  ...WEIGH_SEED,
+  orders: [
+    ...WEIGH_SEED.orders,
+    {
+      id: "ord-14",
+      customerNumber: 14,
+      customerName: "D. Miller",
+      lines: [line(8, "Barley", 180, 0.28)],
+      status: "done",
+      delivery: false,
+      scheduled: false,
+      ageMin: 58,
+      doneMinAgo: 12,
+      acknowledged: true,
+      netLb: 180,
+    },
+  ],
+  customers: [
+    { customerNumber: 14, name: "D. Miller", phone: "", address: "", lastSeenAtMs: Date.now(), orderCount: 1, totalSpent: 50.4 },
+  ],
+  sales: [
+    {
+      id: "00000000-0000-4000-8000-000000000014",
+      orderId: "ord-14",
+      customerNumber: 14,
+      customerName: "D. Miller",
+      phone: "",
+      address: "",
+      delivery: false,
+      lines: [{ feedNumber: 8, feedName: "Barley", qtyLb: 180, pricePerLb: 0.28, amount: 50.4 }],
+      totalAmount: 50.4,
+      rungUpAtMs: Date.now(),
+      day: localDay(Date.now()),
+    },
+  ],
+};
+
+const seedSales = async (page) => {
+  await page.addInitScript(
+    ([key, state]) => localStorage.setItem(key, state),
+    [LS_KEY, JSON.stringify(SALES_SEED)]
+  );
+};
+
 const shots = [
   { name: "front", url: "/?role=front", w: 1180, h: 820 },
   { name: "front-weigh", url: "/?role=front", w: 1180, h: 820, seed: true },
@@ -89,16 +142,34 @@ for (const s of shots) {
   await page.screenshot({ path: shot(s.name) });
   await page.close();
 }
-// Weigh-ins tab: seeded weigh, dismiss banner, open tab (badge should clear).
+// Weigh-ins tab: sales-seeded weigh, dismiss banner, open tab (badge should clear).
+// The sales seed (not the plain weigh seed) is what shows the Sales section.
 {
   const page = await browser.newPage({ viewport: { width: 1180, height: 820 } });
-  await seedWeigh(page);
+  await seedSales(page);
   await page.goto("http://localhost:4173/?role=front", { waitUntil: "networkidle" });
   await page.waitForTimeout(500);
   await page.getByRole("button", { name: "Dismiss notification" }).first().click();
   await page.getByRole("button", { name: "Weigh-ins" }).click();
   await page.waitForTimeout(500);
   await page.screenshot({ path: shot("front-weighins") });
+  await page.close();
+}
+// Settings tab with the fixture feed list: the feed table with
+// Rename/Remove per row plus the bulk-import form (§112). The weigh
+// seed carries a banner, so dismiss it first and scroll the feed
+// list into view, or the table sits below the fold.
+{
+  const page = await browser.newPage({ viewport: { width: 1180, height: 820 } });
+  await seedWeigh(page);
+  await page.goto("http://localhost:4173/?role=front&section=settings", { waitUntil: "networkidle" });
+  await page.waitForTimeout(500);
+  await page.getByRole("button", { name: "Dismiss notification" }).first().click().catch(() => {});
+  await page.getByRole("heading", { name: "Feed list and prices" }).scrollIntoViewIfNeeded();
+  await page.waitForTimeout(400);
+  // Full page: the 5-row table plus Add-feed plus bulk import do not
+  // fit in one 820px viewport, and a viewport shot would cut the rows.
+  await page.screenshot({ path: shot("front-settings-feeds"), fullPage: true });
   await page.close();
 }
 // Settings tab: the Pass 4 panels, summary strip, and the (empty) feed list.

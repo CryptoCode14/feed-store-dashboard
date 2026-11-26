@@ -122,7 +122,7 @@ export default function VoiceEntry({
       // its own (a lone number with no context is genuinely ambiguous,
       // so the parser rightly leaves it blank), the merge then kept the
       // pending order unchanged, and the board re-asked the same
-      // question. (2) "customer 16" named a customer, so the old rule
+      // question. (2) "customer 42" named a customer, so the old rule
       // ("a fresh order replaces the pending one") threw the pending
       // feed and action away and asked "Tare or full weight?" instead.
       // The fix stays in this component, not the parser: the parser's
@@ -474,7 +474,7 @@ export default function VoiceEntry({
           value={typedValue}
           onChange={(e) => setTypedValue(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && parseTyped()}
-          placeholder='Type it like you would say it: "customer 16 feed 7" or "16 7 capture"'
+          placeholder='Type it like you would say it: "customer 42 feed 7" or "42 7 capture"'
           className="input flex-1 min-w-0"
         />
         <button

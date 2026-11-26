@@ -8,7 +8,7 @@
 // the Telegram bot uses (telegram/parser.py mirrors these rules).
 //
 // Parser rules (terminology sheet):
-//  - customer: "customer 16" / "cust 16" / "ticket 16" / bare leading number
+//  - customer: "customer 42" / "cust 42" / "ticket 42" / bare leading number
 //  - feed: "feed 7" / "feed number 7" / "feed code 7" / "product 7"
 //  - action: tare / empty / full weight / final / gross / total / capture / weigh it
 //  - delivery: "delivery" / "it's a delivery" / "deliver it" / "for delivery"
@@ -78,8 +78,8 @@ export function feedVocabulary(feeds: FeedItem[]): Array<{ phrase: string; feedN
       if (!elsewhere) shorthands.push({ phrase: word, feedNumber });
     }
   }
-  // Longest-first: a full name ("cracked corn") must win over its
-  // shorthand ("corn") when both match.
+  // Longest-first: a full name must win over its shorthand
+  // when both match.
   return [...names, ...shorthands].sort((a, b) => b.phrase.length - a.phrase.length);
 }
 
@@ -152,7 +152,7 @@ export function parseVoiceText(raw: string, feeds: FeedItem[] = []): ParsedOrder
   else if (/\b(full weight|final weight|gross|total weight|capture|weigh it|get weight|full|weigh)\b/.test(text))
     out.action = "full";
 
-  // customer number: "customer 16" / "cust 16" / "ticket 16" — all number
+  // customer number: "customer 42" / "cust 42" / "ticket 42" — all number
   // words, longest-first, same as the feed regex: "seventy" must not match
   // as "seven", and a tens+ones compound ("sixty seven" = 67) must match
   // whole instead of stopping at the tens word. The customer regex was
@@ -193,17 +193,17 @@ export function parseVoiceText(raw: string, feeds: FeedItem[] = []): ParsedOrder
   // Feed NAMES resolve before the numeric feed regex (Pass 90, §104),
   // and single-word shorthands resolve in the same loop (Pass 91, §105):
   // the combined list is tried longest-first with word boundaries, so a
-  // full name ("cracked corn") still wins over its shorthand ("corn")
+  // a full name still wins over its shorthand
   // and a shorthand behaves exactly like a name — it skips the numeric
   // regex, wins on contradiction, and suppresses the ambiguous-word
-  // flag. The regex alone turns "customer 16 sweet feed 200 pounds" into
-  // feedNumber 200, because "feed 200" reads as a feed reference inside
-  // the name "sweet feed". Names are tried longest-first with word
-  // boundaries, so a name match wins on contradiction too: "customer 16
-  // feed 8 cracked corn" resolves to feed 7, the named feed, not the
-  // stated number. A name match also skips the ambiguous-word flag from
-  // the number regex, so "feed sixteen cracked corn" cannot flag a feed
-  // the name already settled.
+  // flag. The regex alone turns a feed name ending in "feed" plus a
+  // quantity ("… feed 200 pounds") into feedNumber 200, because
+  // "feed 200" reads as a feed reference inside the name. Names are
+  // tried longest-first with word boundaries, so a name match wins on
+  // contradiction too: a named feed resolves to the named feed, not
+  // the stated number. A name match also skips the ambiguous-word
+  // flag from the number regex, so a number word inside a matched
+  // name cannot flag a feed the name already settled.
   let nameMatched = false;
   const feedNames = feedVocabulary(feeds);
   for (const candidate of feedNames) {
@@ -224,7 +224,7 @@ export function parseVoiceText(raw: string, feeds: FeedItem[] = []): ParsedOrder
   // "pellets" names two or more feeds on the list (Pass 92, §106)
   // and resolves to neither — instead the parser carries the
   // candidate list. Only when no feed resolved at all: a stated
-  // number ("feed 8 pellets") or a name ("layer pellets") already
+  // number or a full name already
   // settles the feed, so neither raises candidates. Candidates ride
   // along even when the customer is missing, so the front can
   // surface the question once the customer is answered instead of
@@ -266,7 +266,7 @@ export function parseVoiceText(raw: string, feeds: FeedItem[] = []): ParsedOrder
   }
 
   // the one short question when something is missing
-  // Pass 93 (§107): feed is asked BEFORE action. "customer 16 400
+  // Pass 93 (§107): feed is asked BEFORE action. "customer 42 400
   // pounds" — customer known, feed missing, action unknown — used to
   // ask "Tare or full weight?", assuming weigh intent for a sentence
   // that is genuinely ambiguous between an order and a weigh capture.

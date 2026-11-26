@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Settings, Tv, Tablet, Smartphone, Clock, DollarSign, Mic, Info, Bell } from "lucide-react";
 import { useStore } from "../lib/store";
 import { voiceServiceConnected } from "../lib/voice";
+import { isBackendConfigured } from "../lib/backend";
 
 type RoleKey = "tv" | "front" | "phone";
 type RoleLabel = "TV board" | "Front tablet" | "Phone remote";
@@ -22,6 +23,8 @@ export default function SettingsPanel() {
     feeds,
     updateFeedPrice,
     addFeed,
+    renameFeed,
+    removeFeed,
     // The role-switch notice lives in the store, not here: switching
     // the role unmounts this panel in the same commit, so a local
     // saved message could never paint (Pass 27, §42). The role router
@@ -48,6 +51,95 @@ export default function SettingsPanel() {
   const [newFeedName, setNewFeedName] = useState("");
   const [newFeedPrice, setNewFeedPrice] = useState("");
   const [addFeedError, setAddFeedError] = useState<string | null>(null);
+  // Rename: which feed is being renamed inline, and the draft name.
+  const [renamingFeed, setRenamingFeed] = useState<number | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [renameError, setRenameError] = useState<string | null>(null);
+  // Remove is two-tap, like the role switch: the first tap arms the
+  // button, the second confirms. An armed remove expires after 10s.
+  const [confirmRemove, setConfirmRemove] = useState<number | null>(null);
+  const [removeError, setRemoveError] = useState<string | null>(null);
+  useEffect(() => {
+    if (confirmRemove === null) return;
+    const t = setTimeout(() => setConfirmRemove(null), 10000);
+    return () => clearTimeout(t);
+  }, [confirmRemove]);
+  // Bulk import: one feed per line, "number,name,price".
+  const [importText, setImportText] = useState("");
+  const [importResult, setImportResult] = useState<string | null>(null);
+
+  const saveRename = (feedNumber: number) => {
+    const name = renameDraft.trim();
+    if (!name) {
+      setRenameError("Enter a feed name.");
+      return;
+    }
+    setRenameError(null);
+    renameFeed(feedNumber, name);
+    setRenamingFeed(null);
+    setRenameDraft("");
+  };
+
+  const handleRemove = (feedNumber: number) => {
+    if (confirmRemove !== feedNumber) {
+      setConfirmRemove(feedNumber);
+      setRemoveError(null);
+      return;
+    }
+    setConfirmRemove(null);
+    // removeFeed returns the blocking reason, or null on success.
+    // A feed on an open order cannot go: the order would point at a
+    // feed that no longer exists. Done orders and sales are fine —
+    // they freeze their own names and prices.
+    const reason = removeFeed(feedNumber);
+    setRemoveError(reason);
+  };
+
+  const handleImport = () => {
+    // One feed per line: "number,name,price", comma or semicolon
+    // separated. Validated per line; a bad line never blocks the good
+    // ones. An existing number is SKIPPED, never re-priced or
+    // renamed — the list entry is the store's own record, and a bulk
+    // paste must not silently overwrite it.
+    const seen = new Set(feeds.map((f) => f.feedNumber));
+    let added = 0;
+    const skipped: string[] = [];
+    for (const rawLine of importText.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      const parts = line.split(/[,;]/).map((p) => p.trim());
+      if (parts.length !== 3) {
+        skipped.push(`"${line}": needs number, name, price.`);
+        continue;
+      }
+      const num = parseInt(parts[0], 10);
+      if (Number.isNaN(num) || num <= 0 || String(num) !== parts[0]) {
+        skipped.push(`"${line}": feed number must be a whole number over 0.`);
+        continue;
+      }
+      if (seen.has(num)) {
+        skipped.push(`Feed ${num}: already on the list, skipped.`);
+        continue;
+      }
+      if (!parts[1]) {
+        skipped.push(`"${line}": feed name is empty.`);
+        continue;
+      }
+      const price = parseFloat(parts[2]);
+      if (Number.isNaN(price) || price <= 0) {
+        skipped.push(`"${line}": price must be over $0.00 per lb.`);
+        continue;
+      }
+      addFeed({ feedNumber: num, feedName: parts[1], pricePerLb: price });
+      seen.add(num);
+      added++;
+    }
+    setImportResult(
+      `Imported ${added} feed${added === 1 ? "" : "s"}.` +
+        (skipped.length > 0 ? ` Skipped ${skipped.length}: ${skipped.join(" ")}` : "")
+    );
+    if (added > 0) setImportText("");
+  };
 
   const handleAddFeed = () => {
     const num = parseInt(newFeedNumber, 10);
@@ -144,8 +236,8 @@ export default function SettingsPanel() {
     // keystroke of "1.25"): typing "1." committed $1.00 the moment the
     // "1" landed, so an abandoned "1." edit silently re-priced the feed
     // to $1.00/lb, and the live-price weigh surfaces re-priced every
-    // open weigh-in with it (banner $133.45 → $240.75 in the Pass 37
-    // probe). The price commits on blur — or Enter, which blurs — when
+    // open weigh-in with it (the banner read a much higher total in
+    // the Pass 37 probe). The price commits on blur — or Enter, which blurs — when
     // the value is finished or abandoned, and the guards in commitPrice
     // leave the stored price alone for a half-typed draft.
     const value = parseFloat(raw);
@@ -303,12 +395,42 @@ export default function SettingsPanel() {
             <tr>
               <th className="font-label" style={{ padding: "12px", fontSize: 12, fontWeight: 600, color: "var(--color-ink-soft)", textTransform: "uppercase" }}>Feed</th>
               <th className="font-label" style={{ padding: "12px", fontSize: 12, fontWeight: 600, color: "var(--color-ink-soft)", textAlign: "right", textTransform: "uppercase" }}>Price per lb</th>
+              <th className="font-label" style={{ padding: "12px", fontSize: 12, fontWeight: 600, color: "var(--color-ink-soft)", textAlign: "right", textTransform: "uppercase" }}>Actions</th>
             </tr>
           </thead>
           <tbody>
             {feeds.map((feed) => (
               <tr key={feed.feedNumber} style={{ borderTop: "1px solid var(--color-line)" }}>
-                <td style={{ padding: 12, fontSize: 16, fontWeight: 600, color: "var(--color-ink)" }}>Feed {feed.feedNumber} · {feed.feedName}</td>
+                <td style={{ padding: 12, fontSize: 16, fontWeight: 600, color: "var(--color-ink)" }}>
+                  {renamingFeed === feed.feedNumber ? (
+                    <span style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                      <span style={{ whiteSpace: "nowrap" }}>Feed {feed.feedNumber} ·</span>
+                      <input className="input"
+                        aria-label={`New name for Feed ${feed.feedNumber}`}
+                        style={{ width: 170, height: 40 }}
+                        value={renameDraft}
+                        onChange={(e) => { setRenameDraft(e.target.value); setRenameError(null); }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") saveRename(feed.feedNumber);
+                          if (e.key === "Escape") { setRenamingFeed(null); setRenameDraft(""); setRenameError(null); }
+                        }}
+                      />
+                      <button className="btn btn-secondary" type="button" style={{ height: 40 }} onClick={() => saveRename(feed.feedNumber)}>
+                        Save
+                      </button>
+                      <button className="btn btn-ghost" type="button" style={{ height: 40 }} onClick={() => { setRenamingFeed(null); setRenameDraft(""); setRenameError(null); }}>
+                        Cancel
+                      </button>
+                    </span>
+                  ) : (
+                    <>Feed {feed.feedNumber} · {feed.feedName}</>
+                  )}
+                  {renameError && renamingFeed === feed.feedNumber && (
+                    <div style={{ fontSize: 13, color: "var(--color-danger)", marginTop: 4, fontWeight: 400 }}>
+                      {renameError}
+                    </div>
+                  )}
+                </td>
                 <td style={{ padding: 12, textAlign: "right" }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 4, justifyContent: "flex-end" }}>
                     <span style={{ fontSize: 13, color: "var(--color-ink-soft)" }}>$</span>
@@ -343,10 +465,29 @@ export default function SettingsPanel() {
                     </div>
                   )}
                 </td>
+                <td style={{ padding: 12, textAlign: "right" }}>
+                  <div style={{ display: "flex", gap: 6, justifyContent: "flex-end", flexWrap: "wrap" }}>
+                    <button className="btn btn-secondary" type="button" style={{ height: 40 }}
+                      aria-label={`Rename Feed ${feed.feedNumber}`}
+                      onClick={() => { setRenamingFeed(feed.feedNumber); setRenameDraft(feed.feedName); setRenameError(null); }}>
+                      Rename
+                    </button>
+                    <button className="btn btn-danger-ghost" type="button" style={{ height: 40 }}
+                      aria-label={`Remove Feed ${feed.feedNumber}`}
+                      onClick={() => handleRemove(feed.feedNumber)}>
+                      {confirmRemove === feed.feedNumber ? "Tap again" : "Remove"}
+                    </button>
+                  </div>
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
+        )}
+        {removeError && (
+          <div style={{ fontSize: 13, color: "var(--color-danger)", marginTop: 8 }}>
+            {removeError}
+          </div>
         )}
         {/* Add a feed — the list starts empty, and this is how it gets
             filled in. Number is the feed's identity (the same number
@@ -397,6 +538,31 @@ export default function SettingsPanel() {
             {addFeedError}
           </div>
         )}
+        {/* Bulk import (§112): paste the store's list, one feed per
+            line — "number,name,price", comma or semicolon. Each line
+            is validated on its own; a bad line never blocks the good
+            ones, and a number already on the list is skipped, never
+            re-priced or renamed. Nothing here invents a feed: every
+            line comes from the paste. */}
+        <div style={{ marginTop: 16 }}>
+          <label className="field-label" htmlFor="bulk-import">Bulk import — one feed per line: number, name, price</label>
+          <textarea className="input" id="bulk-import"
+            aria-label="Bulk import feed list"
+            rows={3}
+            style={{ width: "100%", height: "auto", minHeight: 84, resize: "vertical", padding: "10px 12px" }}
+            value={importText}
+            onChange={(e) => { setImportText(e.target.value); setImportResult(null); }}
+            placeholder="One feed per line: number, name, price"
+          />
+          <button className="btn btn-secondary" type="button" onClick={handleImport} style={{ height: 48, marginTop: 8 }}>
+            Import feeds
+          </button>
+          {importResult && (
+            <div style={{ fontSize: 13, color: "var(--color-ink)", marginTop: 8 }}>
+              {importResult}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* 4. Alerts */}
@@ -439,7 +605,10 @@ export default function SettingsPanel() {
           <Info className="w-5 h-5 text-ink-soft" />
           <h3 style={{ fontSize: 18, fontWeight: 700, margin: 0, color: "var(--color-ink)" }}>About this app</h3>
         </div>
-        <p style={{ fontSize: 14, color: "var(--color-ink)" }}>v2 · Next.js · Local-first — Supabase is not connected yet</p>
+        <p style={{ fontSize: 14, color: "var(--color-ink)" }}>v2 · Next.js · Local-first — {isBackendConfigured() ? "Supabase is connected" : "Supabase is not connected yet"}</p>
+        {!isBackendConfigured() && (
+          <p style={{ marginTop: 4, fontSize: 14, color: "var(--color-ink)" }}>To connect it, set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY in Vercel (see README). Until then the board keeps working from this device alone, and sales, customers, and feeds wait in its sync outbox.</p>
+        )}
         <p style={{ marginTop: 4, fontSize: 14, color: "var(--color-ink)" }}>The board keeps working if the internet drops: it shows the last board it loaded.</p>
       </div>
     </>
