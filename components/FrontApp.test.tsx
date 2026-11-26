@@ -1323,6 +1323,46 @@ describe("Pass 90 (§104): a plain typed order sentence lands as an order, not t
   });
 });
 
+describe("Pass 91 (§105): a single-word feed shorthand lands as an order, a rejected word still asks", () => {
+  const typeOrder = (text: string) => {
+    const input = screen.getByPlaceholderText(/Type it like you would say it/);
+    fireEvent.change(input, { target: { value: text } });
+    fireEvent.keyDown(input, { key: "Enter" });
+  };
+  const voiceSection = () =>
+    screen.getByText("Talk to take an order").closest("section") as HTMLElement;
+
+  it("'customer 16 corn 400 pounds' approves as an order for Cracked Corn", () => {
+    renderApp();
+    typeOrder("customer 16 corn 400 pounds");
+    const voice = within(voiceSection());
+    expect(voice.getByText("Customer 16", { exact: true })).toBeInTheDocument();
+    expect(voice.getByText("Feed 7 · Cracked Corn")).toBeInTheDocument();
+    expect(voice.getByText("400 lbs")).toBeInTheDocument();
+    expect(voice.getByText("Order", { exact: true })).toBeInTheDocument();
+    expect(screen.queryByText("Tare or full weight?", { exact: true })).toBeNull();
+  });
+
+  it("'customer 16 alfalfa 200 pounds' approves as an order for Alfalfa Pellets", () => {
+    renderApp();
+    typeOrder("customer 16 alfalfa 200 pounds");
+    const voice = within(voiceSection());
+    expect(voice.getByText("Feed 11 · Alfalfa Pellets")).toBeInTheDocument();
+    expect(voice.getByText("200 lbs")).toBeInTheDocument();
+    expect(voice.getByText("Order", { exact: true })).toBeInTheDocument();
+  });
+
+  it("'pellets' still asks — it names two feeds, so no approval card appears", () => {
+    renderApp();
+    typeOrder("customer 16 pellets 200 pounds");
+    expect(screen.getByText("Tare or full weight?", { exact: true })).toBeInTheDocument();
+    expect(screen.queryByText("Order", { exact: true })).toBeNull();
+    typeOrder("customer 16 pellets capture");
+    expect(screen.getByText("Which feed?", { exact: true })).toBeInTheDocument();
+    expect(screen.queryByText("Order", { exact: true })).toBeNull();
+  });
+});
+
 describe("Pass 37 (§52): a price commits on blur, never mid-keystroke; a price edit never re-prices an open weigh-in", () => {
   it("typing '1.' keystroke by keystroke never commits $1.00 — the integer prefix is not a price until blur", () => {
     renderApp();

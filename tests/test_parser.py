@@ -189,6 +189,58 @@ class TestParseCommand(unittest.TestCase):
         self.assertEqual(p["feed_number"], 7)
         self.assertIsNone(p["ambiguous"])
 
+    # Pass 91 (§105): single-word feed shorthands — see the ambiguity
+    # table in §105. A word resolves ONLY when it maps to exactly one feed.
+    def test_accepted_shorthands_resolve(self):
+        shorthands = [
+            ("corn", 7),
+            ("cracked", 7),
+            ("layer", 9),
+            ("sweet", 10),
+            ("alfalfa", 11),
+        ]
+        for word, num in shorthands:
+            with self.subTest(word=word):
+                p = parse_command(f"customer 16 {word} 100 pounds")
+                self.assertEqual(p["customer_number"], 16)
+                self.assertEqual(p["feed_number"], num)
+                self.assertEqual(p["quantity_lb"], 100)
+        # A shorthand works on the weigh path too, not just orders.
+        weigh = parse_command("customer 16 corn capture")
+        self.assertEqual(weigh["feed_number"], 7)
+        self.assertEqual(weigh["action"], "full")
+        self.assertIsNone(weigh["question"])
+
+    def test_shorthand_wins_on_contradiction(self):
+        p = parse_command("customer 16 feed 8 corn")
+        self.assertEqual(p["feed_number"], 7)
+
+    def test_shorthand_settles_feed_so_no_ambiguity_flag(self):
+        p = parse_command("customer 16 feed sixteen corn capture")
+        self.assertEqual(p["feed_number"], 7)
+        self.assertIsNone(p["ambiguous"])
+
+    def test_pellets_does_not_resolve(self):
+        # Layer Pellets AND Alfalfa Pellets. Exactly as before: no feed,
+        # the board asks (weigh question with no action, "Which feed?"
+        # on capture).
+        p = parse_command("customer 16 pellets 200 pounds")
+        self.assertIsNone(p["feed_number"])
+        self.assertEqual(p["question"], "Tare or full weight?")
+        p = parse_command("customer 16 pellets capture")
+        self.assertIsNone(p["feed_number"])
+        self.assertEqual(p["question"], "Which feed?")
+
+    def test_bare_feed_and_zero_match_word_do_not_resolve(self):
+        # "feed" is the numeric keyword and matches every feed; "mash"
+        # matches none. Both stay unresolved, questions exactly as before.
+        p = parse_command("customer 16 feed capture")
+        self.assertIsNone(p["feed_number"])
+        self.assertEqual(p["question"], "Which feed?")
+        p = parse_command("customer 16 mash 200 pounds")
+        self.assertIsNone(p["feed_number"])
+        self.assertEqual(p["question"], "Tare or full weight?")
+
 
 class TestNetWeight(unittest.TestCase):
     def test_customer_16_example(self):

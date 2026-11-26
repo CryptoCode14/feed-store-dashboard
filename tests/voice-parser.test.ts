@@ -170,6 +170,61 @@ describe("parseVoiceText", () => {
     assert.equal(p.feedNumber, 7);
     assert.equal(p.ambiguous, undefined);
   });
+
+  // Pass 91 (§105): single-word feed shorthands — a clerk says "corn",
+  // not "cracked corn". A word resolves ONLY when it maps to exactly one
+  // feed; the full ambiguity table is in §105.
+  it("resolves the accepted single-word shorthands", () => {
+    const shorthands: Array<[string, number]> = [
+      ["corn", 7],
+      ["cracked", 7],
+      ["layer", 9],
+      ["sweet", 10],
+      ["alfalfa", 11],
+    ];
+    for (const [word, num] of shorthands) {
+      const p = parseVoiceText(`customer 16 ${word} 100 pounds`);
+      assert.equal(p.customerNumber, 16);
+      assert.equal(p.feedNumber, num);
+      assert.equal(p.quantityLb, 100);
+    }
+    // A shorthand works on the weigh path too, not just orders.
+    const weigh = parseVoiceText("customer 16 corn capture");
+    assert.equal(weigh.feedNumber, 7);
+    assert.equal(weigh.action, "full");
+    assert.equal(weigh.question, undefined);
+  });
+
+  it("lets a shorthand win over a contradicting number, like a full name", () => {
+    const p = parseVoiceText("customer 16 feed 8 corn");
+    assert.equal(p.feedNumber, 7);
+  });
+
+  it("does not flag an ambiguous number word once a shorthand settled the feed", () => {
+    const p = parseVoiceText("customer 16 feed sixteen corn capture");
+    assert.equal(p.feedNumber, 7);
+    assert.equal(p.ambiguous, undefined);
+  });
+
+  it("'pellets' does not resolve — it names two feeds, so the question stands", () => {
+    // Layer Pellets AND Alfalfa Pellets. Exactly as before: no feed, the
+    // board asks (weigh question with no action, "Which feed?" on capture).
+    assert.equal(parseVoiceText("customer 16 pellets 200 pounds").feedNumber, undefined);
+    assert.equal(parseVoiceText("customer 16 pellets 200 pounds").question, "Tare or full weight?");
+    assert.equal(parseVoiceText("customer 16 pellets capture").feedNumber, undefined);
+    assert.equal(parseVoiceText("customer 16 pellets capture").question, "Which feed?");
+  });
+
+  it("'feed' with no number and a zero-match word do not resolve either", () => {
+    // "feed" is the numeric keyword and matches every feed; "mash"
+    // matches none. Both stay unresolved, questions exactly as before.
+    const bare = parseVoiceText("customer 16 feed capture");
+    assert.equal(bare.feedNumber, undefined);
+    assert.equal(bare.question, "Which feed?");
+    const zero = parseVoiceText("customer 16 mash 200 pounds");
+    assert.equal(zero.feedNumber, undefined);
+    assert.equal(zero.question, "Tare or full weight?");
+  });
 });
 
 describe("netWeight", () => {
