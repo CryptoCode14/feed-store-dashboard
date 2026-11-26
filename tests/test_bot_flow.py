@@ -30,10 +30,32 @@ import bot as bot_module  # noqa: E402
 class _FakeMessage:
     def __init__(self):
         self.replies = []
+        self.markups = []
         self.text = ""
 
-    async def reply_text(self, text):
+    async def reply_text(self, text, reply_markup=None):
         self.replies.append(text)
+        self.markups.append(reply_markup)
+
+
+class _FakeCallbackQuery:
+    def __init__(self, data, message=None):
+        self.data = data
+        self.message = message
+        self.answered = False
+        self.markup_removed = False
+
+    async def answer(self):
+        self.answered = True
+
+    async def edit_message_reply_markup(self, reply_markup=None):
+        self.markup_removed = reply_markup is None
+
+
+class _FakeCallbackUpdate:
+    def __init__(self, query):
+        self.callback_query = query
+        self.effective_chat = type("C", (), {"id": 1})()
 
 
 class _FakeUpdate:
@@ -66,9 +88,19 @@ class TestBotParseFlow(unittest.IsolatedAsyncioTestCase):
         os.environ.pop("SIMULATED_WEIGHT", None)
 
     async def _send(self, ctx, text):
+        upd = await self._send_upd(ctx, text)
+        return upd.message.replies
+
+    async def _send_upd(self, ctx, text):
         upd = _FakeUpdate(text)
         await self.bot.run_parse_flow(upd, ctx, text)
-        return upd.message.replies
+        return upd
+
+    async def _tap(self, ctx, data, message=None):
+        query = _FakeCallbackQuery(data, message=message)
+        upd = _FakeCallbackUpdate(query)
+        await self.bot.handle_pellets_callback(upd, ctx)
+        return query
 
     def _set_weight(self, weight):
         os.environ["SIMULATED_WEIGHT"] = str(weight)
@@ -439,6 +471,176 @@ class TestBotParseFlow(unittest.IsolatedAsyncioTestCase):
         # No pending order: "layer" alone is a fresh sentence with no
         # customer, so the customer is asked.
         self.assertTrue(any("Which customer?" in r for r in replies))
+
+    # --- Pass 95 (§109): pellets inline keyboard — tap, don't type ---
+
+    def _pellets_markup(self, upd):
+        # The markup attached to the pellets question reply on this
+        # update's message, or None if the question carried no keyboard.
+        for reply, markup in zip(upd.message.replies, upd.message.markups):
+            if "Which pellets: Layer or Alfalfa?" in reply:
+                return markup
+        return None
+
+    async def test_keyboard_attached_to_pellets_question(self):
+        ctx = _FakeContext()
+        upd = await self._send_upd(ctx, "customer 16 pellets capture")
+        markup = self._pellets_markup(upd)
+        self.assertIsNotNone(markup, "pellets question carried no keyboard")
+        rows = markup.inline_keyboard
+        self.assertEqual(len(rows), 1)
+        buttons = rows[0]
+        self.assertEqual(
+            [(b.text, b.callback_data) for b in buttons],
+            [("Layer Pellets", "pellets:9"), ("Alfalfa Pellets", "pellets:11")],
+        )
+
+    async def test_generic_feed_question_has_no_keyboard(self):
+        # The keyboard belongs to the pellets question only; the
+        # generic "Which feed?" stays plain text.
+        ctx = _FakeContext()
+        upd = await self._send_upd(ctx, "customer 16")
+        self.assertTrue(any("Which feed?" in r for r in upd.message.replies))
+        self.assertTrue(all(m is None for m in upd.message.markups))
+
+    async def test_tap_layer_completes_capture_like_typed_nine(self):
+        ctx = _FakeContext()
+        await self._save_tare(ctx)
+        upd = await self._send_upd(ctx, "customer 16 pellets capture")
+        query = await self._tap(ctx, "pellets:9", message=upd.message)
+        # The spinner clears: the query is answered, not left hanging.
+        self.assertTrue(query.answered)
+        # The dead buttons come off the question message.
+        self.assertTrue(query.markup_removed)
+        self.assertTrue(any("Net 130 lb" in r for r in upd.message.replies))
+        self.assertTrue(any("Feed 9" in r for r in upd.message.replies))
+        self.assertNotIn("pending", ctx.user_data)
+        with sqlite3.connect(os.environ["FEEDSTORE_DB"]) as conn:
+            row = conn.execute(
+                "SELECT feed_number, net FROM captures WHERE customer_number = 16"
+            ).fetchone()
+        self.assertEqual((row[0], row[1]), (9, 130.0))
+
+    async def test_tap_alfalfa_completes_tare_like_typed(self):
+        ctx = _FakeContext()
+        upd = await self._send_upd(ctx, "customer 16 pellets tare")
+        query = await self._tap(ctx, "pellets:11", message=upd.message)
+        self.assertTrue(query.answered)
+        self.assertTrue(query.markup_removed)
+        self.assertTrue(any("Tare saved for Customer 16" in r for r in upd.message.replies))
+        self.assertTrue(any("Next feed 11 ready" in r for r in upd.message.replies))
+        self.assertNotIn("pending", ctx.user_data)
+
+    async def test_tap_order_variant_asks_action_then_tare(self):
+        # The order variant has no action word: the tap names the feed
+        # and the bot asks the action question, exactly as typed "9" does.
+        ctx = _FakeContext()
+        upd = await self._send_upd(ctx, "customer 16 pellets 200 pounds")
+        query = await self._tap(ctx, "pellets:9", message=upd.message)
+        self.assertTrue(query.answered)
+        self.assertTrue(any("Tare or full weight?" in r for r in upd.message.replies))
+        self.assertEqual(ctx.user_data.get("awaiting"), "action")
+        replies = await self._send(ctx, "tare")
+        self.assertTrue(any("Tare saved for Customer 16" in r for r in replies))
+        self.assertTrue(any("Next feed 9 ready" in r for r in replies))
+        self.assertNotIn("pending", ctx.user_data)
+
+    async def test_stale_tap_after_completion_does_nothing(self):
+        # Double-tap: the first tap completes the order and clears the
+        # state; the second tap must not save a second capture or
+        # restart anything.
+        ctx = _FakeContext()
+        await self._save_tare(ctx)
+        upd = await self._send_upd(ctx, "customer 16 pellets capture")
+        await self._tap(ctx, "pellets:9", message=upd.message)
+        query2 = await self._tap(ctx, "pellets:9", message=upd.message)
+        self.assertTrue(query2.answered)
+        self.assertEqual(
+            sum("no longer needed" in r for r in upd.message.replies), 1
+        )
+        self.assertNotIn("pending", ctx.user_data)
+        with sqlite3.connect(os.environ["FEEDSTORE_DB"]) as conn:
+            count = conn.execute(
+                "SELECT COUNT(*) FROM captures WHERE customer_number = 16"
+            ).fetchone()[0]
+        self.assertEqual(count, 1)
+
+    async def test_stale_tap_with_no_pending_orders_nothing(self):
+        # The key stale property: a tap with no pending order must NOT
+        # feed "9" into a fresh flow (that would ask "Which customer?"
+        # and hijack the clerk's next message). It is ignored with one
+        # plain-words line and the state stays empty.
+        ctx = _FakeContext()
+        message = _FakeMessage()
+        query = await self._tap(ctx, "pellets:9", message=message)
+        self.assertTrue(query.answered)
+        self.assertEqual(
+            message.replies,
+            ["That choice is no longer needed. Send the order again if you still need it."],
+        )
+        self.assertFalse(any("Which customer?" in r for r in message.replies))
+        self.assertNotIn("pending", ctx.user_data)
+        self.assertNotIn("awaiting", ctx.user_data)
+
+    async def test_stale_tap_wrong_digit_leaves_flow_intact(self):
+        # A tap outside the candidates (pellets:7) is stale, and the
+        # pending order is untouched: the typed answer still completes.
+        ctx = _FakeContext()
+        upd = await self._send_upd(ctx, "customer 16 pellets tare")
+        query = await self._tap(ctx, "pellets:7", message=upd.message)
+        self.assertTrue(query.answered)
+        self.assertTrue(any("no longer needed" in r for r in upd.message.replies))
+        # The question is still pending, so the buttons stay: stripping
+        # them would leave the clerk at a step with no UI.
+        self.assertFalse(query.markup_removed)
+        self.assertEqual(ctx.user_data.get("awaiting"), "pellets")
+        replies = await self._send(ctx, "layer")
+        self.assertTrue(any("Tare saved for Customer 16" in r for r in replies))
+        self.assertTrue(any("Next feed 9 ready" in r for r in replies))
+
+    async def test_stale_tap_after_cancel_orders_nothing(self):
+        ctx = _FakeContext()
+        upd = await self._send_upd(ctx, "customer 16 pellets 200 pounds")
+        cancel_upd = _FakeUpdate("/cancel")
+        await self.bot.cancel_cmd(cancel_upd, ctx)
+        self.assertNotIn("pending", ctx.user_data)
+        query = await self._tap(ctx, "pellets:11", message=upd.message)
+        self.assertTrue(query.answered)
+        self.assertTrue(any("no longer needed" in r for r in upd.message.replies))
+        self.assertNotIn("pending", ctx.user_data)
+        with sqlite3.connect(os.environ["FEEDSTORE_DB"]) as conn:
+            count = conn.execute("SELECT COUNT(*) FROM captures").fetchone()[0]
+        self.assertEqual(count, 0)
+
+    async def test_tap_with_no_message_does_not_crash(self):
+        # The question message was deleted: there is nowhere to reply
+        # and no flow to continue. The answered query is the reply.
+        ctx = _FakeContext()
+        await self._send(ctx, "customer 16 pellets 200 pounds")
+        query = await self._tap(ctx, "pellets:9", message=None)
+        self.assertTrue(query.answered)
+        self.assertEqual(ctx.user_data.get("awaiting"), "pellets")
+
+    async def test_tap_on_inaccessible_message_does_not_crash(self):
+        # An old message Telegram reports as InaccessibleMessage has
+        # no reply_text: the tap is ignored, not crashed on, and the
+        # pending order is untouched.
+        ctx = _FakeContext()
+        await self._send(ctx, "customer 16 pellets 200 pounds")
+        query = await self._tap(ctx, "pellets:9", message=object())
+        self.assertTrue(query.answered)
+        self.assertEqual(ctx.user_data.get("awaiting"), "pellets")
+
+    async def test_disallowed_chat_tap_gets_nothing(self):
+        # Same silent-ignore policy as every other handler: no reply,
+        # no state change, and the query is not even answered.
+        ctx = _FakeContext()
+        ctx.bot_data = {"allowed_ids": {999}}
+        message = _FakeMessage()
+        query = await self._tap(ctx, "pellets:9", message=message)
+        self.assertFalse(query.answered)
+        self.assertEqual(message.replies, [])
+        self.assertEqual(ctx.user_data, {})
 
     # --- Delivery flag: parsed, stored, and shown (§88.1) ---
 

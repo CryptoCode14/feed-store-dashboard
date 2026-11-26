@@ -4577,9 +4577,134 @@ Stamp 202611260116, real build `h-_B5YodZDyST-Hi9HQw1`, :4173. All 7 shots read:
 
 ### 108.7 Push record
 
+- PUSHED TO MAIN: save point at this pass. dashboard-v2 `b7b1334` ("Pass 94: bot pellets parity — Telegram asks 'Which pellets: Layer or Alfalfa?' (text path; keyboard deferred); §108"), merged to main as `079c58f` ("Merge dashboard-v2 into main (save point, Pass 94)"), pushed 2026-11-26 ~01:30 UTC via gh HTTPS as CryptoCode14. Verified on origin: main `079c58f`, dashboard-v2 is this record commit. Work continues on dashboard-v2; push again at the next green checkpoint. The :4173 server is the plain `python3 -m http.server 4173 -d out` (npm → sh 41929 → python 41930), still alive at pass end, serving the rebuilt `out/` (real build `h-_B5YodZDyST-Hi9HQw1`).
+
 ### 108.8 Observations + what's next
 
 - **The bot/front pellets gap is closed on the text path; the tap path is the remaining half.** The keyboard follow-up is scoped in §108.4 (CallbackQueryHandler + `pellets:9` / `pellets:11` data + shared `_pellets_choice` helper). Until it lands, Telegram clerks type "layer" / "9" — the same words the front's tap buttons send.
 - **"16 pellets capture" is a parser-shaped sentence, not a bot bug.** The bare-lead regex needs two numbers, so "16" + a word is not a customer. The front has the same shape (its lead regex is identical). If Westin ever reports "16 pellets capture" asking "Which customer?" on either surface, the fix belongs in both parsers' lead regex, not in the bot.
 - **The §83.2 seed race and the §97.2 point 2 probe transient remain watch items; this pass ran no sync probe.** The server tree was found ALIVE at pass start; the §105.6 service-restart watch item stays open.
 - **Standing nits, re-checked this pass and still open, none fixed here:** DONE column "2" count; white below the TV clear band ~231.5px (DO NOT TOUCH); settings role labels two-line (§86.3); front rail "waiting 22 min" under MISSED (§66.7); 5-line form boundary (§46); phone header name; the 390px voice input placeholder truncates mid-phrase (standard input behavior, full text visible at 1180px).
+
+## 109 Pass 95 — POLISH: pellets inline keyboard — tap, don't type (2026-11-26, overnight)
+
+### 109.1 Investigation — what existed, and the shim chosen
+
+**Verified first:** origin main `079c58f`, dashboard-v2 `0996275` (Pass 94 save point), clean tree, work on dashboard-v2. Server found ALIVE at pass start (npm → sh 41929 → python 41930, / 200, build `h-_B5YodZDyST-Hi9HQw1`); no §105.6 service-restart incident this pass.
+
+**What existed:** the bot had no callback handling at all (zero `CallbackQueryHandler` / `InlineKeyboardButton` references, re-verified). Pass 94 built the text path: the bot asks "Which pellets: Layer or Alfalfa?" and accepts typed answers, routed through `_pellets_choice` in `telegram/bot.py` (line 361), with an `awaiting="pellets"` slot. The pellets question is asked from exactly one call site in `run_parse_flow` (the step-3 feed branch), which also covers the re-ask after a garbage answer.
+
+**The awkwardness, measured exactly as Pass 94 recorded it:** `run_parse_flow` replies through `update.message.reply_text` at every site (34 `reply_text` call sites in the file), but a callback update carries `update.callback_query.message`, not `update.message` (`update.message` is None on a callback). The choice cannot just be fed back as text without a shim or a refactor of the reply path.
+
+**Shim chosen (named before building): the stand-in update adapter.** The callback handler builds `SimpleNamespace(message=query.message, effective_chat=update.effective_chat)` and calls `run_parse_flow(adapter, context, digit)`, feeding the tapped digit ("9" / "11") as the text. The adapter points `.message` at the question message, so every reply lands as a new message in the same chat. The real update is never mutated. This leaves all 34 reply sites untouched; the only `run_parse_flow` change is `reply_markup=_pellets_keyboard()` on the single pellets-question reply. Feeding the digit as text is safe by measurement, not by assumption: `parse_command("9")` returns all-None fields with no ambiguous flag (verified live in the probe), so the merge adds nothing and the `awaiting=="pellets"` branch resolves it through the same `_pellets_choice` the typed path uses. The GLM sketch's alternative shim (`update.message = query.message`) was NOT used: it mutates a library object and crashes when the message is gone.
+
+### 109.2 What was built — `telegram/bot.py` only, front untouched
+
+- **`_pellets_keyboard()`:** one row, two buttons, "Layer Pellets" (`pellets:9`) / "Alfalfa Pellets" (`pellets:11`), attached to the pellets question reply only. The generic "Which feed?" stays plain text (locked by test).
+- **`handle_pellets_callback`**, registered as `CallbackQueryHandler(handle_pellets_callback, pattern=r"^pellets:\d+$")` after the message handlers in `main()`:
+  1. Silent-ignore for disallowed chats first, same policy as every other handler (no reply, no state change, query not answered — locked by test).
+  2. `await query.answer()` first, always, best-effort (try/except, like the typing indicator in `handle_voice`): the spinner clears even if everything after fails. A tap that leaves Telegram spinning is a defect, and the transcript verifies `answered=True` on every path.
+  3. Guard: `query.message is None` or no `reply_text` (an old message Telegram reports as `InaccessibleMessage`, which has no `reply_text` — verified against installed PTB 22.8). The answered query is the reply; nothing is routed, nothing crashes.
+  4. Stale guard BEFORE any routing (see §109.4).
+  5. Valid tap: keyboard removed best-effort, then the adapter routes the digit through `run_parse_flow`, wrapped in the same plain-words try/except `handle_text` has.
+- **No duplicated choice logic:** the tap routes through the same `_pellets_choice` helper and the same flow the typed answer takes — the action question, tare completion, and capture completion are all shared. No `lib/voice.ts` change, so the differential corpus is untouched.
+
+### 109.3 Scripted transcript — bot handlers driven in-process, no token, no Telegram
+
+Probe `probe95.py` (deleted before committing; the transcript below is its output, with the probe's re-printed replies collapsed to the new lines only). Weights: tare 210, full 340, net 130.
+
+```
+--- CAPTURE variant: pellets sentence, question WITH buttons, tap Layer ---
+CLERK: customer 16 pellets capture
+BOT:   Which pellets: Layer or Alfalfa?
+KEYBOARD: [('Layer Pellets', 'pellets:9'), ('Alfalfa Pellets', 'pellets:11')]
+TAP:   pellets:9 -> query answered=True, keyboard removed=True
+BOT:   Customer 16, Feed 9 — Full Weight 340 lb, Tare 210 lb, Net 130 lb. You can move.
+
+--- TARE variant: tap Alfalfa ---
+CLERK: customer 16 pellets tare
+BOT:   Which pellets: Layer or Alfalfa?
+TAP:   pellets:11 -> query answered=True, keyboard removed=True
+BOT:   Tare saved for Customer 16 — 210 lb. Next feed 11 ready.
+
+--- ORDER variant: tap, then action question, then tare ---
+CLERK: customer 16 pellets 200 pounds
+BOT:   Which pellets: Layer or Alfalfa?
+TAP:   pellets:9 -> query answered=True, keyboard removed=True
+BOT:   Tare or full weight?
+CLERK: tare
+BOT:   Tare saved for Customer 16 — 210 lb. Next feed 9 ready.
+
+--- STALE TAP: double-tap after completion ---
+TAP:   pellets:9 -> query answered=True, keyboard removed=True
+BOT:   That choice is no longer needed. Send the order again if you still need it.
+CAPTURES ROWS: 1
+
+--- STALE TAP: no pending order at all ---
+TAP:   pellets:9 -> query answered=True, keyboard removed=True
+BOT:   That choice is no longer needed. Send the order again if you still need it.
+USER_DATA AFTER STALE TAP: {}
+
+--- STALE TAP: wrong digit while pellets pending, flow intact ---
+CLERK: customer 16 pellets tare
+BOT:   Which pellets: Layer or Alfalfa?
+TAP:   pellets:7 -> query answered=True, keyboard removed=False
+BOT:   That choice is no longer needed. Send the order again if you still need it.
+AWAITING AFTER WRONG-DIGIT TAP: pellets
+CLERK: layer
+BOT:   Tare saved for Customer 16 — 210 lb. Next feed 9 ready.
+```
+
+Every variant completes exactly as the typed answer does (Pass 94 §108.3 transcript is the typed baseline). One probe artifact, not an app bug: the first probe run showed the tare variant saving 340 lb because `SIMULATED_WEIGHT` was still 340 from the capture variant; the probe was fixed to set 210 first and re-run clean.
+
+### 109.4 Stale-tap behavior — what a late tap does instead
+
+A tap is stale when `awaiting != "pellets"`, the digit is not numeric, or the digit is not in the pending `feed_candidates`. A stale tap never completes the wrong order, never crashes, and never touches state: the clerk gets one plain-words line, "That choice is no longer needed. Send the order again if you still need it." (no em dash), and `user_data` is unchanged. The key property, locked by test: a stale tap must NOT start a fresh flow — feeding "9" to `run_parse_flow` with no pending order would ask "Which customer?" and hijack the clerk's next message, so the guard runs before any routing. Cases, all transcript- and test-verified:
+
+- **Double-tap after completion:** first tap completes the order and clears state; the second tap gets the stale line, no second capture row (captures stay 1).
+- **Tap with no pending order:** stale line only, no "Which customer?", `user_data` stays `{}`.
+- **Tap after /cancel:** stale line only, nothing saved. (`cancel_cmd` pops both `pending` and `awaiting`, verified in the code.)
+- **Wrong digit (`pellets:7`) while pellets pending:** stale line, `awaiting` stays `"pellets"`, and the typed answer still completes afterward — the pending order is untouched.
+- **Tap on a deleted / inaccessible question message:** the query is answered and the tap is ignored; no crash, no reply attempt on a message with no `reply_text`.
+- **Keyboard removal rule:** buttons come off on a valid tap and on a stale tap whose question is really gone (so dead buttons cannot be tapped again), but NOT on a wrong digit while the pellets question is still pending — stripping them there would leave the clerk at a step with no UI and only typing to recover. That distinction came from the second-model review (§109.5) and is locked by test (`markup_removed` False in the wrong-digit case, True everywhere else).
+
+### 109.5 Models used — GLM 5.3 sketch, GLM 5.3 review, both checked against the real code
+
+- **Coding sketch (free/glm-5.3, one short prompt):** mostly right, 3 defects caught and not applied: (1) shim `update.message = query.message` mutates a library object and crashes when the message is gone — replaced by the adapter; (2) no `allowed()` check — added; (3) no try/except plain-words guard around `run_parse_flow` — added, matching `handle_text`. It also used the wrong question text ("Choose pellets:") — the real `PELLETS_QUESTION` is kept. Its stale-guard shape and the `^pellets:\d+$` pattern were correct and were used.
+- **Second-model review (free/glm-5.3, one short prompt):** 8 claims, 2 real, 6 rebutted with evidence:
+  - **REAL (1) InaccessibleMessage:** `CallbackQuery.message` can be an `InaccessibleMessage` with no `reply_text`; the handler now guards with `hasattr(query.message, "reply_text")` and the except-block reply cannot raise on it. Fixed + test added.
+  - **REAL (2) Keyboard stripped before validation is a state trap:** on a wrong digit while pellets is still pending, the old code removed the buttons and left the clerk at a step with no UI. Fixed by restructuring the removal (§109.4) + test added.
+  - **REBUTTED (a) "adapter unsafe, run_parse_flow may touch effective_user/effective_message":** false — the whole of `run_parse_flow` was read; it touches only `update.message.reply_text` and `context.user_data`.
+  - **REBUTTED (b) "check-then-act race, two taps both pass the guard":** false under PTB defaults — `CallbackQueryHandler.block` defaults to `True` (verified live), so PTB serializes handler execution; the sequential double-tap test proves it.
+  - **REBUTTED (b cont.) "old keyboard vs new question indistinguishable":** the candidates are constant `[9, 11]` in every pellets flow (`PELLETS_CANDIDATES`), so a tap on an old message's button means the same choice as on the new one; the typed path behaves identically.
+  - **REBUTTED (b cont.) "/cancel may leave candidates":** false — `cancel_cmd` pops both `pending` and `awaiting` (verified in code, locked by test).
+  - **REBUTTED (d) "number leg is a list position, 9/11 out of range":** false — `_pellets_choice` checks `9 in candidates` where candidates are feed NUMBERS `[9, 11]`; tap 9 → Feed 9 and tap 11 → Feed 11, proven by the passing tests.
+  - **REBUTTED (d cont.) "guard validates a different quantity than the resolver":** false — the guard's `int(digit) in candidates` tests the exact same feed-number membership `_pellets_choice` checks.
+  - **Noted, not changed (c): "disallowed chats get a spinning button":** deliberate — silent-ignore matches every other handler's policy; the test locks the query as unanswered there.
+
+### 109.6 Tests + gates (all green before push — a check, not the job)
+
+- **New tests (+12 Python, all in `tests/test_bot_flow.py`):** keyboard attached to the pellets question (1 row, "Layer Pellets"/"pellets:9", "Alfalfa Pellets"/"pellets:11"); generic "Which feed?" has no keyboard; tap 9 completes capture like typed "9" (Feed 9, Net 130, DB row, query answered, keyboard removed); tap 11 completes tare ("Next feed 11 ready"); tap on the order variant asks the action question then completes on "tare"; double-tap after completion saves nothing more; tap with no pending orders nothing (no "Which customer?" hijack, state empty); wrong digit leaves the flow intact and keeps the buttons; tap after /cancel orders nothing; tap with no message does not crash; tap on an inaccessible message does not crash; disallowed-chat tap gets nothing. The `_FakeMessage` now records `reply_markup` alongside replies; `_FakeCallbackQuery` / `_FakeCallbackUpdate` fakes added.
+- **Gates:** vitest **203/203** (10 files; unchanged — no UI code touched), tsc exit 0 (baseline clean, no Pass 93-style pre-existing failure), voice-parser **35/35** (`node --test tests/voice-parser.test.ts`; unchanged), Python **139/139** (`.venv/bin/python -m unittest discover -s tests`; was 127, +12), build pass (routes /, /_not-found, /privacy; First Load 151 kB), Playwright **74/74**. No new e2e test: the fix is bot-side, the front is untouched, and the front pellets flow already has Pass 92's voice tests.
+- **Flake watch:** `e2e/tv69.spec.ts:151` did NOT flake — 74/74 clean. The Pass 83 probe-run (c) transient (§97.2 point 2) did not recur — but this pass ran no sync probe, so the watch item stays open for the next sync re-drive.
+- **Build ids (§64.1 hazard):** pre-suite real build `t22R-4W1GlR0SwuE_i3S6`. The full suite rebuilt `out/` in place (e2e build id `wVrgli7LojGbyCZX9ap-r`, captured from `out/_next/` after the run). Rebuilt afterwards with `npm run build` — real build id `UIGRaB-Vtqj5YREN6A6r9`. Server restarts: the Pass 94 tree (npm → sh 41929 → python 41930, found ALIVE at pass start — no Pass 91-style restart incident this time) was killed at python 41930 (port verified dead, curl 000), new tree npm → sh 50881 → python 50882 (log `/tmp/npm-start-95.log`), serving `UIGRaB-Vtqj5YREN6A6r9` (`/` 200). Left running for the next pass — kill the python PID (50882) or the group, never just npm, never bare `pkill`. The §105.6 service-restart watch item stays open (no restart observed this pass).
+- **Scratch probe (`probe95.py`) deleted before committing; shots kept (shots/ is gitignored). No `test-results/` left.**
+- **Customer-facing copy:** the only new user-facing string is the stale-tap line ("That choice is no longer needed. Send the order again if you still need it.") — periods, no em dash. The em dashes in the diff are all in code comments/docstrings — the Pass 93 state (em dashes only in comments) holds.
+
+### 109.7 Visual checks — fresh-eyes sweep, read by eye (pixel size verified first)
+
+Stamp 202611260134, real build `UIGRaB-Vtqj5YREN6A6r9`, :4173. All 7 shots read: `tv-202611260134` (1920x1080), `front-202611260134` + `front-weigh-202611260134` + `front-weighins-202611260134` + `front-settings-202611260134` (1180x820), `phone-202611260134` + `phone-past-202611260134` (390x844).
+
+- **TV:** unchanged and clean — 4 columns, 250px rows, 5 tickets + 3 OPEN + DONE column, no status counts strip, "ORDERS TODAY", DONE "2" (open item, untouched), footer "(970) 874-7689 · 551 W 5th St, Delta, CO" + "© 2026 West Slope Farm & Ranch Delta · Developed by Kropf Technologies", light mode. Density lock holds.
+- **Front:** unchanged — "Talk to take an order", voice-not-connected notice, "On the board" rail (READY / MISSED / WAITING), weigh banner per-feed ring-up correct ($133.45 = 130×0.32 + 145×0.28 + 125×0.41), weigh-ins tab "1 weighed today, 3 lines, $133.45", Settings role switcher uniform. Nothing moved.
+- **Phone:** unchanged — header "West Slope Scale Bot", section "Orders", 5 ORDERS / 2 DONE, Mark done buttons, Past tab "2 done · $87.30 rung up" with Bring back buttons.
+- **No other visible improvement was found in the sweep that this pass could fix clearly better.** The phone's third card sits cut at the fold (normal scroll, not a defect) and the front's Send button is greyed until text is typed (intended disabled state). Per Westin's course correction, nothing was invented to pad the pass: the pellets keyboard stands alone as the pass's visible work.
+
+### 109.8 Push record
+
+### 109.9 Observations + what's next
+
+- **Pellets parity is now complete on both paths.** Text (Pass 94) and tap (this pass) share the same helper and the same flow; the front's tap buttons send the same words the bot's buttons now send. Until Westin picks a BotFather token, there is still no live Telegram to tap against — the transcript and tests are the verification, and that limit is unchanged.
+- **The two review fixes are the kind of thing that only shows up live:** an InaccessibleMessage tap and a forged wrong-digit tap are both edge cases no typed test would ever hit. Both are now locked by tests, not just handled.
+- **Standing nits, re-checked this pass and still open, none fixed here:** DONE column "2" count; white below the TV clear band ~231.5px (DO NOT TOUCH); settings role labels two-line (§86.3 — renders on one line at 1180px in this pass's shot); front rail "waiting 22 min" under MISSED (§66.7); 5-line form boundary (§46); phone header name; the 390px voice input placeholder truncates mid-phrase (standard input behavior, full text visible at 1180px).
+- **The §83.2 seed race and the §97.2 point 2 probe transient remain watch items; this pass ran no sync probe.** The server tree was found ALIVE at pass start; the §105.6 service-restart watch item stays open.

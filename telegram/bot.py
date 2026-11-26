@@ -8,10 +8,12 @@ import sys
 import tempfile
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
-from telegram import Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import (
     Application,
+    CallbackQueryHandler,
     CommandHandler,
     ContextTypes,
     MessageHandler,
@@ -254,6 +256,116 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         )
 
 
+async def handle_pellets_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """A tap on the pellets question's buttons (Pass 95, §109).
+
+    The tap IS the typed answer "9" / "11": it is routed through the
+    same run_parse_flow the typed path uses, so the choice logic
+    (_pellets_choice), the action question, and the tare/capture
+    completion are shared, not duplicated. The shim is a stand-in
+    update: a callback update carries no update.message, only
+    update.callback_query.message, and run_parse_flow replies via
+    update.message.reply_text — the adapter points .message at the
+    question message, so every reply lands as a new message in the
+    same chat. The real update is never mutated (the GLM sketch's
+    `update.message = query.message` assignment was not used: it
+    mutates a library object and crashes when the message is gone).
+
+    Stale taps — a tap arriving after the pending parse moved on,
+    was cancelled, or already completed (double-tap), or a digit
+    outside the candidates — never complete the wrong order and
+    never crash: the tap is ignored, the state is untouched, and
+    the clerk gets one plain-words line. In particular a stale tap
+    must NOT start a fresh flow (feeding "9" to run_parse_flow with
+    no pending order would ask "Which customer?" and hijack the
+    clerk's next message), so the guard runs before any routing.
+    The keyboard is removed from the question message best-effort
+    once a valid tap is handled, and on a stale tap whose question
+    is really gone, so dead buttons cannot be tapped again — but
+    never on a wrong digit while the pellets question is still
+    pending, or the clerk would be left at a step with no UI.
+    Taps are serialized by PTB's default block=True handler, so the
+    guard's check-then-act cannot interleave with a second tap.
+    """
+    query = update.callback_query
+    if not allowed(update.effective_chat.id, context.bot_data.get("allowed_ids")):
+        log.info("Ignoring callback from unauthorized chat %s", update.effective_chat.id)
+        return
+    # Answer first, always: the spinner clears even if everything
+    # after this fails. A tap that leaves Telegram spinning is a
+    # defect. Best-effort, like the typing indicator in handle_voice:
+    # a failed answer must not kill the flow.
+    try:
+        await query.answer()
+    except Exception:
+        log.exception("Failed to answer pellets callback query; continuing")
+    if query.message is None or not hasattr(query.message, "reply_text"):
+        # The question message is gone (deleted) or inaccessible (an
+        # old message Telegram now reports as InaccessibleMessage,
+        # which has no reply_text). There is nowhere to reply and no
+        # flow to continue; the answered query is the reply.
+        log.info("Pellets tap with no usable message; ignoring")
+        return
+
+    async def _drop_keyboard() -> None:
+        # Best-effort: the message may have been deleted between the
+        # guard above and this call.
+        try:
+            await query.edit_message_reply_markup(reply_markup=None)
+        except Exception:
+            log.exception("Failed to remove pellets keyboard; continuing")
+
+    data = query.data or ""
+    digit = data.split(":", 1)[1] if data.startswith("pellets:") else ""
+    pending = context.user_data.get("pending") or {}
+    candidates = pending.get("feed_candidates") or []
+    stale = (
+        context.user_data.get("awaiting") != "pellets"
+        or not digit.isdigit()
+        or int(digit) not in candidates
+    )
+    if stale:
+        # A stale tap never completes the wrong order and never
+        # crashes: the tap is ignored, the state is untouched, and
+        # the clerk gets one plain-words line. In particular a stale
+        # tap must NOT start a fresh flow (feeding "9" to
+        # run_parse_flow with no pending order would ask "Which
+        # customer?" and hijack the clerk's next message), so the
+        # guard runs before any routing. The buttons come off only
+        # when the question they belonged to is really gone: a wrong
+        # digit while the pellets question is still pending leaves
+        # them in place, or the clerk would be stuck at a step with
+        # no UI and only typing to recover.
+        if context.user_data.get("awaiting") != "pellets":
+            await _drop_keyboard()
+        await query.message.reply_text(
+            "That choice is no longer needed. Send the order again if you still need it."
+        )
+        return
+    # The tap IS the typed answer "9" / "11": route it through the same
+    # run_parse_flow the typed path uses, so the choice logic
+    # (_pellets_choice), the action question, and the tare/capture
+    # completion are shared, not duplicated. The shim is a stand-in
+    # update: a callback update carries no update.message, only
+    # update.callback_query.message, and run_parse_flow replies via
+    # update.message.reply_text — the adapter points .message at the
+    # question message, so every reply lands as a new message in the
+    # same chat. The real update is never mutated (the GLM sketch's
+    # `update.message = query.message` assignment was not used: it
+    # mutates a library object and crashes when the message is gone).
+    # The buttons come off now that the choice is made, so they cannot
+    # be tapped again.
+    await _drop_keyboard()
+    adapter = SimpleNamespace(message=query.message, effective_chat=update.effective_chat)
+    try:
+        await run_parse_flow(adapter, context, digit)
+    except Exception:
+        log.exception("run_parse_flow failed for pellets tap")
+        await query.message.reply_text(
+            "Something went wrong saving that order. Try sending it again."
+        )
+
+
 async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not allowed(update.effective_chat.id, context.bot_data.get("allowed_ids")):
         log.info("Ignoring update from unauthorized chat %s", update.effective_chat.id)
@@ -379,6 +491,21 @@ def _pellets_choice(text: str, candidates) -> int | None:
     if feed is not None and feed in candidates:
         return feed
     return None
+
+
+def _pellets_keyboard() -> InlineKeyboardMarkup:
+    """The two tap buttons on the pellets question (Pass 95, §109):
+    one row, Layer Pellets / Alfalfa Pellets, callback data pellets:9 /
+    pellets:11. The tap routes through run_parse_flow with the digit as
+    text, so it shares the typed-answer path exactly."""
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("Layer Pellets", callback_data="pellets:9"),
+                InlineKeyboardButton("Alfalfa Pellets", callback_data="pellets:11"),
+            ]
+        ]
+    )
 
 
 async def run_parse_flow(update: Update, context: ContextTypes.DEFAULT_TYPE, text: str) -> None:
@@ -531,7 +658,9 @@ async def run_parse_flow(update: Update, context: ContextTypes.DEFAULT_TYPE, tex
         if pending.get("feed_candidates"):
             user_data["pending"] = pending
             user_data["awaiting"] = "pellets"
-            await update.message.reply_text(PELLETS_QUESTION)
+            await update.message.reply_text(
+                PELLETS_QUESTION, reply_markup=_pellets_keyboard()
+            )
             return
         user_data["pending"] = pending
         user_data["awaiting"] = "feed"
@@ -661,6 +790,9 @@ async def main() -> None:
     app.add_handler(CommandHandler("done", done_cmd))
     app.add_handler(MessageHandler(filters.VOICE, handle_voice))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_text))
+    app.add_handler(
+        CallbackQueryHandler(handle_pellets_callback, pattern=r"^pellets:\d+$")
+    )
 
     await app.bot.delete_webhook(drop_pending_updates=True)
     init_db(get_db_path())
