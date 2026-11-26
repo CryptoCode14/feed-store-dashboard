@@ -206,13 +206,57 @@ describe("parseVoiceText", () => {
     assert.equal(p.ambiguous, undefined);
   });
 
-  it("'pellets' does not resolve — it names two feeds, so the question stands", () => {
-    // Layer Pellets AND Alfalfa Pellets. Exactly as before: no feed, the
-    // board asks (weigh question with no action, "Which feed?" on capture).
-    assert.equal(parseVoiceText("customer 16 pellets 200 pounds").feedNumber, undefined);
-    assert.equal(parseVoiceText("customer 16 pellets 200 pounds").question, "Tare or full weight?");
-    assert.equal(parseVoiceText("customer 16 pellets capture").feedNumber, undefined);
-    assert.equal(parseVoiceText("customer 16 pellets capture").question, "Which feed?");
+  // Pass 92 (§106): "pellets" still does not resolve — it names two
+  // feeds — but now it asks WHICH pellets and carries the candidates,
+  // instead of the generic question. The order variant used to ask
+  // "Tare or full weight?", the capture variant "Which feed?".
+  it("'pellets' does not resolve — it asks which pellets and carries candidates 9 and 11", () => {
+    const order = parseVoiceText("customer 16 pellets 200 pounds");
+    assert.equal(order.feedNumber, undefined);
+    assert.equal(order.question, "Which pellets: Layer or Alfalfa?");
+    assert.deepEqual(order.feedCandidates, [9, 11]);
+    const capture = parseVoiceText("customer 16 pellets capture");
+    assert.equal(capture.feedNumber, undefined);
+    assert.equal(capture.question, "Which pellets: Layer or Alfalfa?");
+    assert.deepEqual(capture.feedCandidates, [9, 11]);
+  });
+
+  it("'pellets' with no customer still asks for the customer first, candidates carried", () => {
+    const order = parseVoiceText("pellets 200 pounds");
+    assert.equal(order.customerNumber, undefined);
+    assert.equal(order.question, "Which customer?");
+    assert.deepEqual(order.feedCandidates, [9, 11]);
+    const capture = parseVoiceText("pellets capture");
+    assert.equal(capture.question, "Which customer?");
+    assert.deepEqual(capture.feedCandidates, [9, 11]);
+  });
+
+  it("'pellets' with tare asks which pellets instead of approving with no feed", () => {
+    // Before Pass 92 a tare variant asked nothing at all and would have
+    // approved TARE with no feed line.
+    const p = parseVoiceText("customer 16 pellets tare");
+    assert.equal(p.feedNumber, undefined);
+    assert.equal(p.action, "tare");
+    assert.equal(p.question, "Which pellets: Layer or Alfalfa?");
+    assert.deepEqual(p.feedCandidates, [9, 11]);
+  });
+
+  it("a full pellet name settles the feed and raises no candidates", () => {
+    const layer = parseVoiceText("customer 16 layer pellets 200 pounds");
+    assert.equal(layer.feedNumber, 9);
+    assert.equal(layer.feedCandidates, undefined);
+    const alfalfa = parseVoiceText("customer 16 alfalfa pellets 200 pounds");
+    assert.equal(alfalfa.feedNumber, 11);
+    assert.equal(alfalfa.feedCandidates, undefined);
+  });
+
+  it("a stated feed number settles the feed and raises no candidates", () => {
+    // "feed 8 pellets": the explicit number wins, the stray word is not
+    // an ambiguity.
+    const p = parseVoiceText("customer 16 feed 8 pellets 200 pounds");
+    assert.equal(p.feedNumber, 8);
+    assert.equal(p.feedCandidates, undefined);
+    assert.equal(p.question, "Tare or full weight?");
   });
 
   it("'feed' with no number and a zero-match word do not resolve either", () => {

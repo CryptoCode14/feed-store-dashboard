@@ -66,16 +66,21 @@ test("a shorthand for the other end of the list approves and lands at $60.00 (Pa
   await expect(ph41.getByText("200 lbs Alfalfa Pellets · $60.00")).toBeVisible();
 });
 
-test("'pellets' still asks, and a shorthand with a weigh word is still a capture (Pass 91, §105)", async ({ page }) => {
+test("'pellets' now asks which pellets, and a shorthand with a weigh word is still a capture (Pass 91, §105; Pass 92, §106)", async ({ page }) => {
   await page.goto("/?role=front");
   await expect(page.getByRole("heading", { name: "Talk to take an order" })).toBeVisible();
   await page.getByPlaceholder(/Type it like you would say it/).fill("customer 42 pellets 200 pounds");
   await page.getByRole("button", { name: "Send", exact: true }).click();
-  await expect(page.getByText("Tare or full weight?", { exact: true })).toBeVisible();
+  // Pass 92: the generic "Tare or full weight?" is gone — the board asks
+  // which pellets, with two tap choices, and no approval card yet.
+  await expect(page.getByText("Which pellets: Layer or Alfalfa?", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Layer Pellets", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Alfalfa Pellets", exact: true })).toBeVisible();
   await expect(page.locator("div.card.mb-4")).toHaveCount(0);
   await page.getByPlaceholder(/Type it like you would say it/).fill("customer 42 pellets capture");
   await page.getByRole("button", { name: "Send", exact: true }).click();
-  await expect(page.getByText("Which feed?", { exact: true })).toBeVisible();
+  // The transcript keeps both asks: the question now appears twice.
+  await expect(page.getByText("Which pellets: Layer or Alfalfa?", { exact: true })).toHaveCount(2);
   await expect(page.locator("div.card.mb-4")).toHaveCount(0);
   // A different customer is a fresh order: the shorthand plus "capture"
   // approves as a weigh capture, never ORDER.

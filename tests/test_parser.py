@@ -221,15 +221,55 @@ class TestParseCommand(unittest.TestCase):
         self.assertIsNone(p["ambiguous"])
 
     def test_pellets_does_not_resolve(self):
-        # Layer Pellets AND Alfalfa Pellets. Exactly as before: no feed,
-        # the board asks (weigh question with no action, "Which feed?"
-        # on capture).
+        # Pass 92 (§106): "pellets" still does not resolve — it names two
+        # feeds — but now it asks WHICH pellets and carries the
+        # candidates, instead of the generic question. The order variant
+        # used to ask "Tare or full weight?", the capture variant
+        # "Which feed?".
         p = parse_command("customer 16 pellets 200 pounds")
         self.assertIsNone(p["feed_number"])
-        self.assertEqual(p["question"], "Tare or full weight?")
+        self.assertEqual(p["question"], "Which pellets: Layer or Alfalfa?")
+        self.assertEqual(p["feed_candidates"], [9, 11])
         p = parse_command("customer 16 pellets capture")
         self.assertIsNone(p["feed_number"])
-        self.assertEqual(p["question"], "Which feed?")
+        self.assertEqual(p["question"], "Which pellets: Layer or Alfalfa?")
+        self.assertEqual(p["feed_candidates"], [9, 11])
+
+    def test_pellets_with_no_customer_asks_customer_first(self):
+        # Candidates ride along, so the question can surface once the
+        # customer is answered instead of dropping the word.
+        p = parse_command("pellets 200 pounds")
+        self.assertIsNone(p["customer_number"])
+        self.assertEqual(p["question"], "Which customer?")
+        self.assertEqual(p["feed_candidates"], [9, 11])
+        p = parse_command("pellets capture")
+        self.assertEqual(p["question"], "Which customer?")
+        self.assertEqual(p["feed_candidates"], [9, 11])
+
+    def test_pellets_with_tare_asks_which_pellets(self):
+        # Before Pass 92 a tare variant asked nothing at all and would
+        # have approved TARE with no feed line.
+        p = parse_command("customer 16 pellets tare")
+        self.assertIsNone(p["feed_number"])
+        self.assertEqual(p["action"], "tare")
+        self.assertEqual(p["question"], "Which pellets: Layer or Alfalfa?")
+        self.assertEqual(p["feed_candidates"], [9, 11])
+
+    def test_full_pellet_name_settles_feed_no_candidates(self):
+        p = parse_command("customer 16 layer pellets 200 pounds")
+        self.assertEqual(p["feed_number"], 9)
+        self.assertIsNone(p["feed_candidates"])
+        p = parse_command("customer 16 alfalfa pellets 200 pounds")
+        self.assertEqual(p["feed_number"], 11)
+        self.assertIsNone(p["feed_candidates"])
+
+    def test_stated_feed_number_settles_feed_no_candidates(self):
+        # "feed 8 pellets": the explicit number wins, the stray word is
+        # not an ambiguity.
+        p = parse_command("customer 16 feed 8 pellets 200 pounds")
+        self.assertEqual(p["feed_number"], 8)
+        self.assertIsNone(p["feed_candidates"])
+        self.assertEqual(p["question"], "Tare or full weight?")
 
     def test_bare_feed_and_zero_match_word_do_not_resolve(self):
         # "feed" is the numeric keyword and matches every feed; "mash"

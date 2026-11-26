@@ -36,6 +36,9 @@ export interface ParsedOrder {
   ambiguous?: string;
   /** which number the ambiguous choice resolves */
   ambiguousField?: "customer" | "feed";
+  /** set when a word names exactly two feeds ("pellets" = 9 and 11) —
+   *  the front asks which one with two tap choices instead of guessing */
+  feedCandidates?: number[];
 }
 
 const NUMBER_WORDS: Record<string, number> = {
@@ -45,6 +48,15 @@ const NUMBER_WORDS: Record<string, number> = {
   thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80,
   ninety: 90, hundred: 100,
 };
+
+// "pellets" names exactly two placeholder feeds (Pass 92, §106): 9 Layer
+// Pellets and 11 Alfalfa Pellets. It never resolves on its own — the
+// parser carries the candidate list so the front can ask with two tap
+// choices. The list is explicit, not derived, like FEED_SHORTHANDS
+// (§105.1). The question uses a colon, not an em dash: customer-facing
+// copy carries zero em dashes (Westin's rule).
+export const PELLETS_CANDIDATES: number[] = [9, 11];
+export const PELLETS_QUESTION = "Which pellets: Layer or Alfalfa?";
 
 // Single-word feed shorthands (Pass 91, §105). A shorthand resolves ONLY
 // when it maps to exactly one feed among the placeholders — see the
@@ -169,6 +181,16 @@ export function parseVoiceText(raw: string): ParsedOrder {
   const feedWord = nameMatched ? undefined : feed?.[1];
   if (feed && !nameMatched) out.feedNumber = wordsToNumber(feed[1]);
 
+  // "pellets" names exactly two feeds (Pass 92, §106) and resolves to
+  // neither — instead the parser carries the candidate list. Only when
+  // no feed resolved at all: a stated number ("feed 8 pellets") or a
+  // name ("layer pellets") already settles the feed, so neither raises
+  // candidates. Candidates ride along even when the customer is
+  // missing, so the front can surface the question once the customer
+  // is answered instead of dropping the word.
+  const pelletsWord = /\bpellets\b/.test(text) && out.feedNumber === undefined;
+  if (pelletsWord) out.feedCandidates = [...PELLETS_CANDIDATES];
+
   // quantity: "400 pounds" / "400 lb"
   const qty = text.match(/(\d+)\s*(?:pounds?|lbs?)\b/);
   if (qty) out.quantityLb = parseInt(qty[1], 10);
@@ -203,6 +225,12 @@ export function parseVoiceText(raw: string): ParsedOrder {
 
   // the one short question when something is missing
   if (out.customerNumber === undefined) out.question = "Which customer?";
+  // "pellets" with a known customer asks WHICH pellets, not the generic
+  // question (Pass 92, §106): the order variant asked "Tare or full
+  // weight?", the capture variant asked "Which feed?", and a tare
+  // variant asked nothing at all and would have approved with no feed.
+  // A missing customer still asks first — the candidates ride along.
+  else if (out.feedNumber === undefined && pelletsWord) out.question = PELLETS_QUESTION;
   else if (out.action === "full" && out.feedNumber === undefined) out.question = "Which feed?";
   else if (out.action === undefined) out.question = "Tare or full weight?";
 
