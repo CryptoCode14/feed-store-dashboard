@@ -16,6 +16,9 @@
 //  - number words: sixteen, sixty, etc. (ambiguous pairs flagged, never guessed)
 //  - feed name: "cracked corn" / "barley" / "layer pellets" / "sweet feed" /
 //    "alfalfa pellets" (Pass 90, §104 — the placeholder names themselves)
+//  - feed shorthand: "corn" / "cracked" / "layer" / "sweet" / "alfalfa"
+//    (Pass 91, §105 — single words that map to exactly ONE feed; see the
+//    ambiguity table in §105. "pellets" and "feed" do NOT resolve.)
 
 import { PLACEHOLDER_FEEDS } from "./data.ts";
 
@@ -42,6 +45,20 @@ const NUMBER_WORDS: Record<string, number> = {
   thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80,
   ninety: 90, hundred: 100,
 };
+
+// Single-word feed shorthands (Pass 91, §105). A shorthand resolves ONLY
+// when it maps to exactly one feed among the placeholders — see the
+// ambiguity table in §105. "barley" needs no entry: it IS the full name
+// of feed 8 and already resolves. "pellets" (Layer Pellets + Alfalfa
+// Pellets) and "feed" (every feed, and the numeric "feed 7" keyword) must
+// NOT resolve, so they stay out of this list on purpose.
+const FEED_SHORTHANDS: Array<{ word: string; feedNumber: number }> = [
+  { word: "corn", feedNumber: 7 },
+  { word: "cracked", feedNumber: 7 },
+  { word: "layer", feedNumber: 9 },
+  { word: "sweet", feedNumber: 10 },
+  { word: "alfalfa", feedNumber: 11 },
+];
 
 // Pairs Whisper / speech commonly confuses. Never guess silently.
 const AMBIGUOUS_PAIRS: [string, string][] = [
@@ -118,8 +135,13 @@ export function parseVoiceText(raw: string): ParsedOrder {
   // instead of silently dropping the word. Longest-first alternation +
   // a word boundary: "seventy" must not match as "seven" (same for
   // eighty/ninety, seventeen/eighteen/nineteen).
-  // Feed NAMES resolve before the numeric feed regex (Pass 90, §104).
-  // The regex alone turns "customer 16 sweet feed 200 pounds" into
+  // Feed NAMES resolve before the numeric feed regex (Pass 90, §104),
+  // and single-word shorthands resolve in the same loop (Pass 91, §105):
+  // the combined list is tried longest-first with word boundaries, so a
+  // full name ("cracked corn") still wins over its shorthand ("corn")
+  // and a shorthand behaves exactly like a name — it skips the numeric
+  // regex, wins on contradiction, and suppresses the ambiguous-word
+  // flag. The regex alone turns "customer 16 sweet feed 200 pounds" into
   // feedNumber 200, because "feed 200" reads as a feed reference inside
   // the name "sweet feed". Names are tried longest-first with word
   // boundaries, so a name match wins on contradiction too: "customer 16
@@ -128,9 +150,12 @@ export function parseVoiceText(raw: string): ParsedOrder {
   // the number regex, so "feed sixteen cracked corn" cannot flag a feed
   // the name already settled.
   let nameMatched = false;
-  const feedNames = [...PLACEHOLDER_FEEDS].sort((a, b) => b.feedName.length - a.feedName.length);
+  const feedNames = [
+    ...PLACEHOLDER_FEEDS.map((f) => ({ phrase: f.feedName, feedNumber: f.feedNumber })),
+    ...FEED_SHORTHANDS.map((s) => ({ phrase: s.word, feedNumber: s.feedNumber })),
+  ].sort((a, b) => b.phrase.length - a.phrase.length);
   for (const candidate of feedNames) {
-    const escaped = candidate.feedName
+    const escaped = candidate.phrase
       .toLowerCase()
       .replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     if (new RegExp(`\\b${escaped}\\b`).test(text)) {

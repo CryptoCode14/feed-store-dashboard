@@ -12,6 +12,9 @@ Terminology sheet rules:
 - number words: sixteen, sixty, etc. Ambiguous pairs are flagged, never guessed.
 - feed name: "cracked corn" / "barley" / "layer pellets" / "sweet feed" /
   "alfalfa pellets" (Pass 90, §104 — the placeholder names themselves)
+- feed shorthand: "corn" / "cracked" / "layer" / "sweet" / "alfalfa"
+  (Pass 91, §105 — single words that map to exactly ONE feed; see the
+  ambiguity table in §105. "pellets" and "feed" do NOT resolve.)
 """
 
 import re
@@ -24,6 +27,20 @@ PLACEHOLDER_FEEDS = [
     (9, "layer pellets"),
     (10, "sweet feed"),
     (11, "alfalfa pellets"),
+]
+
+# Single-word feed shorthands (Pass 91, §105). A shorthand resolves ONLY
+# when it maps to exactly one feed among the placeholders — see the
+# ambiguity table in §105. "barley" needs no entry: it IS the full name
+# of feed 8 and already resolves. "pellets" (Layer Pellets + Alfalfa
+# Pellets) and "feed" (every feed, and the numeric "feed 7" keyword) must
+# NOT resolve, so they stay out of this list on purpose.
+FEED_SHORTHANDS = [
+    ("corn", 7),
+    ("cracked", 7),
+    ("layer", 9),
+    ("sweet", 10),
+    ("alfalfa", 11),
 ]
 
 NUMBER_WORDS = {
@@ -134,17 +151,25 @@ def parse_command(raw: str) -> dict:
                 lead_cust_word = lead.group(1)
 
     # Feed NAMES resolve before the numeric feed regex (Pass 90, §104),
-    # mirroring lib/voice.ts. The regex alone turns "customer 16 sweet
-    # feed 200 pounds" into feed_number 200, because "feed 200" reads as
-    # a feed reference inside the name "sweet feed". Names are tried
-    # longest-first with word boundaries, so a name match wins on
-    # contradiction too: "customer 16 feed 8 cracked corn" resolves to
-    # feed 7, the named feed. A name match also skips the ambiguous-word
-    # flag from the number regex, so "feed sixteen cracked corn" cannot
-    # flag a feed the name already settled.
+    # and single-word shorthands resolve in the same loop (Pass 91, §105):
+    # the combined list is tried longest-first with word boundaries, so a
+    # full name ("cracked corn") still wins over its shorthand ("corn")
+    # and a shorthand behaves exactly like a name — it skips the numeric
+    # regex, wins on contradiction, and suppresses the ambiguous-word
+    # flag. The regex alone turns "customer 16 sweet feed 200 pounds"
+    # into feed_number 200, because "feed 200" reads as a feed reference
+    # inside the name "sweet feed". Names are tried longest-first with
+    # word boundaries, so a name match wins on contradiction too:
+    # "customer 16 feed 8 cracked corn" resolves to feed 7, the named
+    # feed. A name match also skips the ambiguous-word flag from the
+    # number regex, so "feed sixteen cracked corn" cannot flag a feed
+    # the name already settled.
     name_matched = False
-    for feed_number, feed_name in sorted(
-        PLACEHOLDER_FEEDS, key=lambda item: len(item[1]), reverse=True
+    feed_candidates = [(name, num) for num, name in PLACEHOLDER_FEEDS] + [
+        (word, num) for word, num in FEED_SHORTHANDS
+    ]
+    for feed_name, feed_number in sorted(
+        feed_candidates, key=lambda item: len(item[0]), reverse=True
     ):
         if re.search(rf"\b{re.escape(feed_name)}\b", text):
             out["feed_number"] = feed_number

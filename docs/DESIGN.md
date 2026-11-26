@@ -4303,3 +4303,58 @@ The first full Playwright run failed 3 tests that have nothing to do with voice:
 ### 104.10 Push record
 
 - PUSHED TO MAIN: save point at this pass. dashboard-v2 `f804294` ("Pass 90: typed plain order sentences land as orders (feed-name resolution + front order branch + ORDER label); midnight-safe e2e seeds; §104"), merged to main as `7ffedc8` ("Merge dashboard-v2 into main (save point, Pass 90)"), pushed 2026-11-26 ~00:24 UTC via gh HTTPS as CryptoCode14. Verified on origin: main `7ffedc8`, dashboard-v2 is this record commit. Work continues on dashboard-v2; push again at the next green checkpoint. The :4173 server is the plain `python3 -m http.server 4173 -d out` (npm 80372 → sh 80389 → python 80390), still alive at pass end, serving the rebuilt `out/` (real build `xcywe1FNK-Rxnw2rt_DCy`).
+
+## 105. Pass 91 — POLISH: single-word feed shorthands resolve ("corn" lands as an order; "pellets" still asks) (2026-11-26, overnight)
+
+### 105.1 Ambiguity analysis (done before coding)
+
+The five placeholder feeds: 7 Cracked Corn, 8 Barley, 9 Layer Pellets, 10 Sweet Feed, 11 Alfalfa Pellets. Every candidate single word was checked against all five. A word resolves ONLY if it maps to exactly one feed.
+
+| Word | Feeds it could match | Verdict |
+| --- | --- | --- |
+| corn | Cracked Corn only | ACCEPT → 7 |
+| cracked | Cracked Corn only | ACCEPT → 7 |
+| barley | Barley only | ACCEPT — already resolves, it IS the full name of feed 8; no shorthand entry needed |
+| layer | Layer Pellets only | ACCEPT → 9 |
+| pellets | Layer Pellets AND Alfalfa Pellets | REJECT — ambiguous, two feeds |
+| sweet | Sweet Feed only | ACCEPT → 10 |
+| feed | Every feed (and the numeric "feed 7" keyword) | REJECT — ambiguous, and it would collide with the number syntax |
+| alfalfa | Alfalfa Pellets only | ACCEPT → 11 |
+| mash | None (zero-match control) | REJECT — matches no feed |
+
+Two traps the table rules out. First, "feed" as a bare token appears in only ONE name ("Sweet Feed"), so a naive token-count derivation (accept any word that appears in exactly one name) would wrongly accept "feed" → 10. The rule is semantic, not mechanical — every item IS a feed, and "feed" is the numeric keyword — so the list is explicit, not derived, and "feed" stays out on purpose. Second, "pellets" is the natural word a clerk reaches for and the one this pass most wanted to accept; it names two feeds, so it must keep asking, exactly as today. No shorthand was forced: five words passed the rule, three were rejected, one needed no entry.
+
+### 105.2 The fix — shorthands join the same loop as full names, nothing else moves
+
+- **Shared parser (`lib/voice.ts` + mirror `telegram/parser.py`, same rules, same tests).** A `FEED_SHORTHANDS` list (corn→7, cracked→7, layer→9, sweet→10, alfalfa→11) merges into the Pass 90 name-resolution loop: full names and shorthands are tried together, longest-first with word boundaries, so "cracked corn" still wins over "corn" and both resolve to the same feed. A shorthand match behaves exactly like a full-name match: it sets feedNumber, skips the numeric feed regex, wins on contradiction ("customer 16 feed 8 corn" → 7), and suppresses the ambiguous-word flag ("customer 16 feed sixteen corn capture" → 7, no flag). The weigh path works with shorthands too ("customer 16 corn capture" → feed 7 + full action, no question).
+- **The parser question cascade is UNCHANGED**, as in Pass 90 — the Telegram bot's weigh flow depends on it. The front panel needed NO change either: Pass 90's override keys off feedNumber being set, and a shorthand sets it the same way a full name does, so "customer 42 corn 400 pounds" approves as ORDER with no new component code.
+- **Rejected words keep today's behavior exactly.** "customer 16 pellets 200 pounds" still asks "Tare or full weight?" (no action), "customer 16 pellets capture" still asks "Which feed?" — no new question shape, no tap-choice for the two pellets feeds. A smarter "Which pellets — Layer or Alfalfa?" question would be a new question shape, not a shorthand fix; it is a possible follow-up, not built here.
+- **Deliberately NOT changed:** the cascade redesign Pass 90 noted ("customer 16 400 pounds" asking "Which feed?" instead of "Tare or full weight?") — still a follow-up, recorded in §105.6. Per-feed ring-up, density lock, no-claim-model, price freeze, and every other lock — none touched, all re-proven by the gates.
+
+### 105.3 Tests + gates (all green before push — a check, not the job)
+
+- New tests: 5 parser tests each side (all 5 accepted shorthands + weigh-via-shorthand, shorthand-wins-on-contradiction, shorthand-suppresses-ambiguity-flag, "pellets" rejected with both questions, bare "feed" + zero-match "mash" rejected); 3 FrontApp unit tests (corn approves as ORDER, alfalfa approves as ORDER, pellets asks with no approval card); 3 e2e tests in `e2e/voice91.spec.ts` (corn order → ORDER → form → TV ticket + phone $128.00 = 400 × $0.32; alfalfa sentence → ORDER → phone $60.00 = 200 × $0.30; pellets asks, then "customer 43 corn capture" approves FULL WEIGHT, never ORDER).
+- Gates: vitest **192/192** (10 files; was 189, +3 unit), tsc exit 0, voice-parser **29/29** (`node --test tests/voice-parser.test.ts`; was 24, +5), Python **107/107** (`.venv/bin/python -m unittest discover -s tests`; was 102, +5), build pass (routes /, /_not-found, /privacy; First Load 151 kB; chunk hashes identical to Pass 88/89/90: `4bd1b696-c023c6e3521b1417`, `802-f3e987fa95a47197`), Playwright **67/67** (64 + 3 new voice91 tests).
+- Differential check: the 12-sentence probe91 corpus (5 accepted, pellets/feed/mash rejected, contradiction, ambiguity suppression, weigh-via-shorthand) run through both parsers before and after — TS and Python agree exactly on every sentence, both sides.
+- Flake watch: `e2e/tv69.spec.ts:151` did NOT flake — 67/67 clean (flaked once in Pass 74, passed Passes 75–91, 16 straight runs). The Pass 83 probe-run (c) transient (§97.2 point 2) did not recur — but this pass ran no sync probe, so the watch item stays open for the next sync re-drive.
+- Build ids (§64.1 hazard): the voice91-only run rebuilt `out/` in place (e2e build id `E95xiB3lwf8P3Yenjy8SO`, captured from `out/_next/` after the run). Rebuilt afterwards with `npm run build` — real build id `tcXK4_CxSp7zkm1UWvvUq`, which the probe shots were taken against. The full suite then rebuilt `out/` in place again (e2e build id `bEfPRPH9pCY2IWHvosCHB`). Rebuilt afterwards with `npm run build` — real build id `1Tb1G3PaXZsVKNA5-GXum`. Server restarts: the Pass 90 tree (npm 80372 → sh 80389 → python 80390) was killed at python 80390 (port verified dead, curl 000), new tree npm 83128 → sh 83140 → python 83141, `setsid nohup npm start`, log `/tmp/npm-start-91.log`, serving `tcXK4_CxSp7zkm1UWvvUq`. After the full suite, killed python 7675's predecessor tree and restarted as npm 7662 → sh 7674 → python 7675, log `/tmp/npm-start-91c.log`, serving `1Tb1G3PaXZsVKNA5-GXum` (`/` 200, build id confirmed in the served HTML). Left running for the next pass — kill the python PID (7675) or the group, never just npm, never bare `pkill`.
+- Scratch probes (`probe91.mjs`, `probe91diff.py`, `probe91shots.mjs`) deleted before committing; shots kept (shots/ is gitignored). No `test-results/` left.
+
+### 105.4 Models
+
+- GLM 5.3 (Apinex free/glm-5.3, short prompt, parser shorthand resolution, real code pasted in): one call. The logic was correct (merge shorthands into the same longest-first loop, same as Pass 90's call 2) but the diffs were unappliable as written: it added an `"i"` flag / `re.IGNORECASE` the repo does not use (text is already lowercased), renamed the loop field, and mangled the escape regex through JSON double-escaping. Applied with the repo's exact escape expression and no flag, plus the ambiguity-guard behavior the loop already gives a name match. The Pass 90 lesson holds: a model call without file context invents the codebase; paste the real signatures and verify placement.
+- GLM 5.3 second-model review (free/glm-5.3, one short prompt, final design + gates): "None found." — no flags, no reasoning offered; the claims rest on the gate evidence and the before/after probes, not on the review.
+
+### 105.5 Visual checks — before/after, read by eye (pixel size verified first)
+
+- Before (probe91 baseline, node, before the fix): all five accepted shorthands asked "Tare or full weight?" with feed missing; "feed 8 corn" gave feed 8 (the number won); "feed sixteen corn capture" flagged "sixteen or sixty". Pass 90's UI probe had already established the same shape in the real UI for full names missing.
+- After (stamp 202611260035, 1180x820 + 390x844, real build `tcXK4_CxSp7zkm1UWvvUq`, :4173): `p91-a-corn-order-1180` — approval "Customer 42 / Feed 7 · Cracked Corn / 400 lbs / ORDER / Send order / Fix it", no weigh question anywhere. `p91-b-alfalfa-order-1180` — approval "Customer 41 / Feed 11 · Alfalfa Pellets / 200 lbs / ORDER". `p91-c-pellets-asks-1180` — the pi bubble reads "Tare or full weight?", no approval card, form blank. `p91-d-corn-capture-1180` — approval "Customer 43 / Feed 7 · Cracked Corn / FULL WEIGHT", never ORDER. `p91-e-alfalfa-order-390` — the same card at 390px, "Customer 41 / Feed 11 · Alfalfa Pellets / 200 lbs / ORDER", fits with no clip or wrap issue.
+- Fresh-eyes sweep (same stamp): `p91-f-tv-1920` — TV unchanged: 4 columns, 250px rows, no status counts strip, "ORDERS TODAY", footer "(970) 874-7689 · 551 W 5th St, Delta, CO" + "© 2026 West Slope Farm & Ranch Delta · Developed by Kropf Technologies", light mode. `p91-g-phone-390` — phone unchanged: header "West Slope Scale Bot", section "Orders", 5 ORDERS / 2 DONE, Mark done buttons. Nothing else on any screen moved: the fix touches the two parsers and the tests only.
+- Standing nits, re-checked this pass and still open, none fixed here: the 390px voice input placeholder truncates mid-phrase ("Type it like you would say") — standard input behavior, full text visible at 1180px; DONE column "2" count; white below the TV clear band ~231.5px (DO NOT TOUCH); settings role labels two-line (§86.3); front rail "waiting 22 min" under MISSED (§66.7); 5-line form boundary (§46); phone header name. None of these is a defect this pass could fix clearly better.
+
+### 105.6 Observations + what's next
+
+- The cascade follow-up from Pass 90 stays open and is NOT done here: "customer 16 400 pounds" (customer + quantity, no feed, no action) still asks "Tare or full weight?". If Westin ever wants that shape to ask "Which feed?" instead, that is a cascade redesign, not a tweak — recorded here as the follow-up, not attempted in this pass.
+- A "Which pellets — Layer or Alfalfa?" tap-choice for the rejected word would be a new question shape, not a shorthand fix; possible follow-up, not built.
+- The §83.2 seed race (parallel load flushing defaults) and the §97.2 point 2 probe transient remain watch items; this pass ran no sync probe.
+- WATCH — server tree died mid-probe: the runtime service restarted at ~00:28 UTC and took the :4173 tree with it (npm 83128 → sh 83140 → python 83141 all gone, port 000, curl exit 7). The 7 probe shots had already been written to disk, so no evidence was lost. Restarted as npm 1730 → sh 1768 → python 1772 (log `/tmp/npm-start-91b.log`), then 7662 → 7674 → 7675 after the suite rebuild. This is the same signature as Pass 85's dead-tree find — if the next pass finds the server dead again, check for a service restart first; it is not an app cause, and the cause is recorded here rather than guessed.
