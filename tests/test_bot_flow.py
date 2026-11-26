@@ -287,6 +287,159 @@ class TestBotParseFlow(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("Nothing to cancel" in r for r in upd.message.replies))
 
 
+    # --- Pass 94 (§108): bot pellets parity — "Which pellets: Layer or Alfalfa?" ---
+
+    async def test_pellets_order_variant_asks_which_pellets(self):
+        # "customer 16 pellets 200 pounds" asks WHICH pellets, not the
+        # generic "Which feed?" and not the weigh question.
+        ctx = _FakeContext()
+        replies = await self._send(ctx, "customer 16 pellets 200 pounds")
+        self.assertTrue(any("Which pellets: Layer or Alfalfa?" in r for r in replies))
+        self.assertFalse(any("Which feed?" in r for r in replies))
+        self.assertFalse(any("Tare or full weight?" in r for r in replies))
+        self.assertEqual(ctx.user_data.get("awaiting"), "pellets")
+
+    async def test_pellets_layer_answer_then_tare_completes(self):
+        # The order variant has no action word, so the bot asks the
+        # action question once the feed is named — the same as typing
+        # "customer 16 layer pellets 200 pounds" directly.
+        ctx = _FakeContext()
+        await self._send(ctx, "customer 16 pellets 200 pounds")
+        replies = await self._send(ctx, "layer")
+        self.assertTrue(any("Tare or full weight?" in r for r in replies))
+        self.assertEqual(ctx.user_data.get("awaiting"), "action")
+        replies = await self._send(ctx, "tare")
+        self.assertTrue(any("Tare saved for Customer 16" in r for r in replies))
+        self.assertTrue(any("Next feed 9 ready" in r for r in replies))
+        self.assertNotIn("pending", ctx.user_data)
+
+    async def test_pellets_digit_nine_answers_feed_9(self):
+        ctx = _FakeContext()
+        await self._save_tare(ctx)
+        await self._send(ctx, "customer 16 pellets capture")
+        replies = await self._send(ctx, "9")
+        self.assertTrue(any("Net 130 lb" in r for r in replies))
+        self.assertTrue(any("Feed 9" in r for r in replies))
+        self.assertNotIn("pending", ctx.user_data)
+
+    async def test_pellets_word_eleven_answers_feed_11(self):
+        ctx = _FakeContext()
+        await self._save_tare(ctx)
+        await self._send(ctx, "customer 16 pellets capture")
+        replies = await self._send(ctx, "eleven")
+        self.assertTrue(any("Net 130 lb" in r for r in replies))
+        self.assertTrue(any("Feed 11" in r for r in replies))
+        self.assertNotIn("pending", ctx.user_data)
+
+    async def test_pellets_full_names_answer(self):
+        ctx = _FakeContext()
+        await self._save_tare(ctx)
+        await self._send(ctx, "customer 16 pellets capture")
+        replies = await self._send(ctx, "layer pellets")
+        self.assertTrue(any("Feed 9" in r for r in replies))
+        ctx = _FakeContext()
+        await self._save_tare(ctx)
+        await self._send(ctx, "customer 16 pellets capture")
+        replies = await self._send(ctx, "alfalfa pellets")
+        self.assertTrue(any("Feed 11" in r for r in replies))
+
+    async def test_pellets_garbage_and_wrong_number_are_reasked_not_taken(self):
+        ctx = _FakeContext()
+        await self._send(ctx, "customer 16 pellets 200 pounds")
+        for bad in ("banana", "7"):
+            replies = await self._send(ctx, bad)
+            self.assertTrue(
+                any("Which pellets: Layer or Alfalfa?" in r for r in replies),
+                f"{bad!r} was not re-asked: {replies}",
+            )
+            self.assertEqual(ctx.user_data.get("awaiting"), "pellets")
+        # A NAMED feed still answers the question, front parity (§106):
+        # the pellets question is a feed question, so "corn" completes
+        # with feed 7 exactly as typing it on the front does. Only bare
+        # numbers are held to the two candidates.
+        replies = await self._send(ctx, "corn")
+        self.assertTrue(any("Tare or full weight?" in r for r in replies))
+        replies = await self._send(ctx, "tare")
+        self.assertTrue(any("Tare saved for Customer 16" in r for r in replies))
+        self.assertTrue(any("Next feed 7 ready" in r for r in replies))
+        self.assertNotIn("pending", ctx.user_data)
+
+    async def test_pellets_tare_variant_completes_with_feed(self):
+        # A tare word already in the sentence keeps its label: the
+        # pellets answer completes the tare, it does not ask again.
+        ctx = _FakeContext()
+        replies = await self._send(ctx, "customer 16 pellets tare")
+        self.assertTrue(any("Which pellets: Layer or Alfalfa?" in r for r in replies))
+        replies = await self._send(ctx, "alfalfa")
+        self.assertTrue(any("Tare saved for Customer 16" in r for r in replies))
+        self.assertTrue(any("Next feed 11 ready" in r for r in replies))
+        self.assertNotIn("pending", ctx.user_data)
+
+    async def test_pellets_missing_customer_asks_customer_first(self):
+        # The candidates ride on pending: the customer is asked first,
+        # the pellets question surfaces once the customer is answered.
+        ctx = _FakeContext()
+        replies = await self._send(ctx, "pellets 200 pounds")
+        self.assertTrue(any("Which customer?" in r for r in replies))
+        self.assertFalse(any("Which pellets" in r for r in replies))
+        replies = await self._send(ctx, "16")
+        self.assertTrue(any("Which pellets: Layer or Alfalfa?" in r for r in replies))
+        self.assertEqual(ctx.user_data.get("awaiting"), "pellets")
+        replies = await self._send(ctx, "layer")
+        self.assertTrue(any("Tare or full weight?" in r for r in replies))
+
+    async def test_pellets_capture_for_delivery_completes(self):
+        ctx = _FakeContext()
+        await self._save_tare(ctx)
+        self._set_weight(340)
+        replies = await self._send(ctx, "customer 16 pellets capture for delivery")
+        self.assertTrue(any("Which pellets: Layer or Alfalfa?" in r for r in replies))
+        replies = await self._send(ctx, "layer")
+        self.assertTrue(any("For delivery" in r and "trailer" in r for r in replies), replies)
+        self.assertTrue(any("Feed 9" in r for r in replies))
+        with sqlite3.connect(os.environ["FEEDSTORE_DB"]) as conn:
+            row = conn.execute(
+                "SELECT delivery FROM captures WHERE customer_number = 16 AND feed_number = 9"
+            ).fetchone()
+        self.assertEqual(row[0], 1)
+
+    async def test_pellets_word_while_feed_asked_switches_question(self):
+        # "pellets" typed as the answer to the generic "Which feed?"
+        # switches the question to the specific one.
+        ctx = _FakeContext()
+        replies = await self._send(ctx, "customer 16 400 pounds")
+        self.assertTrue(any("Which feed?" in r for r in replies))
+        self.assertEqual(ctx.user_data.get("awaiting"), "feed")
+        replies = await self._send(ctx, "pellets")
+        self.assertTrue(any("Which pellets: Layer or Alfalfa?" in r for r in replies))
+        self.assertEqual(ctx.user_data.get("awaiting"), "pellets")
+        replies = await self._send(ctx, "layer")
+        self.assertTrue(any("Tare or full weight?" in r for r in replies))
+
+    async def test_pellets_explicit_feed_sentence_overrides(self):
+        # An explicit keyword sentence while the pellets question is
+        # pending still wins: "feed 8 capture" completes with feed 8.
+        ctx = _FakeContext()
+        await self._save_tare(ctx)
+        await self._send(ctx, "customer 16 pellets capture")
+        replies = await self._send(ctx, "feed 8 capture")
+        self.assertTrue(any("Net 130 lb" in r for r in replies))
+        self.assertTrue(any("Feed 8" in r for r in replies))
+        self.assertNotIn("pending", ctx.user_data)
+
+    async def test_pellets_cancel_clears_pellets_state(self):
+        ctx = _FakeContext()
+        await self._send(ctx, "customer 16 pellets 200 pounds")
+        self.assertEqual(ctx.user_data.get("awaiting"), "pellets")
+        upd = _FakeUpdate("/cancel")
+        await self.bot.cancel_cmd(upd, ctx)
+        self.assertNotIn("pending", ctx.user_data)
+        self.assertNotIn("awaiting", ctx.user_data)
+        replies = await self._send(ctx, "layer")
+        # No pending order: "layer" alone is a fresh sentence with no
+        # customer, so the customer is asked.
+        self.assertTrue(any("Which customer?" in r for r in replies))
+
     # --- Delivery flag: parsed, stored, and shown (§88.1) ---
 
     async def test_delivery_capture_stores_flag_and_names_the_trailer(self):

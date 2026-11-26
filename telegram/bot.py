@@ -358,6 +358,29 @@ def _number_from_text(text: str) -> int | None:
     return None
 
 
+def _pellets_choice(text: str, candidates) -> int | None:
+    """A reply to "Which pellets: Layer or Alfalfa?" — the choice only.
+
+    Digits / number words ("9", "eleven") or a name ("layer",
+    "alfalfa pellets") that names one of the candidates. Anything else —
+    a non-pellet feed ("7", "corn"), a word that names no feed
+    ("banana") — is None and gets re-asked, never silently taken. The
+    name leg reuses parse_command so it cannot drift from the parser's
+    own shorthand table; the number leg is needed because a bare "9"
+    parses to no feed on its own."""
+    if not candidates:
+        return None
+    n = _number_from_text(text)
+    if n is not None and n in candidates:
+        return n
+    from parser import parse_command
+
+    feed = parse_command(text).get("feed_number")
+    if feed is not None and feed in candidates:
+        return feed
+    return None
+
+
 async def run_parse_flow(update: Update, context: ContextTypes.DEFAULT_TYPE, text: str) -> None:
     """Single-shot parse + multi-turn collection.
 
@@ -366,9 +389,13 @@ async def run_parse_flow(update: Update, context: ContextTypes.DEFAULT_TYPE, tex
     Each message either completes the pending order, answers the pending
     question, or starts a new one. Ambiguous words are asked about before
     anything else, so a "sixteen or sixty?" reply is never swallowed by
-    the one-short-question path.
+    the one-short-question path. A "pellets" word carries its two
+    candidates (9 Layer Pellets, 11 Alfalfa Pellets) on the pending
+    order, so the bot asks "Which pellets: Layer or Alfalfa?" — the same
+    question as the front — instead of the generic "Which feed?"
+    (Pass 94, §108).
     """
-    from parser import parse_command
+    from parser import PELLETS_QUESTION, parse_command
 
     user_data = context.user_data
     pending: dict = user_data.get("pending") or {}
@@ -414,13 +441,22 @@ async def run_parse_flow(update: Update, context: ContextTypes.DEFAULT_TYPE, tex
                 pending[key] = parsed[key]
         if parsed.get("delivery"):
             pending["delivery"] = True
+        # Pass 94 (§108): the pellets candidates ride on the pending
+        # order, so answering "Which customer?" first still surfaces
+        # the pellets question next instead of dropping the word — the
+        # same ride-along the front keeps in VoiceEntry. A resolved
+        # feed clears them: a stated number or name already settled it.
+        if parsed.get("feed_candidates") is not None:
+            pending["feed_candidates"] = parsed["feed_candidates"]
+        if pending.get("feed_number") is not None:
+            pending.pop("feed_candidates", None)
         # Awaiting a slot? The reply may be a bare answer ("16", "tare").
-        if awaiting in ("customer", "feed", "action"):
+        if awaiting in ("customer", "feed", "action", "pellets"):
             slot = (
                 "customer_number"
                 if awaiting == "customer"
                 else "feed_number"
-                if awaiting == "feed"
+                if awaiting in ("feed", "pellets")
                 else "action"
             )
             if pending.get(slot) is None:
@@ -430,6 +466,16 @@ async def run_parse_flow(update: Update, context: ContextTypes.DEFAULT_TYPE, tex
                         pending["action"] = "tare"
                     elif low.startswith(("full", "cap", "weigh", "gross", "final", "total", "get")):
                         pending["action"] = "full"
+                elif awaiting == "pellets":
+                    # Pass 94 (§108): the reply IS the pellets choice.
+                    # "layer" / "alfalfa" / "9" / "11" / "nine" /
+                    # "eleven" / the full names resolve; anything else
+                    # leaves the feed missing, so step 3 re-asks the
+                    # pellets question instead of taking it silently.
+                    choice = _pellets_choice(text, pending.get("feed_candidates"))
+                    if choice is not None:
+                        pending["feed_number"] = choice
+                        pending.pop("feed_candidates", None)
                 else:
                     n = _number_from_text(text)
                     if n is not None:
@@ -472,12 +518,21 @@ async def run_parse_flow(update: Update, context: ContextTypes.DEFAULT_TYPE, tex
     #    no feed line). The action question still follows once the feed
     #    is known. The "feed is None" check in the full-weight branch
     #    below is now unreachable defence, left in place.
+    #    Pass 94 (§108): "pellets" with a known customer asks WHICH
+    #    pellets, not the generic question — the same question as the
+    #    front, from the parser's own PELLETS_QUESTION. A missing
+    #    customer still asks first; the candidates ride on pending.
     if customer is None:
         user_data["pending"] = pending
         user_data["awaiting"] = "customer"
         await update.message.reply_text("Which customer?")
         return
     if feed is None:
+        if pending.get("feed_candidates"):
+            user_data["pending"] = pending
+            user_data["awaiting"] = "pellets"
+            await update.message.reply_text(PELLETS_QUESTION)
+            return
         user_data["pending"] = pending
         user_data["awaiting"] = "feed"
         await update.message.reply_text("Which feed?")

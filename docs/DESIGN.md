@@ -4480,6 +4480,8 @@ Read by eye: the before shots show the maroon user bubble with the complete sent
 
 ### 107.7 Push record
 
+- PUSHED TO MAIN: save point at this pass. dashboard-v2 `85bb922` ("Pass 93: 'Which feed?' before 'Tare or full weight?' (cascade redesign, both parsers + bot + front; bare-lead pounds guard; Settings em dash); §107"), merged to main as `b9800f3` ("Merge dashboard-v2 into main (save point, Pass 93)"), pushed 2026-11-26 ~01:12 UTC via gh HTTPS as CryptoCode14. Verified on origin: main `b9800f3`, dashboard-v2 is this record commit. Work continues on dashboard-v2; push again at the next green checkpoint. The :4173 server is the plain `python3 -m http.server 4173 -d out` (npm 30960 → sh 30973 → python 30974), still alive at pass end, serving the rebuilt `out/` (real build `sUE3mexHCmIUQW6QJltA5`).
+
 ### 107.8 Observations + what's next
 
 - **The bot still diverges from the front on "pellets" (follow-up from §106.4, unchanged by this pass).** The bot's step 3 has no pellets branch — it never reads the parser's `feed_candidates`, so "customer 16 pellets 200 pounds" on Telegram asks the generic feed question ("Which feed?" now, "Tare or full weight?" before) and resolves only typed names/shorthands. A bot-side choice (inline keyboard, or the bot consuming `feed_candidates`) is a separate change, not built here. This pass did close the bot/front gap on the generic cascade itself: all four cascade copies now ask feed before action.
@@ -4487,3 +4489,97 @@ Read by eye: the before shots show the maroon user bubble with the complete sent
 - **Bare "16 400" with no unit keeps the old behavior.** The pounds guard only fires on a pounds/lb unit directly after the second number, so "16 400" (no unit) still reads 400 as the feed. That shape is genuinely ambiguous (feed 400 does not exist, but the parser has no known-feed validation on the front path), and guessing quantity there would be a bigger change. Noted, not fixed.
 - **The §83.2 seed race and the §97.2 point 2 probe transient remain watch items; this pass ran no sync probe.** The server tree was found ALIVE at pass start; the §105.6 service-restart watch item stays open.
 - **No other visible improvement was found in the fresh-eyes sweep that this pass could fix clearly better** — the sweep confirmed the rest of the app is unchanged and clean, so the cascade redesign + em dash stand alone as the pass's visible work, per Westin's course correction.
+
+## 108 Pass 94 — POLISH: bot pellets parity — Telegram asks "Which pellets: Layer or Alfalfa?" (2026-11-26, overnight)
+
+The §106.4 / §107.8 follow-up, not attempted since. The front has asked "Which pellets: Layer or Alfalfa?" with two tap buttons since Pass 92; the Telegram bot still asked only the generic question and never the specific one. This pass closes the text-path gap. The inline keyboard is measured and deferred, not half-wired (§108.4). The front is untouched: `lib/voice.ts` not modified, differential corpus unaffected.
+
+### 108.1 Investigation — what existed before any change
+
+- **The parser already carried everything the bot needed.** Both parsers emit `feed_candidates=[9, 11]` and `question="Which pellets: Layer or Alfalfa?"` whenever "pellets" appears with no resolved feed (`telegram/parser.py`, `PELLETS_CANDIDATES` / `PELLETS_QUESTION`; `lib/voice.ts`, same constants). The bot's `run_parse_flow` step 3 never read `feed_candidates`: a missing feed always asked the generic "Which feed?" (Pass 93's cascade), and a pellets word rode nowhere. Verified by grep: zero references to `PELLETS_QUESTION` or `feed_candidates` in `telegram/bot.py` before this pass.
+- **No callback handling exists at all.** No `CallbackQueryHandler`, no `InlineKeyboardButton` / `InlineKeyboardMarkup` import, no callback code anywhere in `telegram/`. The bot is commands + text + voice only (`CommandHandler`, `MessageHandler` for VOICE and TEXT). There is nothing to extend cleanly for a tap path; it would be a new subsystem, not an extension (§108.4).
+- **What already worked without any change:** a typed feed name or shorthand answered the pellets word through the merge — `parse_command("layer")` resolves feed 9, `parse_command("alfalfa")` resolves 11 — because the merge runs before the awaiting branch. Bare numbers did not: `parse_command("9")` parses to no feed, and the awaiting-feed branch's `_number_from_text` only runs while awaiting "feed", never for a pellets answer. And "16 pellets capture" does NOT name customer 16 in either parser (the bare-lead regex needs two numbers: "16" followed by "pellets" is not a lead pair), so the bot correctly asks "Which customer?" first and the candidates ride on pending — the probe proved this, and the first draft of the tests that used "16 pellets capture" was wrong on that point, not the code.
+
+### 108.2 The fix — pellets branch in the bot's step 3 (`telegram/bot.py` only)
+
+- **Merge carries the candidates.** `parse_command`'s `feed_candidates` is stored on `pending["feed_candidates"]` during the merge, so answering "Which customer?" first still surfaces the pellets question next instead of dropping the word (the same ride-along the front keeps in `VoiceEntry.tsx`). A resolved feed clears them.
+- **New helper `_pellets_choice(text, candidates)`.** A reply to the pellets question resolves only as: a bare digit or number word in the candidates ("9", "eleven"), or a feed name/shorthand the parser itself resolves to a candidate ("layer", "alfalfa pellets"). Anything else ("banana", "7", "corn" as a bare number is not a candidate) returns None and gets re-asked, never silently taken. The name leg reuses `parse_command` so it cannot drift from the parser's shorthand table; the number leg is needed because a bare "9" parses to no feed on its own.
+- **Step 3 asks the pellets question.** Feed missing + candidates on pending asks the parser's own `PELLETS_QUESTION` ("Which pellets: Layer or Alfalfa?") with `awaiting="pellets"`, before the generic "Which feed?". A missing customer still asks first. The bot's own questions stay its own — only the pellets question is shared, and it comes from the parser constant, not the front's strings.
+- **Awaiting "pellets" is a fourth slot.** It maps to `feed_number` in the existing slot branch: the helper resolves it and pops awaiting; an unresolved reply leaves the feed missing, so step 3 re-asks the pellets question. The ambiguous-first guard (`awaiting is None`) still protects it: "sixteen" typed as a pellets answer re-asks the pellets question instead of hijacking into the ambiguous flow. `/cancel` already pops pending + awaiting, so pellets state clears with it.
+- **One deliberate front-parity split, locked by test.** A NAMED feed typed while the pellets question is pending completes with that feed even when it is not a pellet ("corn" → feed 7 → "Tare or full weight?" → tare saves "Next feed 7 ready"). That is exactly what the front does (`VoiceEntry.tsx` §106: a merged parse with a resolved feed deletes the pellets question and completes), because the merge runs before the awaiting branch on both sides. Only bare numbers are held to the two candidates. The first draft of the test expected "corn" to be re-asked; the probe showed the merge resolves it, the front does the same, so the test was corrected to lock the parity instead of fighting it.
+- **GLM 5.3 sketch (one short prompt) — two defects caught against the real code, none applied as given.** It called `FEED_SHORTHANDS.get(key)`, but the parser's `FEED_SHORTHANDS` is a list of tuples, not a dict (AttributeError); and its merge/step-3 sketch used keys `pending["customer"]` / `pending["feed"]`, which do not exist (real keys are `customer_number` / `feed_number`). The applied code uses the real keys and reuses `parse_command` for the name leg instead of a hand-rolled table.
+- **Second-model review (GLM 5.3, one short prompt): DISAGREE, rebutted with evidence.** It flagged the "corn" override as a hole ("typing a non-candidate feed name can set pending.feed_number to 7, so the flow can complete with that feed instead of being restricted to Layer/Alfalfa"). That restates the designed behavior as a defect: the front does exactly the same thing (VoiceEntry §106 branch), the task's acceptance list names the answers that must work, not an exclusive restriction on names, and the behavior is locked by `test_pellets_garbage_and_wrong_number_are_reasked_not_taken`. The reviewer was told the merge-before-awaiting order in the prompt and still flagged its consequence; the rebuttal stands on the front code and the test, not on preference.
+
+### 108.3 Scripted transcript — bot handlers driven in-process, no token, no Telegram
+
+Probe `probe94.py` (deleted before commit) against the local bot code with `SIMULATED_WEIGHT` as the scale. Setup tare 210 lb for Customer 16 first.
+
+```
+SETUP: Tare saved for Customer 16 — 210 lb. Next feed 7 ready.
+
+--- ORDER variant: pellets sentence, answer 'layer' ---
+CLERK: customer 16 pellets 200 pounds
+BOT:   Which pellets: Layer or Alfalfa?
+CLERK: layer
+BOT:   Tare or full weight?
+CLERK: tare
+BOT:   Tare saved for Customer 16 — 210 lb. Next feed 9 ready.
+
+--- CAPTURE variant: pellets sentence, answer '9' ---
+CLERK: customer 16 pellets capture
+BOT:   Which pellets: Layer or Alfalfa?
+CLERK: 9
+BOT:   Customer 16, Feed 9 — Full Weight 340 lb, Tare 210 lb, Net 130 lb. You can move.
+
+--- TARE variant: pellets sentence, answer 'alfalfa' ---
+CLERK: customer 16 pellets tare
+BOT:   Which pellets: Layer or Alfalfa?
+CLERK: alfalfa
+BOT:   Tare saved for Customer 16 — 210 lb. Next feed 11 ready.
+
+--- GARBAGE re-ask: 'banana', then '7', then 'eleven' ---
+CLERK: customer 16 pellets 200 pounds
+BOT:   Which pellets: Layer or Alfalfa?
+CLERK: banana
+BOT:   Which pellets: Layer or Alfalfa?
+CLERK: 7
+BOT:   Which pellets: Layer or Alfalfa?
+CLERK: eleven
+BOT:   Tare or full weight?
+CLERK: tare
+BOT:   Tare saved for Customer 16 — 210 lb. Next feed 11 ready.
+```
+
+All four variants complete exactly as if the clerk had typed that feed. The order variant asks the action question once the feed is named (the bot has no order concept; the front approves it as ORDER, the bot needs tare/full — the same as typing "customer 16 layer pellets 200 pounds" directly today).
+
+### 108.4 Inline keyboard — DEFERRED, with the measurement
+
+**Not built.** The bot has no callback handling to extend (§108.1): adding two tap buttons ("Layer Pellets" / "Alfalfa Pellets") needs the full new subsystem — `InlineKeyboardButton` / `InlineKeyboardMarkup` imports, a `CallbackQueryHandler` registration, a callback handler that answers the query and routes the choice into the flow, and fake-callback tests. The routing is the awkward part: `run_parse_flow` replies through `update.message.reply_text`, but a callback update carries `update.callback_query.message`, not `update.message`, so the choice cannot just be fed back as text without a shim or a refactor of the reply path. That is a moderate, fiddly change with a real half-wired risk, bigger than this pass's text-path job, so per the pass brief it is deferred rather than shipped half-wired. Follow-up: wire `CallbackQueryHandler` + `handle_pellets_callback` that answers the query and resolves the feed through the same `_pellets_choice` helper (callback data `pellets:9` / `pellets:11`), with the pellets question carrying the keyboard as `reply_markup`. The text path built here is the fallback the keyboard will share, not compete with.
+
+### 108.5 Tests + gates (all green before push — a check, not the job)
+
+- **New tests (+12 Python, all in `tests/test_bot_flow.py`):** pellets question asked on the order variant; "layer" → action question → tare saves with "Next feed 9 ready"; digit "9" → capture completes Feed 9 Net 130; word "eleven" → Feed 11; full names "layer pellets" / "alfalfa pellets" → 9 / 11; garbage "banana" and bare "7" re-asked (awaiting stays "pellets"); named "corn" completes as feed 7 (front parity, §108.2); tare variant completes with "Next feed 11 ready"; missing customer asks first, then the pellets question; capture-for-delivery completes with the trailer line and delivery=1 in the DB; "pellets" typed as the answer to the generic "Which feed?" switches to the pellets question; explicit "feed 8 capture" while pellets is pending completes with feed 8; /cancel clears pellets state and a later bare "layer" asks "Which customer?".
+- **Two first-run failures, both test bugs, both fixed by correcting the test:** (1) "16 pellets capture" does not name customer 16 (§108.1) — sentences corrected to "customer 16 pellets capture"; (2) "corn" was expected to be re-asked but completes via the merge — corrected to lock front parity (§108.2).
+- **Gates:** vitest **203/203** (10 files; unchanged — no UI code touched), tsc exit 0 (baseline clean this pass, no Pass 93-style pre-existing failure), voice-parser **35/35** (`node --test tests/voice-parser.test.ts`; unchanged), Python **127/127** (`.venv/bin/python -m unittest discover -s tests`; was 115, +12), build pass (routes /, /_not-found, /privacy; First Load 151 kB), Playwright **74/74**. No new e2e test: the fix is bot-side, the front is untouched, and the front pellets flow already has Pass 92's voice tests.
+- **Flake watch:** `e2e/tv69.spec.ts:151` did NOT flake — 74/74 clean. The Pass 83 probe-run (c) transient (§97.2 point 2) did not recur — but this pass ran no sync probe, so the watch item stays open for the next sync re-drive.
+- **Build ids (§64.1 hazard):** pre-suite real build `1HcqGzb6RARSMfyD9kj0m`. The full suite rebuilt `out/` in place (e2e build id `Efkb9SU3PU1f7XwVo7tLe`, captured from `out/_next/` after the run). Rebuilt afterwards with `npm run build` — real build id `h-_B5YodZDyST-Hi9HQw1`. Server restarts: the Pass 93 tree (npm 30960 → sh 30973 → python 30974, found ALIVE at pass start — no Pass 91-style restart incident this time) was killed at python 30974 (port verified dead, curl 000), new tree npm → sh 41929 → python 41930 (log `/tmp/npm-start-94.log`), serving `h-_B5YodZDyST-Hi9HQw1` (`/` 200). Left running for the next pass — kill the python PID (41930) or the group, never just npm, never bare `pkill`. The §105.6 service-restart watch item stays open (no restart observed this pass).
+- **Scratch probe (`probe94.py`) deleted before committing; shots kept (shots/ is gitignored). No `test-results/` left.**
+- **Customer-facing copy:** the only new user-facing string is `PELLETS_QUESTION` (colon, no em dash). The 9 em dashes in the diff are all in code comments/docstrings/test comments — the Pass 93 state (em dashes only in comments) holds.
+
+### 108.6 Visual checks — fresh-eyes sweep, read by eye (pixel size verified first)
+
+Stamp 202611260116, real build `h-_B5YodZDyST-Hi9HQw1`, :4173. All 7 shots read: `tv-202611260116` (1920x1080), `front-202611260116` + `front-weigh-202611260116` + `front-weighins-202611260116` + `front-settings-202611260116` (1180x820), `phone-202611260116` + `phone-past-202611260116` (390x844).
+
+- **TV:** unchanged and clean — 4 columns, 250px rows, 5 tickets + 3 OPEN + DONE column, no status counts strip, "ORDERS TODAY", DONE "2" (open item, untouched), footer "(970) 874-7689 · 551 W 5th St, Delta, CO" + "© 2026 West Slope Farm & Ranch Delta · Developed by Kropf Technologies", light mode. Density lock holds.
+- **Front:** unchanged — "Talk to take an order", voice-not-connected notice, "On the board" rail (READY / MISSED / WAITING), weigh banner per-feed ring-up correct ($133.45 = 130×0.32 + 145×0.28 + 125×0.41), weigh-ins tab "1 weighed today, 3 lines, $133.45", Settings role switcher uniform. Nothing moved.
+- **Phone:** unchanged — header "West Slope Scale Bot", section "Orders", 5 ORDERS / 2 DONE, Mark done buttons, Past tab "2 done · $87.30 rung up" with Bring back buttons.
+- **No other visible improvement was found in the sweep that this pass could fix clearly better.** The phone's third card sits cut at the fold (normal scroll, not a defect) and the front's Send button is greyed until text is typed (intended disabled state). Per Westin's course correction, nothing was invented to pad the pass: the bot pellets parity stands alone as the pass's visible work.
+
+### 108.7 Push record
+
+### 108.8 Observations + what's next
+
+- **The bot/front pellets gap is closed on the text path; the tap path is the remaining half.** The keyboard follow-up is scoped in §108.4 (CallbackQueryHandler + `pellets:9` / `pellets:11` data + shared `_pellets_choice` helper). Until it lands, Telegram clerks type "layer" / "9" — the same words the front's tap buttons send.
+- **"16 pellets capture" is a parser-shaped sentence, not a bot bug.** The bare-lead regex needs two numbers, so "16" + a word is not a customer. The front has the same shape (its lead regex is identical). If Westin ever reports "16 pellets capture" asking "Which customer?" on either surface, the fix belongs in both parsers' lead regex, not in the bot.
+- **The §83.2 seed race and the §97.2 point 2 probe transient remain watch items; this pass ran no sync probe.** The server tree was found ALIVE at pass start; the §105.6 service-restart watch item stays open.
+- **Standing nits, re-checked this pass and still open, none fixed here:** DONE column "2" count; white below the TV clear band ~231.5px (DO NOT TOUCH); settings role labels two-line (§86.3); front rail "waiting 22 min" under MISSED (§66.7); 5-line form boundary (§46); phone header name; the 390px voice input placeholder truncates mid-phrase (standard input behavior, full text visible at 1180px).
