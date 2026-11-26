@@ -1089,12 +1089,15 @@ describe("Voice transcript: follows itself, asks each question once (DESIGN.md �
   };
 
   it("asks the pending question once — as the pi bubble, not also under the input", () => {
-    // "customer 16 feed 7" names a customer and a feed but no action, so
-    // the parser asks "Tare or full weight?". It used to render twice:
+    // "customer 16" names a customer but no feed and no action, so the
+    // board asks "Tare or full weight?". It used to render twice:
     // the pi bubble in the transcript AND an italic line under the input.
     // The bubble is the prompt now that the box auto-scrolls to it.
+    // (Pass 90, §104: "customer 16 feed 7" no longer asks — a complete
+    // order sentence approves as an order — so the once-rendering case
+    // uses the shape that still asks.)
     renderApp();
-    typeOrder("customer 16 feed 7");
+    typeOrder("customer 16");
     expect(screen.getAllByText("Tare or full weight?")).toHaveLength(1);
     expect(screen.getByTestId("voice-transcript")).toBeInTheDocument();
   });
@@ -1191,7 +1194,9 @@ describe("Pass 50 (§65): a fragment answer to the pending voice question resolv
   it("a DIFFERENT customer still starts a fresh order instead of merging", () => {
     renderApp();
     typeOrder("customer 16 feed 7");
-    expect(screen.getByText("Tare or full weight?", { exact: true })).toBeInTheDocument();
+    // Pass 90 (§104): a complete order sentence now approves as an order
+    // instead of asking "Tare or full weight?".
+    approvalFor(16);
     typeOrder("customer 17 feed 8 capture");
     const voice = within(voiceSection());
     expect(voice.getByText("Customer 17", { exact: true })).toBeInTheDocument();
@@ -1217,6 +1222,104 @@ describe("Pass 50 (§65): a fragment answer to the pending voice question resolv
     voice = within(voiceSection());
     expect(voice.getByText("Tare", { exact: true })).toBeInTheDocument();
     expect(voice.queryByText("Full Weight")).toBeNull();
+  });
+});
+
+describe("Pass 90 (§104): a plain typed order sentence lands as an order, not the weigh question", () => {
+  const typeOrder = (text: string) => {
+    const input = screen.getByPlaceholderText(/Type it like you would say it/);
+    fireEvent.change(input, { target: { value: text } });
+    fireEvent.keyDown(input, { key: "Enter" });
+  };
+  const voiceSection = () =>
+    screen.getByText("Talk to take an order").closest("section") as HTMLElement;
+  // The approval card is the proof the sentence landed as an order: its
+  // heading names the customer, its label reads Order (not Tare), and
+  // the weigh question is nowhere on the page.
+  const approvalAsOrder = (customer: number, feedLine: string, qty?: string) => {
+    const voice = within(voiceSection());
+    expect(voice.getByText(`Customer ${customer}`, { exact: true })).toBeInTheDocument();
+    expect(voice.getByText(feedLine)).toBeInTheDocument();
+    if (qty) expect(voice.getByText(qty)).toBeInTheDocument();
+    expect(voice.getByText("Order", { exact: true })).toBeInTheDocument();
+    expect(screen.queryByText("Tare or full weight?", { exact: true })).toBeNull();
+  };
+
+  it("customer 16 feed 7 400 pounds approves as an order", () => {
+    renderApp();
+    typeOrder("customer 16 feed 7 400 pounds");
+    approvalAsOrder(16, "Feed 7 · Cracked Corn", "400 lbs");
+  });
+
+  it("the Pass 89 sentence approves as an order: Customer 41 wants 200 pounds of cracked corn", () => {
+    renderApp();
+    typeOrder("Customer 41 wants 200 pounds of cracked corn");
+    approvalAsOrder(41, "Feed 7 · Cracked Corn", "200 lbs");
+  });
+
+  it("the word 'order' is not needed, and does not break it either", () => {
+    renderApp();
+    typeOrder("order customer 16 feed 7 400 pounds");
+    approvalAsOrder(16, "Feed 7 · Cracked Corn", "400 lbs");
+  });
+
+  it("the placeholder's own example approves: customer 16 feed 7, no quantity yet", () => {
+    renderApp();
+    typeOrder("customer 16 feed 7");
+    approvalAsOrder(16, "Feed 7 · Cracked Corn");
+  });
+
+  it("an order with no customer still asks Which customer, order-shaped", () => {
+    renderApp();
+    typeOrder("200 pounds of cracked corn");
+    expect(screen.getByText("Which customer?", { exact: true })).toBeInTheDocument();
+    expect(screen.queryByText("Tare or full weight?", { exact: true })).toBeNull();
+    expect(screen.queryByText("Order", { exact: true })).toBeNull();
+  });
+
+  it("the weigh words still approve as weigh captures, not orders", () => {
+    renderApp();
+    typeOrder("customer 16 feed 7 capture");
+    let voice = within(voiceSection());
+    expect(voice.getByText("Full Weight")).toBeInTheDocument();
+    expect(voice.queryByText("Order", { exact: true })).toBeNull();
+    fireEvent.click(voice.getByRole("button", { name: "Fix it" }));
+    typeOrder("customer 43 feed 8 tare");
+    voice = within(voiceSection());
+    expect(voice.getByText("Tare", { exact: true })).toBeInTheDocument();
+    expect(voice.queryByText("Order", { exact: true })).toBeNull();
+  });
+
+  it("answering the weigh question with a feed re-asks it, then 'tare' completes the capture", () => {
+    // "customer 16" alone still asks "Tare or full weight?" (no feed to
+    // complete an order with), and a feed fragment answers THAT question:
+    // the feed fills in, the weigh question stands until a weigh word
+    // arrives. This is the locked weigh fragment flow ("customer 42" ->
+    // "feed 7" -> "tare", e2e/weigh65.spec.ts) in miniature — the feed
+    // does NOT convert a pending weigh question into an order. Only a
+    // FRESH complete sentence does that (the tests above).
+    renderApp();
+    typeOrder("customer 16");
+    expect(screen.getByText("Tare or full weight?", { exact: true })).toBeInTheDocument();
+    typeOrder("feed 7");
+    expect(screen.queryAllByText("Tare or full weight?", { exact: true })).toHaveLength(2);
+    expect(screen.queryByText("Order", { exact: true })).toBeNull();
+    typeOrder("tare");
+    const voice = within(voiceSection());
+    expect(voice.getByText("Customer 16", { exact: true })).toBeInTheDocument();
+    expect(voice.getByText("Feed 7 · Cracked Corn")).toBeInTheDocument();
+    expect(voice.getByText("Tare", { exact: true })).toBeInTheDocument();
+  });
+
+  it("the approval Send order fills the form with the ordered lines", () => {
+    renderApp();
+    typeOrder("customer 16 feed 7 400 pounds");
+    const voice = within(voiceSection());
+    fireEvent.click(voice.getByRole("button", { name: "Send order" }));
+    expect(screen.getByText("Filled in. Customer 16, Feed 7. Check it, then send it.")).toBeInTheDocument();
+    const numbers = screen.getAllByRole("spinbutton");
+    expect(numbers[0]).toHaveValue(16);
+    expect(numbers[1]).toHaveValue(400);
   });
 });
 

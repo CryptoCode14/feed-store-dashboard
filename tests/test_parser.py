@@ -142,6 +142,53 @@ class TestParseCommand(unittest.TestCase):
         self.assertIsNone(p["customer_number"])
         self.assertEqual(p["question"], "Which customer?")
 
+    # Pass 90 (§104): feed NAMES resolve — a clerk types "cracked corn",
+    # not "feed 7". The parser routing is unchanged here (an action-less
+    # complete order still asks "Tare or full weight?" at this level);
+    # the front panel overrides that question, not the parser.
+    def test_all_feed_names_resolve(self):
+        names = [
+            ("cracked corn", 7),
+            ("barley", 8),
+            ("layer pellets", 9),
+            ("sweet feed", 10),
+            ("alfalfa pellets", 11),
+        ]
+        for name, num in names:
+            with self.subTest(name=name):
+                p = parse_command(f"customer 16 {name} 100 pounds")
+                self.assertEqual(p["customer_number"], 16)
+                self.assertEqual(p["feed_number"], num)
+                self.assertEqual(p["quantity_lb"], 100)
+
+    def test_customer_41_wants_cracked_corn(self):
+        p = parse_command("Customer 41 wants 200 pounds of cracked corn")
+        self.assertEqual(p["customer_number"], 41)
+        self.assertEqual(p["feed_number"], 7)
+        self.assertEqual(p["quantity_lb"], 200)
+
+    def test_sweet_feed_quantity_is_not_a_feed_number(self):
+        # "feed 200" inside "sweet feed 200 pounds" used to parse feed 200.
+        p = parse_command("customer 16 sweet feed 200 pounds")
+        self.assertEqual(p["customer_number"], 16)
+        self.assertEqual(p["feed_number"], 10)
+        self.assertEqual(p["quantity_lb"], 200)
+
+    def test_number_and_name_agree(self):
+        p = parse_command("customer 16 feed 7 cracked corn 400 pounds")
+        self.assertEqual(p["feed_number"], 7)
+        self.assertEqual(p["quantity_lb"], 400)
+
+    def test_name_wins_on_contradiction(self):
+        # "feed 8 cracked corn" names feed 7 by name; the name is the intent.
+        p = parse_command("customer 16 feed 8 cracked corn")
+        self.assertEqual(p["feed_number"], 7)
+
+    def test_name_settles_feed_so_no_ambiguity_flag(self):
+        p = parse_command("customer 16 feed sixteen cracked corn capture")
+        self.assertEqual(p["feed_number"], 7)
+        self.assertIsNone(p["ambiguous"])
+
 
 class TestNetWeight(unittest.TestCase):
     def test_customer_16_example(self):

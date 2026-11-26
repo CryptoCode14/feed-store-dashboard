@@ -25,6 +25,14 @@ function combinedSeed() {
     return { feedNumber, feedName: f.feedName, qtyLb, pricePerLb: f.pricePerLb };
   };
   const now = Date.now();
+  // Pass 90 (§104): the whole receivedAt window shifts forward if its
+  // oldest entry would fall before local midnight — pruneNotifications
+  // drops pre-midnight entries. Shifting preserves the relative order
+  // (Garcia newer than Customer 16); at normal hours the shift is 0.
+  const dayStart = new Date();
+  dayStart.setHours(0, 0, 0, 0);
+  const shift = Math.max(0, dayStart.getTime() + 60000 - (now - 2 * 60000));
+  const at = (minsAgo: number) => now - minsAgo * 60000 + shift;
   const orders = [
     {
       id: "ord-16", customerNumber: 16, customerName: "Customer 16",
@@ -60,12 +68,12 @@ function combinedSeed() {
         { feedNumber: 8, fullWeightLb: 485, netLb: 145 },
         { feedNumber: 9, fullWeightLb: 610, netLb: 125 },
       ],
-      receivedAt: now - 120000,
+      receivedAt: at(2),
     },
     {
       id: "n17", customerNumber: 17,
       lines: [{ feedNumber: 7, fullWeightLb: 390, netLb: 180 }],
-      receivedAt: now - 60000,
+      receivedAt: at(1),
     },
   ];
   return JSON.stringify({
@@ -99,10 +107,14 @@ test("combined worst case: 2 banners + long transcript + 4-line form, Send stays
   await expect(page.locator(".weigh-arrive").nth(1)).toContainText("$133.45");
   await expect(page.locator(".count-pill")).toHaveText("2");
 
-  // 6 typed exchanges. Two resolve to approval cards, not pi questions
-  // ("tare" and "full"), so the transcript holds 6 user bubbles + 4 pi
-  // bubbles = 10, not 12 — the approval card is the reply those two
-  // times. The box still overflows its 280px cap and must pin.
+  // 6 typed exchanges. Three resolve to approval cards, not pi questions
+  // ("tare" completes the pending weigh capture; "customer 42 feed 8"
+  // is a fresh complete sentence so Pass 90 (§104) approves it as an
+  // order; "customer 42 feed 9" merges into the "Which customer?" the
+  // bare "full" asked and approves as FULL WEIGHT), so the transcript
+  // holds 6 user bubbles + 3 pi bubbles = 9, not 12 — the approval card
+  // is the reply those three times. The box still overflows its 280px
+  // cap and must pin.
   await typeExchange(page, "customer 42");
   await typeExchange(page, "feed 7");
   await typeExchange(page, "tare");
@@ -112,7 +124,7 @@ test("combined worst case: 2 banners + long transcript + 4-line form, Send stays
   await typeExchange(page, "customer 42 feed 9");
   const transcript = page.getByTestId("voice-transcript");
   await expect(transcript).toBeVisible();
-  await expect(await transcript.evaluate((el: HTMLElement) => el.children.length)).toBe(10);
+  await expect(await transcript.evaluate((el: HTMLElement) => el.children.length)).toBe(9);
   await expect(await transcript.evaluate((el: HTMLElement) => el.scrollTop === el.scrollHeight - el.clientHeight)).toBe(true);
 
   // 4-line form through the real UI. Per-feed only (§26):

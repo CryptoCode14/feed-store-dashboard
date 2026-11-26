@@ -168,6 +168,13 @@ export default function VoiceEntry({
           ambiguous: parsed.ambiguous ?? pendingParsed.ambiguous,
           ambiguousField: parsed.ambiguousField ?? pendingParsed.ambiguousField,
         };
+        // Pass 90 (§104): while a weigh question is pending, a fragment
+        // answers THAT question — "feed 7" fills the missing feed and the
+        // board still asks "Tare or full weight?" until a weigh word
+        // arrives. Only a FRESH sentence (no pending question, see the
+        // override above) is read as an order. This keeps the locked
+        // weigh fragment flow ("customer 42" -> "feed 7" -> "tare",
+        // e2e/weigh65.spec.ts) working exactly as probed.
         if (parsed.customerNumber === undefined) parsed.question = "Which customer?";
         else if (parsed.action === "full" && parsed.feedNumber === undefined) parsed.question = "Which feed?";
         else if (parsed.action === undefined) parsed.question = "Tare or full weight?";
@@ -175,6 +182,25 @@ export default function VoiceEntry({
       }
     } else {
       setPendingParsed(null);
+    }
+
+    // Pass 90 (§104): this panel takes ORDERS. A fresh sentence naming a
+    // customer and a feed is an order, not a weigh capture missing its
+    // action — the parser's "Tare or full weight?" is the weigh path's
+    // question and it must not dead-end an order here. The parser itself
+    // keeps asking it (the Telegram bot's weigh flow depends on it), so
+    // the override lives in this component, which knows the context.
+    // A named feed plus a quantity is a complete order; a named feed
+    // with no quantity still approves, and the form's own Send blocks
+    // with the named line error until a weight is given (§65.1a).
+    if (
+      !pendingParsed &&
+      parsed.customerNumber !== undefined &&
+      parsed.feedNumber !== undefined &&
+      parsed.action === undefined &&
+      parsed.ambiguous === undefined
+    ) {
+      delete parsed.question;
     }
 
     if (parsed.ambiguous) {
@@ -399,7 +425,7 @@ export default function VoiceEntry({
             </span>
           )}
           <div className="text-[13px] font-label text-ink-soft uppercase mb-2">
-            {approval.parsed.action === "full" ? "Full Weight" : "Tare"}
+            {approval.parsed.action === "full" ? "Full Weight" : approval.parsed.action === "tare" ? "Tare" : "Order"}
           </div>
           <div className="flex gap-2">
             <button

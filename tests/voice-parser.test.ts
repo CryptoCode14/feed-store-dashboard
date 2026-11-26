@@ -117,6 +117,59 @@ describe("parseVoiceText", () => {
     const p = parseVoiceText("customer 16 feed 7 400 pounds");
     assert.equal(p.quantityLb, 400);
   });
+
+  // Pass 90 (§104): feed NAMES resolve — a clerk types "cracked corn",
+  // not "feed 7". The parser routing is unchanged here (an action-less
+  // complete order still asks "Tare or full weight?" at this level);
+  // the front panel overrides that question, not the parser.
+  it("resolves all five placeholder feed names by name", () => {
+    const names: Array<[string, number]> = [
+      ["cracked corn", 7],
+      ["barley", 8],
+      ["layer pellets", 9],
+      ["sweet feed", 10],
+      ["alfalfa pellets", 11],
+    ];
+    for (const [name, num] of names) {
+      const p = parseVoiceText(`customer 16 ${name} 100 pounds`);
+      assert.equal(p.customerNumber, 16);
+      assert.equal(p.feedNumber, num);
+      assert.equal(p.quantityLb, 100);
+    }
+  });
+
+  it("parses the Pass 89 sentence: customer 41 wants 200 pounds of cracked corn", () => {
+    const p = parseVoiceText("Customer 41 wants 200 pounds of cracked corn");
+    assert.equal(p.customerNumber, 41);
+    assert.equal(p.feedNumber, 7);
+    assert.equal(p.quantityLb, 200);
+  });
+
+  it("does not read the quantity after 'sweet feed' as a feed number", () => {
+    // "feed 200" inside "sweet feed 200 pounds" used to parse feed 200.
+    const p = parseVoiceText("customer 16 sweet feed 200 pounds");
+    assert.equal(p.customerNumber, 16);
+    assert.equal(p.feedNumber, 10);
+    assert.equal(p.quantityLb, 200);
+  });
+
+  it("keeps the number when it agrees with the name", () => {
+    const p = parseVoiceText("customer 16 feed 7 cracked corn 400 pounds");
+    assert.equal(p.feedNumber, 7);
+    assert.equal(p.quantityLb, 400);
+  });
+
+  it("lets the feed name win over a contradicting number", () => {
+    // "feed 8 cracked corn" names feed 7 by name; the name is the intent.
+    const p = parseVoiceText("customer 16 feed 8 cracked corn");
+    assert.equal(p.feedNumber, 7);
+  });
+
+  it("does not flag an ambiguous number word once a name settled the feed", () => {
+    const p = parseVoiceText("customer 16 feed sixteen cracked corn capture");
+    assert.equal(p.feedNumber, 7);
+    assert.equal(p.ambiguous, undefined);
+  });
 });
 
 describe("netWeight", () => {

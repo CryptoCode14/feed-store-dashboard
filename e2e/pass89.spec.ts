@@ -31,6 +31,15 @@ const line = (feedNumber: number, qtyLb: number) => {
 
 function seed() {
   const now = Date.now();
+  // Pass 90 (§104): the whole receivedAt window shifts forward if its
+  // oldest entry would fall before local midnight — pruneNotifications
+  // drops pre-midnight entries. Shifting preserves every gap and the
+  // relative order (a flat per-entry clamp inverted the order at the
+  // boundary); at normal hours the shift is 0.
+  const dayStart = new Date();
+  dayStart.setHours(0, 0, 0, 0);
+  const shift = Math.max(0, dayStart.getTime() + 60000 - (now - 14 * 60000));
+  const at = (minsAgo: number) => now - minsAgo * 60000 + shift;
   return JSON.stringify({
     orders: [
       { id: "ord-23", customerNumber: 23, customerName: "Customer 23", lines: [line(7, 200), line(8, 145), line(9, 125)], status: "weighing", delivery: false, scheduled: false, ageMin: 12, acknowledged: true, tareLb: 210, fullWeightLb: 610, netLb: 470, capturedLines: [line(7, 180), line(8, 145), line(9, 145)] },
@@ -44,9 +53,9 @@ function seed() {
     lastDone: null,
     lastDoneStatus: null,
     notifications: [
-      { id: "n23", customerNumber: 23, lines: [{ feedNumber: 7, fullWeightLb: 390, netLb: 180 }, { feedNumber: 8, fullWeightLb: 355, netLb: 145 }, { feedNumber: 9, fullWeightLb: 355, netLb: 145 }], receivedAt: now - 4 * 60000 },
-      { id: "n24", customerNumber: 24, lines: [{ feedNumber: 10, fullWeightLb: 310, netLb: 100 }, { feedNumber: 11, fullWeightLb: 320, netLb: 110 }], receivedAt: now - 9 * 60000 },
-      { id: "n16", customerNumber: 16, lines: [{ feedNumber: 7, fullWeightLb: 340, netLb: 130 }, { feedNumber: 8, fullWeightLb: 485, netLb: 145 }, { feedNumber: 9, fullWeightLb: 610, netLb: 125 }], receivedAt: now - 14 * 60000 },
+      { id: "n23", customerNumber: 23, lines: [{ feedNumber: 7, fullWeightLb: 390, netLb: 180 }, { feedNumber: 8, fullWeightLb: 355, netLb: 145 }, { feedNumber: 9, fullWeightLb: 355, netLb: 145 }], receivedAt: at(4) },
+      { id: "n24", customerNumber: 24, lines: [{ feedNumber: 10, fullWeightLb: 310, netLb: 100 }, { feedNumber: 11, fullWeightLb: 320, netLb: 110 }], receivedAt: at(9) },
+      { id: "n16", customerNumber: 16, lines: [{ feedNumber: 7, fullWeightLb: 340, netLb: 130 }, { feedNumber: 8, fullWeightLb: 485, netLb: 145 }, { feedNumber: 9, fullWeightLb: 610, netLb: 125 }], receivedAt: at(14) },
     ],
     lastWeighInsReadAt: 0,
   });

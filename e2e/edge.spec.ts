@@ -136,6 +136,17 @@ test("front Weigh-ins at the 20 cap: 20 cards, exact summary, sticky tabs return
     { feedNumber: 11, feedName: "Alfalfa Pellets", pricePerLb: 0.3 },
   ];
   const now = Date.now();
+  // Pass 90 (§104): the whole receivedAt window shifts forward if its
+  // oldest entry would fall before local midnight — pruneNotifications
+  // drops pre-midnight entries, so a "now minus N minutes" seed loses
+  // its oldest entries when the suite runs in the first hours after
+  // midnight (this seed spans 200 min). Shifting preserves every gap
+  // and the relative order (a flat per-entry clamp inverted the order
+  // at the boundary); at normal hours the shift is 0.
+  const dayStart = new Date();
+  dayStart.setHours(0, 0, 0, 0);
+  const shift = Math.max(0, dayStart.getTime() + 60000 - (now - 200 * 60000));
+  const at = (minsAgo: number) => now - minsAgo * 60000 + shift;
   const notifs = [];
   for (let i = 0; i < 20; i++) {
     const num = 24 + i;
@@ -143,7 +154,7 @@ test("front Weigh-ins at the 20 cap: 20 cards, exact summary, sticky tabs return
     const f1 = feeds[i % feeds.length].feedNumber;
     const lines = [{ feedNumber: f1, fullWeightLb: net + 210, netLb: net }];
     if (i % 4 === 3) lines.push({ feedNumber: feeds[(i + 2) % feeds.length].feedNumber, fullWeightLb: 80 + 210, netLb: 80 });
-    notifs.push({ id: `n${num}`, customerNumber: num, lines, receivedAt: now - (200 - i * 10) * 60000 });
+    notifs.push({ id: `n${num}`, customerNumber: num, lines, receivedAt: at(200 - i * 10) });
   }
   const line = (feedNumber: number, qtyLb: number) => {
     const f = feeds.find((x) => x.feedNumber === feedNumber)!;
@@ -588,25 +599,36 @@ test("front Weigh-ins at the 20 cap with a re-weigh: strip $1064.65, pruned weig
     return { feedNumber, feedName: f.feedName, qtyLb, pricePerLb: pricePerLb ?? f.pricePerLb };
   };
   const now = Date.now();
+  // Pass 90 (§104): the whole receivedAt window shifts forward if its
+  // oldest entry would fall before local midnight — pruneNotifications
+  // drops pre-midnight entries, so a "now minus N minutes" seed loses
+  // its oldest entries when the suite runs in the first hours after
+  // midnight. Shifting preserves every gap and the relative order (a
+  // flat per-entry clamp inverted the order at the boundary), so the
+  // 20-cap prune still drops the oldest by count (Diaz), not by date.
+  const dayStart = new Date();
+  dayStart.setHours(0, 0, 0, 0);
+  const shift = Math.max(0, dayStart.getTime() + 60000 - (now - 22 * 60000));
+  const at = (minsAgo: number) => now - minsAgo * 60000 + shift;
   const notifs: { id: string; customerNumber: number; lines: { feedNumber: number; fullWeightLb: number; netLb: number }[]; receivedAt: number }[] = [];
   const orders: Record<string, unknown>[] = [];
   // Diaz, oldest — pruned on load.
-  notifs.push({ id: "n22", customerNumber: 22, lines: [{ feedNumber: 7, fullWeightLb: 300, netLb: 90 }], receivedAt: now - 22 * 60000 });
+  notifs.push({ id: "n22", customerNumber: 22, lines: [{ feedNumber: 7, fullWeightLb: 300, netLb: 90 }], receivedAt: at(22) });
   orders.push({ id: "ord-22", customerNumber: 22, customerName: "R. Diaz", lines: [line(7, 100)], status: "weighing", delivery: false, scheduled: false, ageMin: 40, acknowledged: true, netLb: 90, tareLb: 210, fullWeightLb: 300, capturedLines: [line(7, 90)] });
   // 17 single-feed weighs, customers 23..39.
   for (let i = 0; i < 17; i++) {
     const num = 23 + i;
     const f = feeds[i % feeds.length];
     const net = 100 + (i % 5) * 30;
-    notifs.push({ id: `n${num}`, customerNumber: num, lines: [{ feedNumber: f.feedNumber, fullWeightLb: net + 210, netLb: net }], receivedAt: now - (21 - i) * 60000 });
+    notifs.push({ id: `n${num}`, customerNumber: num, lines: [{ feedNumber: f.feedNumber, fullWeightLb: net + 210, netLb: net }], receivedAt: at(21 - i) });
     orders.push({ id: `ord-${num}`, customerNumber: num, customerName: `Customer ${num}`, lines: [line(f.feedNumber, net)], status: "weighing", delivery: false, scheduled: false, ageMin: 39 - i, acknowledged: true, netLb: net, tareLb: 210, fullWeightLb: net + 210, capturedLines: [line(f.feedNumber, net)] });
   }
   // Garcia re-weigh pair.
-  notifs.push({ id: "n17a", customerNumber: 17, lines: [{ feedNumber: 7, fullWeightLb: 400, netLb: 190 }], receivedAt: now - 3 * 60000 });
-  notifs.push({ id: "n17b", customerNumber: 17, lines: [{ feedNumber: 7, fullWeightLb: 390, netLb: 180 }], receivedAt: now - 2 * 60000 });
+  notifs.push({ id: "n17a", customerNumber: 17, lines: [{ feedNumber: 7, fullWeightLb: 400, netLb: 190 }], receivedAt: at(3) });
+  notifs.push({ id: "n17b", customerNumber: 17, lines: [{ feedNumber: 7, fullWeightLb: 390, netLb: 180 }], receivedAt: at(2) });
   orders.push({ id: "ord-17", customerNumber: 17, customerName: "A. Garcia", lines: [line(7, 200)], status: "weighing", delivery: true, scheduled: false, ageMin: 22, acknowledged: false, netLb: 180, tareLb: 210, fullWeightLb: 390, capturedLines: [line(7, 180)] });
   // Customer 16 multi-feed, newest.
-  notifs.push({ id: "n16", customerNumber: 16, lines: [{ feedNumber: 7, fullWeightLb: 340, netLb: 130 }, { feedNumber: 8, fullWeightLb: 485, netLb: 145 }, { feedNumber: 9, fullWeightLb: 610, netLb: 125 }], receivedAt: now - 1 * 60000 });
+  notifs.push({ id: "n16", customerNumber: 16, lines: [{ feedNumber: 7, fullWeightLb: 340, netLb: 130 }, { feedNumber: 8, fullWeightLb: 485, netLb: 145 }, { feedNumber: 9, fullWeightLb: 610, netLb: 125 }], receivedAt: at(1) });
   orders.push({ id: "ord-16", customerNumber: 16, customerName: "Customer 16", lines: [line(7, 130), line(8, 145), line(9, 125)], status: "weighing", delivery: false, scheduled: false, ageMin: 6, acknowledged: true, netLb: 400, tareLb: 210, fullWeightLb: 610, capturedLines: [line(7, 130), line(8, 145), line(9, 125)] });
   // Patel: captured total only, no event — the legacy earlier shape.
   orders.push({ id: "ord-19", customerNumber: 19, customerName: "S. Patel", lines: [line(11, 260)], status: "ready", delivery: false, scheduled: false, ageMin: 31, acknowledged: true, netLb: 260, fullWeightLb: 260 });
