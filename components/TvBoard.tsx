@@ -20,7 +20,9 @@
 // same doubling as missed (wash + MISSED word + maroon time).
 
 import { useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import { useStore } from "../lib/store";
+import { EASE_BRAND, cardEnter } from "../lib/motion";
 import { playChime, stopChime, unlockChime } from "../lib/chime";
 import { Order, orderCost, money, isMissed, newlyMissed, boardStatus, aggregateByFeed, displayLines, type PerFeedAmount } from "../lib/data";
 import { Truck } from "lucide-react";
@@ -306,6 +308,19 @@ export default function TvBoard() {
         className="grid"
         style={{ gridTemplateColumns: `repeat(${cols}, 1fr) 300px`, gridTemplateRows: `repeat(${gridRows}, 250px)`, gap: 14 }}
       >
+        {/* §113: Motion owns the tickets now — mount (staggered, the
+            §1 spec: 220ms, 60ms steps, capped at 5), layout (a ticket
+            sliding to its new slot when NEXT UP changes, instead of
+            jumping), and exit (marked done fades out instead of
+            vanishing). popLayout pulls a leaving ticket out of the
+            grid flow at once, so the empty slot appears under it
+            instead of the row jumping. The old .ticket-enter CSS
+            keyframe is deleted: its fill mode ("both") kept overriding
+            Motion's inline transform forever, which would have frozen
+            every layout and exit animation. The gold flash stays CSS
+            (.new-flash, box-shadow only — no conflict with Motion's
+            transform/opacity). */}
+        <AnimatePresence mode="popLayout">
         {shownOpen.map((o, qi) => {
           const missed = isMissed(o);
           const isNew = o.ageMin <= 5;
@@ -325,9 +340,14 @@ export default function TvBoard() {
                   ? "var(--color-ink)"
                   : "var(--color-ink-soft)";
           return (
-            <article
+            <motion.article
               key={o.id}
-              className={`ticket-enter flex flex-col justify-between min-h-0${flashIds.has(o.id) ? " new-flash" : ""}`}
+              layout
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.97, transition: { duration: 0.15, ease: EASE_BRAND } }}
+              transition={{ duration: 0.22, ease: EASE_BRAND, delay: Math.min(qi, 5) * 0.06 }}
+              className={`flex flex-col justify-between min-h-0${flashIds.has(o.id) ? " new-flash" : ""}`}
               style={{
                 // Pass 68 (§83, Westin): a delivery ticket wears the
                 // pale brass wash so the crew sees at a glance it goes
@@ -437,9 +457,10 @@ export default function TvBoard() {
                   {statusWord(o)}
                 </span>
               </div>
-            </article>
+            </motion.article>
           );
         })}
+        </AnimatePresence>
         {Array.from({ length: emptySlots }).map((_, i) => (
           <div
             key={`empty-${i}`}
@@ -487,8 +508,14 @@ export default function TvBoard() {
                   used) — the full list overflowed the fixed-height
                   column and printed over the footer. Hidden done
                   orders are named below, never silently dropped. */}
+              {/* §113: a done entry slides in at the top of the Done
+                  column when its order is marked done — the TV's
+                  confirmation that the work registered. initial={false}:
+                  loading the board never replays the whole column, only
+                  an entry that arrives after mount animates. */}
+              <AnimatePresence initial={false}>
               {shownDone.map((o) => (
-                <div key={o.id}>
+                <motion.div key={o.id} {...cardEnter}>
                   <div className="font-bold leading-tight" style={{ fontSize: 22 }}>{customerLabel(o)}</div>
                   {/* Pass 14 (§29): one feed per line here too — the
                       joined "·" string could split a quantity from its
@@ -510,8 +537,9 @@ export default function TvBoard() {
                   <div className="tnum" style={{ fontSize: 16, color: "var(--color-success)", marginTop: 2 }}>
                     done {o.doneMinAgo ?? 0} min ago · {money(orderCost(o))}
                   </div>
-                </div>
+                </motion.div>
               ))}
+              </AnimatePresence>
               {/* Pass 16 (§31): hidden done orders are named, Pass 15
                   style — the Done column header count already includes
                   them, so the line says where the rest of the record

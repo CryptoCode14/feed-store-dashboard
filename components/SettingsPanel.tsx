@@ -1,8 +1,10 @@
 'use client';
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import { Settings, Tv, Tablet, Smartphone, Clock, DollarSign, Mic, Info, Bell } from "lucide-react";
 import { useStore } from "../lib/store";
+import { TabPill } from "./SlidingPill";
 import { voiceServiceConnected } from "../lib/voice";
 import { isBackendConfigured } from "../lib/backend";
 
@@ -34,6 +36,9 @@ export default function SettingsPanel() {
   // Role change is two-tap: switching a kiosk's role by accident is
   // disruptive, so the first tap arms the button and the second confirms.
   const [confirmRole, setConfirmRole] = useState<RoleKey | null>(null);
+  // §113: the sliding role pill is positioned from the active button's
+  // measured box relative to this row (see SlidingPill.tsx).
+  const roleNavRef = useRef<HTMLDivElement>(null);
   // An armed role change expires after 10s: a stale arm must never
   // switch the role on a tap minutes later.
   useEffect(() => {
@@ -319,19 +324,26 @@ export default function SettingsPanel() {
           <Settings className="w-5 h-5 text-ink-soft" />
           <h3 style={{ fontSize: 18, fontWeight: 700, margin: 0, color: "var(--color-ink)" }}>This device</h3>
         </div>
-        <div className="seg" style={{ display: "flex", gap: 8, marginBottom: 12 }}>
+        <div ref={roleNavRef} className="seg" style={{ display: "flex", gap: 8, marginBottom: 12, position: "relative" }}>
+          {/* §113: the same travelling pill as the front and phone navs,
+              positioned from the active button's measured box (see
+              SlidingPill.tsx). Icon and label fade their color over
+              the same beat the pill travels, so neither is ever
+              white-on-bone mid-slide. */}
+          <TabPill containerRef={roleNavRef} activeKey={settings.role} />
           {Object.entries(ROLE_CONFIG).map(([key, config]) => {
             const isActive = settings.role === key;
             const armed = confirmRole === key;
             return (
               <button
                 key={key}
+                data-pill-key={key}
                 className={`seg-btn ${isActive ? "active" : ""}`}
                 style={{ flex: 1, minWidth: 0, height: 56, display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6 }}
                 onClick={() => handleRoleChange(key)}
               >
-                <config.Icon className={`w-5 h-5 ${isActive ? "text-white" : "text-ink-soft"}`} />
-                <span className={`font-medium ${isActive ? "text-white" : "text-ink"}`}>
+                <config.Icon className={`w-5 h-5 ${isActive ? "text-white" : "text-ink-soft"}`} style={{ transition: "color 200ms ease-out" }} />
+                <span className={`font-medium ${isActive ? "text-white" : "text-ink"}`} style={{ transition: "color 200ms ease-out" }}>
                   {/* Pass 69 (§84): the confirm label shows on the
                       armed role even when it is the ACTIVE one. Before,
                       `armed && !isActive` meant tapping the already-
@@ -399,8 +411,13 @@ export default function SettingsPanel() {
             </tr>
           </thead>
           <tbody>
+            {/* §113: rows fade in and out (opacity only — a transform on
+                a table row breaks border-collapse rendering).
+                initial={false}: opening Settings never replays the
+                list; only a feed that is added or removed animates. */}
+            <AnimatePresence initial={false}>
             {feeds.map((feed) => (
-              <tr key={feed.feedNumber} style={{ borderTop: "1px solid var(--color-line)" }}>
+              <motion.tr key={feed.feedNumber} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.2 }} style={{ borderTop: "1px solid var(--color-line)" }}>
                 <td style={{ padding: 12, fontSize: 16, fontWeight: 600, color: "var(--color-ink)" }}>
                   {renamingFeed === feed.feedNumber ? (
                     <span style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
@@ -479,8 +496,9 @@ export default function SettingsPanel() {
                     </button>
                   </div>
                 </td>
-              </tr>
+              </motion.tr>
             ))}
+            </AnimatePresence>
           </tbody>
         </table>
         )}

@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Roboto, Roboto_Slab, Montserrat } from "next/font/google";
 import "./globals.css";
 import { StoreProvider } from "../lib/store";
+import { MotionProvider } from "../components/MotionProvider";
 
 const roboto = Roboto({ subsets: ["latin"], weight: ["400", "500", "700"], variable: "--font-roboto" });
 const robotoSlab = Roboto_Slab({ subsets: ["latin"], weight: ["700"], variable: "--font-roboto-slab" });
@@ -39,7 +40,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <meta name="apple-mobile-web-app-title" content="Feed Board" />
       </head>
       <body>
-        <StoreProvider>{children}</StoreProvider>
+        <MotionProvider><StoreProvider>{children}</StoreProvider></MotionProvider>
         {/* Pass 45 (§60) + Pass 46 (§61): warm the runtime cache on the first
             visit only. The first navigation happens before the worker controls
             the page, so it is never runtime-cached; without the warm-up fetch,

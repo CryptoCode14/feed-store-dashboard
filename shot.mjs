@@ -73,6 +73,33 @@ const seedWeigh = async (page) => {
   );
 };
 
+// TV stagger seed (§113): the weigh seed's board plus three more open
+// orders, so the mount stagger (60ms steps) has something to stagger.
+// Test data only, same invented fixture names as tests/fixtures.ts.
+const STAGGER_SEED = {
+  ...WEIGH_SEED,
+  notifications: [],
+  orders: [
+    WEIGH_SEED.orders[0],
+    {
+      id: "ord-17", customerNumber: 17, customerName: "A. Garcia",
+      lines: [line(7, "Cracked Corn", 200, 0.32)], status: "incoming",
+      delivery: true, scheduled: false, ageMin: 22, acknowledged: false,
+    },
+    {
+      id: "ord-18", customerNumber: 18, customerName: "R. Thompson",
+      lines: [line(10, "Sweet Feed", 150, 0.36)], status: "incoming",
+      delivery: false, scheduled: false, ageMin: 3, acknowledged: false,
+    },
+    {
+      id: "ord-19", customerNumber: 19, customerName: "S. Patel",
+      lines: [line(11, "Alfalfa Pellets", 260, 0.3)], status: "ready",
+      delivery: false, scheduled: false, ageMin: 31, acknowledged: true,
+      fullWeightLb: 260, netLb: 260,
+    },
+  ],
+};
+
 // Sales seed for the Weigh-ins shot only (test data, never shipped):
 // the weigh seed plus one DONE order and its frozen sale record, so
 // the new Sales section has something to show. The front-weigh shot
@@ -188,6 +215,109 @@ for (const s of shots) {
   await page.getByRole("button", { name: /Past orders/ }).click();
   await page.waitForTimeout(500);
   await page.screenshot({ path: shot("phone-past") });
+  await page.close();
+}
+// §113 animation shots: the pill mid-slide and the weigh banner
+// mid-entry, caught in flight — a settled screenshot alone cannot
+// prove the pill travels or the banner slides in. Timings are the
+// motion system's own: the pill spring settles in ~300ms, so 120ms
+// after the tap it is visibly between tabs; the banner entrance is
+// 300ms, so 120ms after a live weigh-in it is visibly sliding in
+// with the hero numerals mid-pop. The banner shot drives a LIVE
+// weigh-in through the store (the fiber finder from e2e/seed.ts):
+// a banner restored from localStorage on load enters with
+// initial={false} by design, so seeding a notification and reloading
+// would show a static banner, not the arrival.
+const driveWeigh = ([customerNumber, lines]) => {
+  const fiberKey = (el) => Object.keys(el).find((k) => k.startsWith("__reactFiber$"));
+  const startEl = document.getElementById("__next") || document.body;
+  const key = fiberKey(startEl);
+  const root = (key ? startEl[key] : null);
+  if (!root) return "no-fiber";
+  const stack = [root];
+  const seen = new Set();
+  while (stack.length) {
+    const f = stack.pop();
+    if (!f || seen.has(f)) continue;
+    seen.add(f);
+    let h = f.memoizedState;
+    let guard = 0;
+    while (h && guard++ < 40) {
+      const v = h.memoizedState;
+      const val = Array.isArray(v) ? v[0] : v;
+      if (val && typeof val === "object" && "addOrder" in val && "receiveWeighResult" in val) {
+        val.receiveWeighResult(customerNumber, lines);
+        return "ok";
+      }
+      h = h.next;
+    }
+    if (f.child) stack.push(f.child);
+    if (f.sibling) stack.push(f.sibling);
+  }
+  return "store-not-found";
+};
+// Front pill mid-slide + settled: New order -> Scheduled.
+{
+  const page = await browser.newPage({ viewport: { width: 1180, height: 820 } });
+  await page.goto("http://localhost:4173/?role=front", { waitUntil: "networkidle" });
+  await page.waitForTimeout(800);
+  await page.getByRole("button", { name: "Scheduled" }).click();
+  // §113: 40ms, not 120ms — the manual pill spring covers the ~290px
+  // gap in ~160ms, so at 120ms it is ~95% there and reads as settled;
+  // at 40ms it is visibly between the two tabs (probe: gap ~210px).
+  await page.waitForTimeout(40);
+  await page.screenshot({ path: shot("front-pill-mid") });
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: shot("front-pill-settled") });
+  await page.close();
+}
+// Front weigh banner mid-entry + settled: a live weigh-in on a board
+// that has the order but no notification yet.
+{
+  const page = await browser.newPage({ viewport: { width: 1180, height: 820 } });
+  const noNotifSeed = { ...WEIGH_SEED, notifications: [] };
+  await page.addInitScript(
+    ([key, state]) => localStorage.setItem(key, state),
+    [LS_KEY, JSON.stringify(noNotifSeed)]
+  );
+  await page.goto("http://localhost:4173/?role=front", { waitUntil: "networkidle" });
+  await page.waitForTimeout(800);
+  const drove = await page.evaluate(driveWeigh, [16, [
+    { feedNumber: 7, fullWeightLb: 340, netLb: 130 },
+    { feedNumber: 8, fullWeightLb: 485, netLb: 145 },
+    { feedNumber: 9, fullWeightLb: 610, netLb: 125 },
+  ]]);
+  if (drove !== "ok") throw new Error(`weigh drive failed: ${drove}`);
+  await page.waitForTimeout(120);
+  await page.screenshot({ path: shot("front-weigh-mid") });
+  await page.waitForTimeout(600);
+  await page.screenshot({ path: shot("front-weigh-live") });
+  await page.close();
+}
+// Phone pill mid-slide: Orders -> Past orders.
+{
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  await page.goto("http://localhost:4173/?role=phone", { waitUntil: "networkidle" });
+  await page.waitForTimeout(800);
+  await page.getByRole("button", { name: /Past orders/ }).click();
+  // §113: 40ms, same spring timing as the front pill (see above).
+  await page.waitForTimeout(40);
+  await page.screenshot({ path: shot("phone-pill-mid") });
+  await page.close();
+}
+// TV tickets mid-stagger: four tickets landing 60ms apart — at 120ms
+// the first is mostly in, the second is rising, the third is just
+// starting, the fourth has not appeared yet.
+{
+  const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
+  await page.addInitScript(
+    ([key, state]) => localStorage.setItem(key, state),
+    [LS_KEY, JSON.stringify(STAGGER_SEED)]
+  );
+  await page.goto("http://localhost:4173/?role=tv", { waitUntil: "networkidle" });
+  await page.locator("main article").first().waitFor();
+  await page.waitForTimeout(120);
+  await page.screenshot({ path: shot("tv-stagger-mid") });
   await page.close();
 }
 await browser.close();

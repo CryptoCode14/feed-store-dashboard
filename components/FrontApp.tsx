@@ -1,10 +1,13 @@
 "use client";
 
+import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Plus, Truck, Undo2, Trash2, X } from "lucide-react";
 import { useStore } from "../lib/store";
 import { playChime, stopChime, unlockChime } from "../lib/chime";
+import { EASE_BRAND, bannerEnter, cardEnter, fadeSlide } from "../lib/motion";
+import { TabPill } from "./SlidingPill";
 import { Order, money, feedName, feedPrice, boardStatus, displayLines, localDay, salesByDay, salesByFeed } from "../lib/data";
 import VoiceEntry from "./VoiceEntry";
 import SettingsPanel from "./SettingsPanel";
@@ -31,6 +34,9 @@ export default function FrontApp() {
   // leaving a scrolled Weigh-ins list for New order landed mid-form. Each
   // section remembers its offset; a section never visited yet opens at top.
   const sectionScrollPos = useRef({ orders: 0, scheduled: 0, settings: 0, weighins: 0 });
+  // §113: the sliding tab pill is positioned from the active button's
+  // measured box relative to this nav (see SlidingPill.tsx).
+  const navRef = useRef<HTMLElement>(null);
   const setSection = (section: "orders" | "scheduled" | "settings" | "weighins") => {
     if (section === "weighins") store.markWeighInsRead();
     sectionScrollPos.current[activeSection] = window.scrollY;
@@ -292,6 +298,17 @@ export default function FrontApp() {
   // Weigh-ins tab is open pulses nowhere — the card at the top of the
   // list the clerk is already reading is the signal there (Pass 31).
   const [liveWeighIds, setLiveWeighIds] = useState<ReadonlySet<string>>(new Set());
+  // §113: one render gate for the banner entrance. The arrival
+  // animation must play only for a weigh-in that lands LIVE, never
+  // for a banner restored from localStorage on load (the Pass 35
+  // pulse rule, same shape). The entrance is decided at render time
+  // from prevNotificationIdsRef — but on the hydration render that
+  // ref is still empty, so restored banners would animate. The stack
+  // waits until this flag flips, which happens in the same effect
+  // run that seeds the ref with the restored ids — so by the first
+  // render that shows restored banners, the ref already holds them
+  // and their entrance is initial={false}.
+  const [hydratedOnce, setHydratedOnce] = useState(false);
   const weighPulseTimersRef = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   useEffect(() => {
     const prev = prevNotificationIdsRef.current;
@@ -303,6 +320,7 @@ export default function FrontApp() {
     if (!hydratedSeenRef.current) {
       hydratedSeenRef.current = true;
       prevNotificationIdsRef.current = current;
+      setHydratedOnce(true);
       return;
     }
     const arrived = current.filter((id) => !prev.includes(id));
@@ -431,13 +449,36 @@ export default function FrontApp() {
           place the weigh-in is named. A weigh-in that arrives while
           the tab is open needs no banner: its card appears at the top
           of the list the clerk is already reading. */}
-      {visibleNotifications.length > 0 && activeSection !== "weighins" && (
+      {visibleNotifications.length > 0 && activeSection !== "weighins" && hydratedOnce && (
         <div aria-live="polite" role="status" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          {/* §113: enter-only, no AnimatePresence on this stack — on
+              purpose. AnimatePresence keeps a leaving banner mounted
+              until its exit animation completes, but under vitest the
+              frame loop is dead: motion-dom captures the real
+              requestAnimationFrame at import time, the test files
+              install fake timers after that, so no Motion frame ever
+              runs and an exiting banner would linger in the DOM
+              forever — the Pass 33 count test proved it (3 banners
+              with 2 in the window, all stuck at opacity 0). The
+              arrival animation is the requirement here and it is
+              kept; a dismiss unmounts instantly, as before §113.
+              The user-action exits that DO use AnimatePresence (TV
+              ticket marked done, phone card, weigh card, feed row)
+              are verified in a real browser by Playwright, where the
+              frame loop runs. */}
           {latestNotifications.map((n) => {
             const ringUp = n.lines.reduce((sum, line) => sum + line.netLb * priceForCapturedLine(n.customerNumber, line.feedNumber), 0);
             const receivedTime = new Date(n.receivedAt ?? 0).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+            // §113: the entrance plays only for a banner that arrived
+            // live after hydration — prevNotificationIdsRef holds
+            // every id seen on an earlier render, so a restored banner
+            // (or one remounted by a tab switch) enters with
+            // initial={false} and never re-announces itself. A live
+            // arrival is absent from the ref on its first render, so
+            // it slides in. Dismiss plays the exit either way: it is
+            // a user action, and the exit is its feedback.
             return (
-              <div key={n.id} className={`weigh-arrive${liveWeighIds.has(n.id) ? " weigh-pulse-live" : ""}`} role="status" style={{ padding: "20px 24px", background: "var(--color-maroon)", boxShadow: "0 10px 25px rgba(0,0,0,0.20)", margin: "12px 16px 0 16px", borderRadius: 10, color: "var(--color-white)" }}>
+              <motion.div key={n.id} {...bannerEnter} initial={prevNotificationIdsRef.current.includes(n.id) ? false : bannerEnter.initial} className={`weigh-arrive${liveWeighIds.has(n.id) ? " weigh-pulse-live" : ""}`} role="status" style={{ padding: "20px 24px", background: "var(--color-maroon)", boxShadow: "0 10px 25px rgba(0,0,0,0.20)", margin: "12px 16px 0 16px", borderRadius: 10, color: "var(--color-white)" }}>
                 <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 16 }}>
                   <div style={{ minWidth: 0 }}>
                     <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
@@ -478,7 +519,16 @@ export default function FrontApp() {
                     {n.lines.map((line) => (
                       <div key={`${n.id}-${line.feedNumber}`} className="weigh-banner-line" style={{ display: "flex", alignItems: "baseline", gap: 12, marginBottom: 2 }}>
                         <span style={{ fontSize: 20, color: "var(--color-bone)", minWidth: 150 }}>{feedLabel(line.feedNumber)}</span>
-                        <span className="tnum font-display" style={{ fontSize: 40, fontWeight: 800, lineHeight: 1.05, letterSpacing: "-0.02em", whiteSpace: "nowrap" }}>{line.netLb} lbs</span>
+                        {/* §113: the hero numerals pop once, on a LIVE
+                            arrival only. The span remounts (new key) the
+                            moment the id enters liveWeighIds, so the pop
+                            plays a frame after the banner starts sliding
+                            in — staged, not simultaneous. A restored
+                            banner never pops: its key never changes, and
+                            its numbers never animate while they change
+                            (§1 rule holds — this is arrival feedback,
+                            not a readout animation). */}
+                        <motion.span key={`${n.id}-${line.feedNumber}-${liveWeighIds.has(n.id) ? "live" : ""}`} className="tnum font-display" style={{ fontSize: 40, fontWeight: 800, lineHeight: 1.05, letterSpacing: "-0.02em", whiteSpace: "nowrap", display: "inline-block" }} initial={liveWeighIds.has(n.id) ? { scale: 1.18 } : false} animate={{ scale: 1 }} transition={{ duration: 0.2, ease: EASE_BRAND }}>{line.netLb} lbs</motion.span>
                         {/* Pass 17 (§32): per-feed dollars are the
                             breakdown — they render only when there is
                             more than one feed to break down. On a
@@ -499,10 +549,10 @@ export default function FrontApp() {
                         than the 40px per-feed weights, leaving the right
                         side of the banner empty. 48px Slab makes it a
                         co-hero with the weights. */}
-                    <div className="tnum font-display" style={{ fontSize: 48, fontWeight: 800, lineHeight: 1.05, letterSpacing: "-0.02em" }}>{money(ringUp)}</div>
+                    <div className="tnum font-display" style={{ fontSize: 48, fontWeight: 800, lineHeight: 1.05, letterSpacing: "-0.02em" }}><motion.span key={`${n.id}-ringup-${liveWeighIds.has(n.id) ? "live" : ""}`} style={{ display: "inline-block" }} initial={liveWeighIds.has(n.id) ? { scale: 1.18 } : false} animate={{ scale: 1 }} transition={{ duration: 0.2, ease: EASE_BRAND }}>{money(ringUp)}</motion.span></div>
                   </div>
                 </div>
-              </div>
+              </motion.div>
             );
           })}
           {visibleNotifications.length > 2 && (
@@ -539,20 +589,29 @@ export default function FrontApp() {
             so nothing is overlaid. Opaque paper background so list text
             never shows through while it is stuck; at rest it sits on the
             same paper, so it looks unchanged. */}
-        <nav className="seg front-nav" aria-label="Front counter sections" style={{ display: "flex", gap: 4, flexWrap: "wrap", background: "var(--color-paper)", border: "none", padding: 0, marginBottom: 8, position: "sticky", top: 0, zIndex: 10 }}>
+        <nav ref={navRef} className="seg front-nav" aria-label="Front counter sections" style={{ display: "flex", gap: 4, flexWrap: "wrap", background: "var(--color-paper)", border: "none", padding: 0, marginBottom: 8, position: "sticky", top: 0, zIndex: 10 }}>
+          {/* §113: one pill per tab set, positioned from the active
+              button's measured box (see SlidingPill.tsx). It is the
+              nav's first child so the buttons paint above it; the
+              label and badge sit above it still (globals.css
+              .seg-btn > span). The button's own background stays
+              transparent while active, or a static maroon pill would
+              be left behind mid-slide. */}
+          <TabPill containerRef={navRef} activeKey={activeSection} />
           {["orders", "scheduled", "weighins", "settings"].map((key) => {
             const active = activeSection === key;
             const labels: Record<string, string> = { orders: "New order", scheduled: "Scheduled", weighins: "Weigh-ins", settings: "Settings" };
             return (
               <button
                 key={key}
+                data-pill-key={key}
                 className={`seg-btn ${active ? "active" : ""}`}
                 style={{ minWidth: 0, height: 48 }}
                 onClick={() => setSection(key as "orders" | "scheduled" | "weighins" | "settings")}
               >
-                {labels[key]}
+                <span>{labels[key]}</span>
                 {key === "weighins" && store.unreadWeighCount > 0 && (
-                  <span className="count-pill" style={{ marginLeft: 8 }}>{store.unreadWeighCount}</span>
+                  <motion.span key={store.unreadWeighCount} className="count-pill" style={{ marginLeft: 8 }} initial={{ scale: 1.35 }} animate={{ scale: 1 }} transition={{ duration: 0.2, ease: EASE_BRAND }}>{store.unreadWeighCount}</motion.span>
                 )}
                 {key === "scheduled" && store.scheduled.length > 0 && (
                   <span style={{ marginLeft: 8, fontSize: 14, opacity: 0.8 }}>({store.scheduled.length})</span>
@@ -563,6 +622,7 @@ export default function FrontApp() {
         </nav>
 
         {activeSection === "orders" && (
+          <motion.div {...fadeSlide}>
           <div className="front-layout">
             {/* Pass 30 (§45): the voice panel cost 12px of bottom margin
                 on top of its own padding; at 4 feed lines those 4px are
@@ -832,9 +892,11 @@ export default function FrontApp() {
               )}
             </aside>
           </div>
+          </motion.div>
         )}
 
         {activeSection === "scheduled" && (
+          <motion.div {...fadeSlide}>
           <section className="card" style={{ padding: 20 }}>
             <h2 className="font-sans text-[24px] font-bold" style={{ margin: "0 0 16px" }}>Scheduled deliveries</h2>
             <p style={{ fontSize: 14, color: "var(--color-ink-soft)", margin: "0 0 16px" }}>Deliveries go out on Tuesday. They show on the board at {store.settings.tuesdayShowTime}.</p>
@@ -895,9 +957,11 @@ export default function FrontApp() {
               </div>
             )}
           </section>
+          </motion.div>
         )}
 
         {activeSection === "weighins" && (
+          <motion.div {...fadeSlide}>
           <section className="card" style={{ padding: 20 }}>
             <h2 className="font-sans text-[24px] font-bold" style={{ margin: "0 0 4px" }}>Weigh-ins</h2>
             <p style={{ fontSize: 14, color: "var(--color-ink-soft)", margin: "0 0 16px" }}>
@@ -1026,7 +1090,12 @@ export default function FrontApp() {
                     <div style={{ textAlign: "right" }}>
                       <div style={{ fontSize: 13, color: "var(--color-ink-soft)" }}>To ring up</div>
                       <div className="tnum" style={{ fontSize: 32, fontWeight: 700, color: "var(--color-ink)", lineHeight: 1.1 }}>
-                        {weighed.length > 0 ? money(totalRingUp) : "—"}
+                        {/* §113: the strip total pops when its value
+                            changes (a new weigh lands, a re-weigh
+                            replaces one) — the dollars are the money
+                            moment on this tab. Keyed remount, so a
+                            re-render with the same total never replays. */}
+                        <motion.span key={weighed.length > 0 ? money(totalRingUp) : "—"} style={{ display: "inline-block" }} initial={{ scale: 1.12 }} animate={{ scale: 1 }} transition={{ duration: 0.2, ease: EASE_BRAND }}>{weighed.length > 0 ? money(totalRingUp) : "—"}</motion.span>
                       </div>
                     </div>
                   </div>
@@ -1073,7 +1142,11 @@ export default function FrontApp() {
                           <div style={{ textAlign: "right" }}>
                             <div style={{ fontSize: 13, color: "var(--color-ink-soft)" }}>Total rung up today</div>
                             <div className="tnum" style={{ fontSize: 32, fontWeight: 700, color: "var(--color-ink)", lineHeight: 1.1 }}>
-                              {salesToday.length > 0 ? money(salesTodayTotal) : "—"}
+                              {/* §113: same keyed pop as the weigh strip
+                                  above — a sale landing changes this
+                                  number, and the pop is the confirmation
+                                  the ring-up registered. */}
+                              <motion.span key={salesToday.length > 0 ? money(salesTodayTotal) : "—"} style={{ display: "inline-block" }} initial={{ scale: 1.12 }} animate={{ scale: 1 }} transition={{ duration: 0.2, ease: EASE_BRAND }}>{salesToday.length > 0 ? money(salesTodayTotal) : "—"}</motion.span>
                             </div>
                           </div>
                         </div>
@@ -1120,6 +1193,13 @@ export default function FrontApp() {
                     </div>
                   ) : (
                     <div style={{ display: "flex", flexDirection: "column", gap: 12, marginBottom: 16 }}>
+                      {/* §113: a weigh-in that lands while this tab is
+                          open animates in at the top — the card IS the
+                          signal here (Pass 31: no banner on this tab).
+                          initial={false}: opening the tab never replays
+                          the whole list, only a card that arrives after
+                          mount animates. */}
+                      <AnimatePresence initial={false}>
                       {weighed.map((n) => {
                         const ringUp = n.lines.reduce((s, l) => s + l.netLb * priceForCapturedLine(n.customerNumber, l.feedNumber), 0);
                         const receivedTime = new Date(n.receivedAt ?? 0).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -1143,7 +1223,7 @@ export default function FrontApp() {
                         // for another feed found no line and lost its
                         // "ordered … · short …" annotation (probe53-b).
                         return (
-                          <div key={n.id} className="card" data-testid={`weighed-card-${n.customerNumber}`} style={{ padding: 16 }}>
+                          <motion.div key={n.id} {...cardEnter} className="card" data-testid={`weighed-card-${n.customerNumber}`} style={{ padding: 16 }}>
                             {/* Pass 87 (§101): the customer name wrapped
                                 mid-identifier at 390px ("Customer" over
                                 "17") — the name is one identifier, so it
@@ -1221,9 +1301,10 @@ export default function FrontApp() {
                                 </span>
                               </div>
                             )}
-                          </div>
+                          </motion.div>
                         );
                       })}
+                      </AnimatePresence>
                     </div>
                   )}
 
@@ -1368,12 +1449,15 @@ export default function FrontApp() {
               );
             })()}
           </section>
+          </motion.div>
         )}
 
         {activeSection === "settings" && (
+          <motion.div {...fadeSlide}>
           <section className="card" style={{ padding: 20 }}>
             <SettingsPanel />
           </section>
+          </motion.div>
         )}
       </main>
 
