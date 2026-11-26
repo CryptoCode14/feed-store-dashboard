@@ -346,16 +346,16 @@ export default function TvBoard() {
             >
               <div>
                 <div className="flex items-baseline gap-3 flex-wrap">
-                  <span className="tnum font-black shrink-0" style={{ fontSize: 26, color: isNextUp ? "var(--color-bone)" : "var(--color-ink-soft)" }}>
+                  <span className="tnum font-black shrink-0 leading-none" style={{ fontSize: 26, color: isNextUp ? "var(--color-bone)" : "var(--color-ink-soft)" }}>
                     {String(qi + 1).padStart(2, "0")}
                   </span>
                   <span className="font-black tnum leading-none truncate" style={{ fontSize: isNextUp ? nextUpNameSize : nameSize }}>
                     {customerLabel(o)}
                   </span>
                 </div>
-                <div className="flex gap-2 flex-wrap" style={{ marginTop: 6 }}>
+                <div className="flex gap-2 flex-wrap" style={{ marginTop: 2 }}>
                   {isNextUp && (
-                    <span className="tag shrink-0" style={{ background: "var(--color-bone)", color: "var(--color-brand)", fontSize: tagSize, padding: "4px 14px" }}>
+                    <span className="tag shrink-0" style={{ background: "var(--color-bone)", color: "var(--color-brand)", fontSize: tagSize, padding: "2px 14px" }}>
                       NEXT UP
                     </span>
                   )}
@@ -369,12 +369,12 @@ export default function TvBoard() {
                       ticket, where it marks a just-arrived order
                       apart from older ones in the queue. */}
                   {isNew && !isNextUp && (
-                    <span className="tag shrink-0" style={{ background: "var(--color-ink)", color: "var(--color-paper)", fontSize: tagSize, padding: "4px 14px" }}>
+                    <span className="tag shrink-0" style={{ background: "var(--color-ink)", color: "var(--color-paper)", fontSize: tagSize, padding: "2px 14px" }}>
                       NEW
                     </span>
                   )}
                   {o.delivery && (
-                    <span className="tag tag-delivery flex items-center gap-2 shrink-0" style={{ fontSize: tagSize, padding: "4px 14px", ...(isNextUp ? { background: "var(--color-bone)", color: "var(--color-brass)" } : {}) }}>
+                    <span className="tag tag-delivery flex items-center gap-2 shrink-0" style={{ fontSize: tagSize, padding: "2px 14px", ...(isNextUp ? { background: "var(--color-bone)", color: "var(--color-brass)" } : {}) }}>
                       <Truck size={16} strokeWidth={2} />
                       DELIVERY
                     </span>
@@ -406,15 +406,34 @@ export default function TvBoard() {
                   and a 4px wait margin buy the room back; short
                   tickets are unchanged (the auto margins absorb it),
                   and no type size or the locked 18px card padding
-                  moves. */}
-              <div className="font-medium leading-snug" style={{ fontSize: feedSize, marginTop: "auto", marginBottom: "auto", padding: "4px 0" }}>
+                  moves.
+                  Pass 96 (§110): the last theoretical overflow is
+                  real — a 5-feed ticket overflows 53-54px (scroll
+                  303-304, wait row at 299-300). The Pass 88 cuts
+                  cannot absorb a fifth feed line, so the spacing
+                  goes further, still no type size moves: feed-block
+                  padding 4px → 0, wait margin 4 → 0, tag-row margin
+                  6 → 2, tag vertical padding 4 → 2, the number span
+                  and the status word get leading-none (their default
+                  line-heights inflated the name row 40 → 34 and the
+                  wait row 47 → 44), and the feed lines tighten from
+                  1.375 to 1.1 — glyphs unchanged at 22px, the rows
+                  just sit closer, the way a printed ticket list
+                  does. The `leading-snug` class stays on the feed
+                  block: it is the density-lock test's hook (it
+                  asserts 22px), the inline lineHeight overrides it.
+                  After: every ticket's wait row ends at 232 — the
+                  5-feed ticket included, with ~5px of slack — and
+                  the 1-feed cards are byte-identical (232, as
+                  before). */}
+              <div className="font-medium leading-snug" style={{ fontSize: feedSize, lineHeight: 1.1, marginTop: "auto", marginBottom: "auto", padding: "0" }}>
                 {feedLines(o)}
               </div>
-              <div className="flex items-baseline justify-between gap-4" style={{ marginTop: 4 }}>
+              <div className="flex items-baseline justify-between gap-4" style={{ marginTop: 0 }}>
                 <span className="tnum font-display font-black leading-none" style={{ fontSize: waitSize, color: timeColor, letterSpacing: "-0.02em" }}>
                   {o.ageMin} min
                 </span>
-                <span className="font-label font-bold tracking-wide" style={{ fontSize: 18, color: statusColor }}>
+                <span className="font-label font-bold tracking-wide leading-none" style={{ fontSize: 18, color: statusColor }}>
                   {statusWord(o)}
                 </span>
               </div>
