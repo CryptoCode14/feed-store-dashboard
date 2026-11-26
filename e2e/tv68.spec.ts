@@ -88,6 +88,7 @@ const ticketBg = (page: Page, name: string) =>
   }, name);
 
 test("TV strip is gone, footer says Orders, delivery ticket wears the brass wash + tag (Pass 68, §83)", async ({ page }) => {
+  await seedState(page, [...DEFAULT_OPEN, ...DEFAULT_DONE]);
   await page.goto("/?role=tv");
   await expect(page.getByText("ORDERS TODAY")).toBeVisible();
 
@@ -148,6 +149,7 @@ test("TV overflow footer counts against Orders, with no TO PULL anywhere (Pass 6
 });
 
 test("a delivery order placed on the front lands on the TV washed + tagged (Pass 68, §83)", async ({ page }) => {
+  await seedState(page, [...DEFAULT_OPEN, ...DEFAULT_DONE]);
   await page.goto("/?role=front");
   await expect(page.getByRole("button", { name: "Send order" })).toBeVisible();
 

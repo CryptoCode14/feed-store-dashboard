@@ -12,11 +12,108 @@
 //   rows wear the same class.
 // Both fixes are CSS-only below 520px; the 1180 test proves nothing
 // above the breakpoint moved.
-import { test, expect } from "@playwright/test";
+//
+// The board used to arrive via the ?demoWeigh=16 hook (removed §111:
+// the live app ships no demo hook, and the live board starts empty).
+// These tests seed the board the pass87 way instead: localStorage
+// state with the scheduled delivery, the weighing order, and today's
+// notification for it. Test data only — see tests/fixtures.ts.
+import { test, expect, type Page } from "@playwright/test";
+
+const LS_KEY = "feedstore-v2-state-v1";
+
+const FEEDS = [
+  { feedNumber: 7, feedName: "Cracked Corn", pricePerLb: 0.32 },
+  { feedNumber: 8, feedName: "Barley", pricePerLb: 0.28 },
+  { feedNumber: 9, feedName: "Layer Pellets", pricePerLb: 0.41 },
+  { feedNumber: 10, feedName: "Sweet Feed", pricePerLb: 0.36 },
+  { feedNumber: 11, feedName: "Alfalfa Pellets", pricePerLb: 0.3 },
+];
+
+const SETTINGS = { role: "front", tuesdayShowTime: "8:00 AM", soundOn: true, voiceEndpoint: "" };
+
+const line = (feedNumber: number, feedName: string, qtyLb: number, pricePerLb: number) => ({
+  feedNumber,
+  feedName,
+  qtyLb,
+  pricePerLb,
+});
+
+const C16 = {
+  id: "ord-16",
+  customerNumber: 16,
+  customerName: "Customer 16",
+  lines: [line(7, "Cracked Corn", 130, 0.32), line(8, "Barley", 145, 0.28), line(9, "Layer Pellets", 125, 0.41)],
+  status: "weighing",
+  delivery: false,
+  scheduled: false,
+  ageMin: 6,
+  acknowledged: true,
+  tareLb: 210,
+  fullWeightLb: 610,
+  netLb: 400,
+  capturedLines: [line(7, "Cracked Corn", 130, 0.32), line(8, "Barley", 145, 0.28), line(9, "Layer Pellets", 125, 0.41)],
+};
+
+const PATEL = {
+  id: "ord-19",
+  customerNumber: 19,
+  customerName: "S. Patel",
+  lines: [line(11, "Alfalfa Pellets", 260, 0.3)],
+  status: "ready",
+  delivery: false,
+  scheduled: false,
+  ageMin: 31,
+  acknowledged: true,
+  fullWeightLb: 260,
+  netLb: 260,
+};
+
+const SCHED_20 = {
+  id: "sch-20",
+  customerNumber: 20,
+  customerName: "M. Johnson",
+  lines: [line(7, "Cracked Corn", 300, 0.32)],
+  delivery: true,
+  day: "Tuesday",
+  showTime: "8:00 AM",
+};
+
+const NOTIF_16 = {
+  id: "notif-16",
+  customerNumber: 16,
+  lines: [
+    { feedNumber: 7, fullWeightLb: 340, netLb: 130 },
+    { feedNumber: 8, fullWeightLb: 485, netLb: 145 },
+    { feedNumber: 9, fullWeightLb: 610, netLb: 125 },
+  ],
+  receivedAt: Date.now(),
+};
+
+async function seedState(page: Page, state: unknown) {
+  await page.goto("http://localhost:4173/?role=front");
+  await expect.poll(() => page.evaluate((key: string) => localStorage.getItem(key), LS_KEY)).not.toBeNull();
+  await page.evaluate(
+    ([key, s]: [string, string]) => localStorage.setItem(key, s),
+    [LS_KEY, JSON.stringify(state)] as [string, string]
+  );
+  await page.reload();
+}
+
+const baseState = (orders: unknown[], scheduled: unknown[] = [], notifications: unknown[] = []) => ({
+  orders,
+  scheduled,
+  settings: SETTINGS,
+  feeds: FEEDS,
+  lastDone: null,
+  lastDoneStatus: null,
+  notifications,
+  lastWeighInsReadAt: 0,
+});
 
 test("Front 390 Scheduled card: name + feed line each on one line, buttons stacked (Pass 72, §87)", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("http://localhost:4173/?role=front", { waitUntil: "networkidle" });
+  await seedState(page, baseState([], [SCHED_20]));
   await page.waitForTimeout(500);
   await page.getByRole("button", { name: /^Scheduled/ }).click();
   await page.waitForTimeout(400);
@@ -57,7 +154,7 @@ test("Front 390 Scheduled card: name + feed line each on one line, buttons stack
 
 test("Front 390 Weigh-ins event rows: feed names whole, figures on their own line (Pass 72, §87)", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("http://localhost:4173/?role=front&demoWeigh=16", { waitUntil: "networkidle" });
+  await seedState(page, baseState([C16, PATEL], [], [NOTIF_16]));
   await page.waitForTimeout(500);
   const dismiss = page.getByRole("button", { name: "Dismiss notification" }).first();
   if (await dismiss.count()) { try { await dismiss.click({ timeout: 1000 }); } catch { /* no banner */ } await page.waitForTimeout(300); }
@@ -97,7 +194,7 @@ test("Front 390 Weigh-ins event rows: feed names whole, figures on their own lin
 
 test("Front 1180: Scheduled card still 2-col, weigh lines still one row (Pass 72, §87)", async ({ page }) => {
   await page.setViewportSize({ width: 1180, height: 820 });
-  await page.goto("http://localhost:4173/?role=front&demoWeigh=16", { waitUntil: "networkidle" });
+  await seedState(page, baseState([C16, PATEL], [SCHED_20], [NOTIF_16]));
   await page.waitForTimeout(500);
   await page.getByRole("button", { name: /^Scheduled/ }).click();
   await page.waitForTimeout(400);

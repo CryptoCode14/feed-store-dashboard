@@ -4,8 +4,11 @@
 // a capture sentence as FULL WEIGHT. Typing the feed name or number
 // after the question still works the same way.
 import { test, expect } from "@playwright/test";
+import { seedState } from "./seed";
+import { fixtureState } from "../tests/fixtures";
 
 test("tapping Layer Pellets approves as ORDER and lands on TV and phone at $82.00 (Pass 92, §106)", async ({ page }) => {
+  await seedState(page, fixtureState({ orders: [], scheduled: [] }));
   await page.goto("/?role=front");
   await expect(page.getByRole("heading", { name: "Talk to take an order" })).toBeVisible();
   await page.getByPlaceholder(/Type it like you would say it/).fill("customer 42 pellets 200 pounds");
@@ -43,6 +46,7 @@ test("tapping Layer Pellets approves as ORDER and lands on TV and phone at $82.0
 });
 
 test("tapping Alfalfa Pellets approves as ORDER for Feed 11 at $60.00 (Pass 92, §106)", async ({ page }) => {
+  await seedState(page, fixtureState({ orders: [], scheduled: [] }));
   await page.goto("/?role=front");
   await expect(page.getByRole("heading", { name: "Talk to take an order" })).toBeVisible();
   await page.getByPlaceholder(/Type it like you would say it/).fill("customer 41 pellets 200 pounds");
@@ -67,6 +71,7 @@ test("tapping Alfalfa Pellets approves as ORDER for Feed 11 at $60.00 (Pass 92, 
 });
 
 test("typing the feed name after the pellets question still completes as ORDER (Pass 92, §106)", async ({ page }) => {
+  await seedState(page, fixtureState({ orders: [], scheduled: [] }));
   await page.goto("/?role=front");
   await expect(page.getByRole("heading", { name: "Talk to take an order" })).toBeVisible();
   await page.getByPlaceholder(/Type it like you would say it/).fill("customer 42 pellets 200 pounds");
@@ -81,6 +86,7 @@ test("typing the feed name after the pellets question still completes as ORDER (
 });
 
 test("'pellets capture' plus a tap still approves FULL WEIGHT, never ORDER (Pass 92, §106)", async ({ page }) => {
+  await seedState(page, fixtureState({ orders: [], scheduled: [] }));
   await page.goto("/?role=front");
   await expect(page.getByRole("heading", { name: "Talk to take an order" })).toBeVisible();
   await page.getByPlaceholder(/Type it like you would say it/).fill("customer 42 pellets capture");

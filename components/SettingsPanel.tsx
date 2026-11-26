@@ -21,6 +21,7 @@ export default function SettingsPanel() {
     updateSettings,
     feeds,
     updateFeedPrice,
+    addFeed,
     // The role-switch notice lives in the store, not here: switching
     // the role unmounts this panel in the same commit, so a local
     // saved message could never paint (Pass 27, §42). The role router
@@ -40,6 +41,40 @@ export default function SettingsPanel() {
   // Price validation: a negative price is never stored. The draft stays
   // so the clerk can fix it, and the row shows why it did not save.
   const [priceError, setPriceError] = useState<number | null>(null);
+  // Add-a-feed draft (the list starts empty — the store fills it in
+  // here). Same half-typed rules as the price cells: nothing commits
+  // until the row is finished and valid.
+  const [newFeedNumber, setNewFeedNumber] = useState("");
+  const [newFeedName, setNewFeedName] = useState("");
+  const [newFeedPrice, setNewFeedPrice] = useState("");
+  const [addFeedError, setAddFeedError] = useState<string | null>(null);
+
+  const handleAddFeed = () => {
+    const num = parseInt(newFeedNumber, 10);
+    if (newFeedNumber.trim() === "" || Number.isNaN(num) || num <= 0 || String(num) !== newFeedNumber.trim()) {
+      setAddFeedError("Enter a whole feed number over 0.");
+      return;
+    }
+    if (feeds.some((f) => f.feedNumber === num)) {
+      setAddFeedError(`Feed ${num} is already on the list.`);
+      return;
+    }
+    const name = newFeedName.trim();
+    if (!name) {
+      setAddFeedError("Enter a feed name.");
+      return;
+    }
+    const price = parseFloat(newFeedPrice);
+    if (newFeedPrice.trim() === "" || Number.isNaN(price) || price <= 0) {
+      setAddFeedError("Enter a price over $0.00 per lb.");
+      return;
+    }
+    setAddFeedError(null);
+    addFeed({ feedNumber: num, feedName: name, pricePerLb: price });
+    setNewFeedNumber("");
+    setNewFeedName("");
+    setNewFeedPrice("");
+  };
   // Draft price strings, keyed by feed: typing "0." must not get clobbered
   // back to "0.00" mid-keystroke by the stored price. The draft is what
   // the input shows; the stored price commits on blur (Pass 37, §52 —
@@ -257,8 +292,12 @@ export default function SettingsPanel() {
           <DollarSign className="w-5 h-5 text-ink-soft" />
           <h3 style={{ fontSize: 18, fontWeight: 700, margin: 0, color: "var(--color-ink)" }}>Feed list and prices</h3>
         </div>
-        <p style={{ marginBottom: 16, fontSize: 14, fontWeight: 600, color: "var(--color-ink)" }}>No real price list exists yet. These prices are placeholders.</p>
-        <p style={{ marginBottom: 16, fontSize: 13, color: "var(--color-ink-soft)" }}>Any price you change here is used for every new order from now on.</p>
+        {feeds.length === 0 ? (
+          <p style={{ marginBottom: 16, fontSize: 14, fontWeight: 600, color: "var(--color-ink)" }}>No feeds in the list yet. Add the store's feeds below, with each feed's number, name, and price per pound.</p>
+        ) : (
+          <p style={{ marginBottom: 16, fontSize: 13, color: "var(--color-ink-soft)" }}>Any price you change here is used for every new order from now on.</p>
+        )}
+        {feeds.length > 0 && (
         <table style={{ width: "100%", textAlign: "left", borderCollapse: "collapse", marginBottom: 4, background: "var(--color-white)", borderRadius: 8 }}>
           <thead>
             <tr>
@@ -308,6 +347,56 @@ export default function SettingsPanel() {
             ))}
           </tbody>
         </table>
+        )}
+        {/* Add a feed — the list starts empty, and this is how it gets
+            filled in. Number is the feed's identity (the same number
+            the scale and voice entry use); name and price ride with it.
+            No new card: the form sits in this panel, same paper, same
+            inputs as the price cells above. */}
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "flex-end", marginTop: feeds.length > 0 ? 12 : 0 }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <label className="field-label" htmlFor="new-feed-number">Feed number</label>
+            <input className="input" id="new-feed-number" type="text" inputMode="numeric"
+              aria-label="New feed number"
+              style={{ width: 90, height: 48 }}
+              value={newFeedNumber}
+              onChange={(e) => { setNewFeedNumber(e.target.value); setAddFeedError(null); }}
+              onKeyDown={(e) => { if (e.key === "Enter") handleAddFeed(); }}
+              placeholder="7" />
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 4, flex: 1, minWidth: 140 }}>
+            <label className="field-label" htmlFor="new-feed-name">Feed name</label>
+            <input className="input" id="new-feed-name" type="text"
+              aria-label="New feed name"
+              style={{ height: 48 }}
+              value={newFeedName}
+              onChange={(e) => { setNewFeedName(e.target.value); setAddFeedError(null); }}
+              onKeyDown={(e) => { if (e.key === "Enter") handleAddFeed(); }}
+              placeholder="Feed name" />
+          </div>
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <label className="field-label" htmlFor="new-feed-price">Price per lb</label>
+            <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+              <span style={{ fontSize: 13, color: "var(--color-ink-soft)" }}>$</span>
+              <input className="input" id="new-feed-price" type="text" inputMode="decimal"
+                aria-label="New feed price per lb"
+                style={{ width: 110, height: 48 }}
+                value={newFeedPrice}
+                onChange={(e) => { setNewFeedPrice(e.target.value); setAddFeedError(null); }}
+                onKeyDown={(e) => { if (e.key === "Enter") handleAddFeed(); }}
+                placeholder="0.00" />
+              <span style={{ fontSize: 13, color: "var(--color-ink-soft)" }}> / lb</span>
+            </div>
+          </div>
+          <button className="btn btn-secondary" type="button" onClick={handleAddFeed} style={{ height: 48 }}>
+            Add feed
+          </button>
+        </div>
+        {addFeedError && (
+          <div style={{ fontSize: 13, color: "var(--color-danger)", marginTop: 8 }}>
+            {addFeedError}
+          </div>
+        )}
       </div>
 
       {/* 4. Alerts */}
@@ -350,7 +439,7 @@ export default function SettingsPanel() {
           <Info className="w-5 h-5 text-ink-soft" />
           <h3 style={{ fontSize: 18, fontWeight: 700, margin: 0, color: "var(--color-ink)" }}>About this app</h3>
         </div>
-        <p style={{ fontSize: 14, color: "var(--color-ink)" }}>v2 · Next.js · mock data — Supabase is not connected yet</p>
+        <p style={{ fontSize: 14, color: "var(--color-ink)" }}>v2 · Next.js · Local-first — Supabase is not connected yet</p>
         <p style={{ marginTop: 4, fontSize: 14, color: "var(--color-ink)" }}>The board keeps working if the internet drops: it shows the last board it loaded.</p>
       </div>
     </>

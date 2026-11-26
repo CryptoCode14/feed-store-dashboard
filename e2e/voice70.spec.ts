@@ -15,6 +15,8 @@
 //   the button box at 390 — the old label fails this assertion
 //   (span ~80px tall in a 56px button).
 import { test, expect, type Page } from "@playwright/test";
+import { seedState } from "./seed";
+import { fixtureState } from "../tests/fixtures";
 
 const LS_KEY = "feedstore-v2-state-v1";
 
@@ -54,6 +56,7 @@ test("voice order -> weigh-in -> frozen dollars, new order at the new price (Pas
   // 200 lbs Cracked Corn ordered ($64.00), weighed 180 lbs ($57.60),
   // Corn re-priced 0.32 -> 0.40: the captured order stays $57.60,
   // a new 100 lb voice order prices $40.00. Same-context TV + phone.
+  await seedState(page, fixtureState({ orders: [], scheduled: [] }));
   await page.goto("/?role=front");
   await expect(page.getByRole("heading", { name: "Talk to take an order" })).toBeVisible();
   await page.getByPlaceholder(/Type it like you would say it/).fill("customer 42 feed 7 200 pounds capture");

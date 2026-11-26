@@ -98,6 +98,7 @@ test("TV: 28px gap holds at rush, 12 tickets fit, footer in view (Pass 71, §86)
 
 test("Phone: Scale Bot header, Online as one unit, ticket-token cards (Pass 71, §86)", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
+  await seedState(page, RUSH_ORDERS);
   await page.goto("http://localhost:4173/?role=phone", { waitUntil: "networkidle" });
   await page.waitForTimeout(500);
   await expect(page.getByText("West Slope Scale Bot", { exact: true })).toBeVisible();

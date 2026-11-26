@@ -10,7 +10,7 @@
     "react-dom": "^19.0.0",
     "thinking-orbs": "^0.3.2"
   },
-  "description": "West Slope Farm & Ranch Delta — order board + scale capture dashboard (Next.js, mock data, backend-ready)",
+  "description": "West Slope Farm & Ranch Delta — order board + scale capture dashboard (Next.js, local-first, backend-ready)",
   "devDependencies": {
     "@playwright/test": "^1.65.1",
     "@tailwindcss/postcss": "^4.0.0",

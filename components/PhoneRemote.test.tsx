@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, within } from "@testing-library/react";
 import PhoneRemote from "./PhoneRemote";
 import { StoreProvider, LS_KEY } from "../lib/store";
-import { INITIAL_ORDERS, DEFAULT_SETTINGS, PLACEHOLDER_FEEDS } from "../lib/data";
+import { DEFAULT_SETTINGS } from "../lib/data";
+import { TEST_ORDERS as INITIAL_ORDERS, TEST_FEEDS as PLACEHOLDER_FEEDS, fixtureState } from "../tests/fixtures";
 
 // Pass 16 (§31) seed, same 9 done orders as the TvBoard budget tests:
 // stored OLDEST-first (doneMinAgo descending) so the test proves Past
@@ -22,7 +23,10 @@ const DONE_9_ORDERS = [
 ];
 
 beforeEach(() => {
+  // Fixture board, seeded like the old module defaults (see
+  // TvBoard.test.tsx beforeEach): the live app starts empty.
   localStorage.clear();
+  localStorage.setItem(LS_KEY, JSON.stringify(fixtureState()));
   vi.useFakeTimers();
 });
 
@@ -490,5 +494,19 @@ describe("PhoneRemote header + summary (Pass 71, §86)", () => {
       "var(--color-maroon)",
       "var(--color-maroon)",
     ]);
+  });
+});
+
+describe("Live app starts empty (§111): fresh load with no saved state", () => {
+  it("Orders tab says No orders, Past tab says Nothing done yet today", () => {
+    localStorage.clear();
+    render(
+      <StoreProvider>
+        <PhoneRemote />
+      </StoreProvider>
+    );
+    expect(screen.getByText("No orders.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Past orders/ }));
+    expect(screen.getByText("Nothing done yet today.")).toBeInTheDocument();
   });
 });

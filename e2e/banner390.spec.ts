@@ -7,11 +7,84 @@
 // at the column width. This locks it: every leaf text element in the
 // banner must sit inside the maroon box, at 390px, with all three
 // per-feed dollars readable.
-import { test, expect } from "@playwright/test";
+//
+// The weigh-in used to arrive via the ?demoWeigh=16 hook (removed
+// §111: the live app ships no demo hook). The banner is now seeded
+// the same way every other spec seeds a board: localStorage state
+// with the weighing order plus today's notification for it (the
+// pass87 seed pattern). Test data only — see tests/fixtures.ts.
+import { test, expect, type Page } from "@playwright/test";
+
+const LS_KEY = "feedstore-v2-state-v1";
+
+const FEEDS = [
+  { feedNumber: 7, feedName: "Cracked Corn", pricePerLb: 0.32 },
+  { feedNumber: 8, feedName: "Barley", pricePerLb: 0.28 },
+  { feedNumber: 9, feedName: "Layer Pellets", pricePerLb: 0.41 },
+  { feedNumber: 10, feedName: "Sweet Feed", pricePerLb: 0.36 },
+  { feedNumber: 11, feedName: "Alfalfa Pellets", pricePerLb: 0.3 },
+];
+
+const SETTINGS = { role: "front", tuesdayShowTime: "8:00 AM", soundOn: true, voiceEndpoint: "" };
+
+const line = (feedNumber: number, feedName: string, qtyLb: number, pricePerLb: number) => ({
+  feedNumber,
+  feedName,
+  qtyLb,
+  pricePerLb,
+});
+
+const C16 = {
+  id: "ord-16",
+  customerNumber: 16,
+  customerName: "Customer 16",
+  lines: [line(7, "Cracked Corn", 130, 0.32), line(8, "Barley", 145, 0.28), line(9, "Layer Pellets", 125, 0.41)],
+  status: "weighing",
+  delivery: false,
+  scheduled: false,
+  ageMin: 6,
+  acknowledged: true,
+  tareLb: 210,
+  fullWeightLb: 610,
+  netLb: 400,
+  capturedLines: [line(7, "Cracked Corn", 130, 0.32), line(8, "Barley", 145, 0.28), line(9, "Layer Pellets", 125, 0.41)],
+};
+
+const NOTIF_16 = {
+  id: "notif-16",
+  customerNumber: 16,
+  lines: [
+    { feedNumber: 7, fullWeightLb: 340, netLb: 130 },
+    { feedNumber: 8, fullWeightLb: 485, netLb: 145 },
+    { feedNumber: 9, fullWeightLb: 610, netLb: 125 },
+  ],
+  receivedAt: Date.now(),
+};
+
+async function seedState(page: Page, state: unknown) {
+  await page.goto("http://localhost:4173/?role=front");
+  await expect.poll(() => page.evaluate((key: string) => localStorage.getItem(key), LS_KEY)).not.toBeNull();
+  await page.evaluate(
+    ([key, s]: [string, string]) => localStorage.setItem(key, s),
+    [LS_KEY, JSON.stringify(state)] as [string, string]
+  );
+  await page.reload();
+}
+
+const baseState = (orders: unknown[], scheduled: unknown[] = [], notifications: unknown[] = []) => ({
+  orders,
+  scheduled,
+  settings: SETTINGS,
+  feeds: FEEDS,
+  lastDone: null,
+  lastDoneStatus: null,
+  notifications,
+  lastWeighInsReadAt: 0,
+});
 
 test("front weigh banner at 390px: no per-feed text escapes the maroon box", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/?role=front&demoWeigh=16");
+  await seedState(page, baseState([C16], [], [NOTIF_16]));
   await expect(page.locator(".weigh-arrive")).toHaveCount(1);
   const m = await page.evaluate(() => {
     const banner = document.querySelector(".weigh-arrive")!;
@@ -36,7 +109,7 @@ test("front weigh banner at 390px: no per-feed text escapes the maroon box", asy
 
 test("front weigh banner at 1180px: one row per feed, unchanged by the 520px fix", async ({ page }) => {
   await page.setViewportSize({ width: 1180, height: 820 });
-  await page.goto("/?role=front&demoWeigh=16");
+  await seedState(page, baseState([C16], [], [NOTIF_16]));
   await expect(page.locator(".weigh-arrive")).toHaveCount(1);
   const m = await page.evaluate(() => {
     const banner = document.querySelector(".weigh-arrive")!;
@@ -66,7 +139,7 @@ test("front weigh banner at 390px: ring-up stacks tight under the per-feed block
   // 20px and centers the RING UP label over the number (it used to sit
   // right-aligned over the number's right edge).
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto("/?role=front&demoWeigh=16");
+  await seedState(page, baseState([C16], [], [NOTIF_16]));
   await expect(page.locator(".weigh-arrive")).toHaveCount(1);
   const m = await page.evaluate(() => {
     const row = document.querySelector('[data-testid="weigh-row"]')!;

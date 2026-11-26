@@ -68,8 +68,9 @@ export default function PhoneRemote() {
   // Orders and Ready oldest first (what has waited longest is the
   // next job), Past most recent first (the order just done is the one
   // to verify or bring back). Store order is insertion order, not work
-  // order — the phone used to show Customer 16 (6 min, on the scale)
-  // above Garcia (22 min) and Past oldest first, so the most urgent
+  // order — the phone used to show a weighing order (6 min, on the
+  // scale) above an older incoming one (22 min) and Past oldest
+  // first, so the most urgent
   // job and the most recent done order were both at the bottom.
   const waiting = store.orders.filter(o => o.status === 'incoming' || o.status === 'weighing').sort((a, b) => b.ageMin - a.ageMin)
   const ready = store.orders.filter(o => o.status === 'ready').sort((a, b) => b.ageMin - a.ageMin)

@@ -1,6 +1,13 @@
 // End-to-end smoke + weigh notification regression (HIGH #3).
 // Run: npm run test:e2e   (rebuilds, serves out/ over plain HTTP like the Pi)
+//
+// §111: the ?demoWeigh hook is gone and the live app starts empty, so
+// these tests seed the fixture board (tests/fixtures.ts) and drive a
+// real weigh capture through the live store (e2e/seed.ts weighIn) —
+// the same receiveWeighResult call the old hook made, minus the hook.
 import { test, expect } from "@playwright/test";
+import { seedState, weighIn } from "./seed";
+import { fixtureState, TEST_CUSTOMER_16_CAPTURE } from "../tests/fixtures";
 
 test("board loads", async ({ page }) => {
   await page.goto("/");
@@ -11,7 +18,9 @@ test("board loads", async ({ page }) => {
 });
 
 test("demo weigh-in shows feed names, per-customer lines, and total (Customer 16)", async ({ page }) => {
-  await page.goto("/?demoWeigh=16");
+  await seedState(page, fixtureState());
+  await page.goto("/?role=front");
+  await weighIn(page, TEST_CUSTOMER_16_CAPTURE.customerNumber, TEST_CUSTOMER_16_CAPTURE.captures);
 
   // Notification must be impossible to miss: WEIGH-IN READY tag, big
   // customer name, per-feed weights big and bold (40px) with per-feed
@@ -47,7 +56,9 @@ test("demo weigh-in shows feed names, per-customer lines, and total (Customer 16
 });
 
 test("weigh badge appears on weigh-in, survives dismiss, clears on Weigh-ins tab open", async ({ page }) => {
-  await page.goto("/?demoWeigh=16");
+  await seedState(page, fixtureState());
+  await page.goto("/?role=front");
+  await weighIn(page, TEST_CUSTOMER_16_CAPTURE.customerNumber, TEST_CUSTOMER_16_CAPTURE.captures);
 
   // Badge appears on the Weigh-ins tab as soon as the weigh-in arrives.
   const badge = page.locator(".count-pill");
@@ -67,8 +78,10 @@ test("weigh badge appears on weigh-in, survives dismiss, clears on Weigh-ins tab
   await expect(page.getByText("Customer 16", { exact: true })).toBeVisible();
 });
 
-test("reloading with ?demoWeigh does not duplicate the weigh-in", async ({ page }) => {
-  await page.goto("/?demoWeigh=16");
+test("reloading with a weigh-in does not duplicate it", async ({ page }) => {
+  await seedState(page, fixtureState());
+  await page.goto("/?role=front");
+  await weighIn(page, TEST_CUSTOMER_16_CAPTURE.customerNumber, TEST_CUSTOMER_16_CAPTURE.captures);
   await expect(page.getByText("WEIGH-IN READY", { exact: true })).toBeVisible();
 
   await page.reload();

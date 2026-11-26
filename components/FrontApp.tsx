@@ -5,7 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { Plus, Truck, Undo2, Trash2, X } from "lucide-react";
 import { useStore } from "../lib/store";
 import { playChime, stopChime, unlockChime } from "../lib/chime";
-import { Order, money, feedName, feedPrice, CUSTOMER_16_CAPTURE, boardStatus, displayLines } from "../lib/data";
+import { Order, money, feedName, feedPrice, boardStatus, displayLines } from "../lib/data";
 import VoiceEntry from "./VoiceEntry";
 import SettingsPanel from "./SettingsPanel";
 import OnlineStatus from "./OnlineStatus";
@@ -59,33 +59,10 @@ export default function FrontApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
 
-  // Demo hook: ?demoWeigh=<customerNumber> replays that customer's captures
-  // from the back as if they just arrived. DEMO/TEST ONLY — not a production
-  // feature. Customer 16 captures per lib/data.ts terminology sheet.
-  // Guarded by a ref: without it, a double-invoked effect (StrictMode)
-  // would post the same weigh-in twice. Also gated on hydration and on
-  // no existing notification for that customer: a page reload must not
-  // duplicate the weigh-in (persisted notifications load after the first
-  // child effects run, so the check has to wait for hydrated).
-  const demoWeighDoneRef = useRef<string | null>(null);
-  useEffect(() => {
-    const demo = searchParams.get("demoWeigh");
-    if (!demo) return;
-    if (demoWeighDoneRef.current === demo) return;
-    if (!store.hydrated) return;
-    demoWeighDoneRef.current = demo;
-    const cust = parseInt(demo, 10);
-    if (!Number.isNaN(cust) && cust === CUSTOMER_16_CAPTURE.customerNumber) {
-      const already = store.notifications.some((n) => n.customerNumber === cust);
-      if (!already) store.receiveWeighResult(cust, CUSTOMER_16_CAPTURE.captures);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams, store.hydrated, store.notifications]);
-
   const [form, setForm] = useState({ customerNumber: "", customerName: "", delivery: false as boolean, lines: [{ feed: "", qty: "" }] });
   const [formError, setFormError] = useState<string | null>(null);
   // Pass 30 (§45): a half-filled feed line used to send anyway — a feed
-  // with no weight sent "Cracked Corn 0 lbs", a weight with no feed was
+  // with no weight sent "Feed 7 0 lbs", a weight with no feed was
   // silently dropped, a negative weight sent "-50 lbs", and a customer
   // number alone sent an order with no lines at all ("Order sent —
   // Customer 42: ."), all with the green success message. A line that
@@ -99,14 +76,23 @@ export default function FrontApp() {
     return stored ? stored.pricePerLb : feedPrice(feedNumber);
   };
 
+  // Display name for a feed number: the store's Settings list first,
+  // the honest generic name ("Feed 7") when the number is not on the
+  // list. lib/data.ts feedName() no longer knows any names — the list
+  // is the only source of real names.
+  const feedLabel = (feedNumber: number): string => {
+    const stored = store.feeds.find((f) => f.feedNumber === feedNumber);
+    return stored ? stored.feedName : feedName(feedNumber);
+  };
+
   // Price at order time for a captured line (Pass 37, §52): a feed price
   // edited in Settings prices NEW orders only — the panel says so, and
   // the Pass 27 test locks it — so a weigh-in ring-up must use the
   // matching order line's own pricePerLb. The banner, rail panel, and
   // Weigh-ins tab all priced captures at the LIVE price, so editing
-  // Cracked Corn 0.32 → 0.50 re-priced Customer 16's already-weighed
+  // a feed price 0.32 → 0.50 re-priced an already-weighed order from
   // $133.45 to $170.75 (and to $240.75 once the "1." keystroke bug had
-  // stored Layer Pellets at $1.00) while the phone Past ledger — which
+  // stored a feed at $1.00) while the phone Past ledger — which
   // uses the order lines — still said $133.45. Two dollars for one
   // order, and the counter would have rung up the wrong one. Falls back
   // to the live price when no matching order exists on the board.
@@ -127,9 +113,9 @@ export default function FrontApp() {
   // ordered, attached to the order by receiveWeighResult — read the
   // foreign feed at the LIVE list price on the banner, strip, and
   // cards, while the ticket, the phone, and Done priced the same
-  // weigh at the price baked into capturedLines. Editing Barley
-  // 0.28 → 0.50 re-priced Garcia's 100 lbs Barley from $28.00 to
-  // $50.00 on the front (strip $85.60 → $107.60) while the phone
+  // weigh at the price baked into capturedLines. A 0.28 → 0.50 edit
+  // re-priced a weighed order on the front (strip $85.60 → $107.60)
+  // while the phone
   // still said $85.60 — two dollars for one weigh, a $22.00
   // overcharge on the ring-up surface (probe54-B). The match now
   // also finds the order actually CARRYING the capture, and the
@@ -190,7 +176,15 @@ export default function FrontApp() {
       const qtyTyped = !Number.isNaN(qty);
       if (line.feed !== "") {
         if (!qtyTyped || qty <= 0) {
-          setLineError(`Line ${i + 1}: ${feedName(parseInt(line.feed, 10))} needs a weight over 0 lbs.`);
+          setLineError(`Line ${i + 1}: ${feedLabel(parseInt(line.feed, 10))} needs a weight over 0 lbs.`);
+          return;
+        }
+        // No price set for this feed (a voice-filled number with no
+        // Settings list entry): the order cannot ring up, so it
+        // cannot send. The clerk sets the price in Settings first —
+        // a $0.00 ring-up must never reach the board.
+        if (priceForFeed(parseInt(line.feed, 10)) <= 0) {
+          setLineError(`Line ${i + 1}: ${feedLabel(parseInt(line.feed, 10))} has no price yet — set it in Settings.`);
           return;
         }
       } else if (qtyTyped) {
@@ -211,7 +205,7 @@ export default function FrontApp() {
     const lines = complete
       .map((line) => {
         const feedNumber = parseInt(line.feed, 10);
-        return { feedNumber, feedName: feedName(feedNumber), qtyLb: parseFloat(line.qty) || 0, pricePerLb: priceForFeed(feedNumber) };
+        return { feedNumber, feedName: feedLabel(feedNumber), qtyLb: parseFloat(line.qty) || 0, pricePerLb: priceForFeed(feedNumber) };
       });
     const order: Order = {
       id: crypto.randomUUID(),
@@ -357,6 +351,9 @@ export default function FrontApp() {
   // half-typed order never reads as a quote over the counter.
   const completeLines = form.lines.filter((l) => l.feed !== "" && (parseFloat(l.qty) || 0) > 0);
   const allComplete = completeLines.length === form.lines.length && form.lines.length > 0;
+  // A complete line with no price is not a quote: the total stays a
+  // dash until every line has a real price (see the Send guard above).
+  const allPriced = completeLines.every((l) => priceForFeed(parseInt(l.feed, 10)) > 0);
   const formTotalCost = completeLines.reduce((sum, l) => sum + (parseFloat(l.qty) || 0) * priceForFeed(parseInt(l.feed, 10)), 0);
   const formHasAnything = form.lines.some((l) => l.feed !== "" || (parseFloat(l.qty) || 0) > 0);
 
@@ -474,7 +471,7 @@ export default function FrontApp() {
                     <div style={{ fontSize: 13, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: "var(--color-brass-text)", marginBottom: 6 }}>Net weight — per feed</div>
                     {n.lines.map((line) => (
                       <div key={`${n.id}-${line.feedNumber}`} className="weigh-banner-line" style={{ display: "flex", alignItems: "baseline", gap: 12, marginBottom: 2 }}>
-                        <span style={{ fontSize: 20, color: "var(--color-bone)", minWidth: 150 }}>{feedName(line.feedNumber)}</span>
+                        <span style={{ fontSize: 20, color: "var(--color-bone)", minWidth: 150 }}>{feedLabel(line.feedNumber)}</span>
                         <span className="tnum font-display" style={{ fontSize: 40, fontWeight: 800, lineHeight: 1.05, letterSpacing: "-0.02em", whiteSpace: "nowrap" }}>{line.netLb} lbs</span>
                         {/* Pass 17 (§32): per-feed dollars are the
                             breakdown — they render only when there is
@@ -651,9 +648,11 @@ export default function FrontApp() {
               >
                 Send order
               </button>
-              <p style={{ marginTop: 6, fontSize: 13, color: "var(--color-ink-soft)" }}>
-                (prices are placeholders, the real price list is not in yet)
-              </p>
+              {store.feeds.length === 0 && (
+                <p style={{ marginTop: 6, fontSize: 13, color: "var(--color-ink-soft)" }}>
+                  No feeds in the list yet — add the store's feeds and prices in Settings first.
+                </p>
+              )}
             </section>
 
             {/* Right rail: totals, next up, weigh-in ready. Totals live here,
@@ -677,12 +676,12 @@ export default function FrontApp() {
                       const price = priceForFeed(feedNumber);
                       return (
                         <div key={index} style={{ fontSize: 14, color: "var(--color-bone-dim)" }}>
-                          <div style={{ fontSize: 13, color: "var(--color-bone-dim)" }}>{line.feed ? feedName(feedNumber) : "Pick a feed"}</div>
+                          <div style={{ fontSize: 13, color: "var(--color-bone-dim)" }}>{line.feed ? feedLabel(feedNumber) : "Pick a feed"}</div>
                           {/* §26: per-feed pounds AND per-feed dollars on
                               every line. Pounds across feeds are never
                               added up — each feed is its own price. */}
-                          <div style={{ fontSize: 14, color: "var(--color-bone)" }}>{qty > 0 ? `${qty.toFixed(0)} lbs` : "— lbs"}{line.feed && qty > 0 ? ` · ${money(qty * price)}` : ""}</div>
-                          <div style={{ fontSize: 13, color: "var(--color-bone-dim)" }}>{line.feed ? `${money(price)} / lb` : ""}</div>
+                          <div style={{ fontSize: 14, color: "var(--color-bone)" }}>{qty > 0 ? `${qty.toFixed(0)} lbs` : "— lbs"}{line.feed && qty > 0 && price > 0 ? ` · ${money(qty * price)}` : ""}</div>
+                          <div style={{ fontSize: 13, color: "var(--color-bone-dim)" }}>{line.feed ? (price > 0 ? `${money(price)} / lb` : "No price set") : ""}</div>
                         </div>
                       );
                     })}
@@ -699,15 +698,19 @@ export default function FrontApp() {
                         The quiet bone-dim "—" survives only once a line
                         is half-filled (Pass 8). */}
                     {formHasAnything && (
-                      <div className="tnum" style={{ fontSize: 32, fontWeight: 700, color: allComplete ? "var(--color-brass-text)" : "var(--color-bone-dim)", lineHeight: 1.1, whiteSpace: "nowrap" }}>
-                        {allComplete ? money(formTotalCost) : "—"}
+                      <div className="tnum" style={{ fontSize: 32, fontWeight: 700, color: allComplete && allPriced ? "var(--color-brass-text)" : "var(--color-bone-dim)", lineHeight: 1.1, whiteSpace: "nowrap" }}>
+                        {allComplete && allPriced ? money(formTotalCost) : "—"}
                       </div>
                     )}
                   </div>
                 </div>
-                {!allComplete && (
+                {!(allComplete && allPriced) && (
                   <div style={{ fontSize: 13, color: formHasAnything ? "var(--color-bone-dim)" : "var(--color-ink-soft)", marginTop: 8 }}>
-                    {formHasAnything ? "Enter a feed and weight on every line to see the total." : "Add a feed and a weight to see the total."}
+                    {!formHasAnything
+                      ? "Add a feed and a weight to see the total."
+                      : !allPriced
+                        ? "One feed has no price yet — set it in Settings."
+                        : "Enter a feed and weight on every line to see the total."}
                   </div>
                 )}
               </div>
@@ -739,14 +742,14 @@ export default function FrontApp() {
                             Pass 14 (§29): one feed per line, so a
                             quantity never splits from its feed name.
                             Pass 15 (§30): quantity first, like every
-                            other screen — "260 lbs Alfalfa Pellets",
-                            not "Alfalfa Pellets 260 lbs". Pass 51
+                            other screen — "260 lbs Feed 11",
+                            not "Feed 11 260 lbs". Pass 51
                             (§66): displayLines — a weighed order on
                             the board shows what was actually weighed,
                             like the TV ticket for the same order. */}
                         {displayLines(o).map((l) => (
                           <div key={l.feedName}>
-                            <span style={{ whiteSpace: "nowrap" }}>{l.qtyLb} lbs {feedName(l.feedNumber)}</span>
+                            <span style={{ whiteSpace: "nowrap" }}>{l.qtyLb} lbs {feedLabel(l.feedNumber)}</span>
                           </div>
                         ))}
                         <div style={{ color: "var(--color-ink-soft)", whiteSpace: "nowrap" }}>{ageVerb} {o.ageMin} min</div>
@@ -780,9 +783,9 @@ export default function FrontApp() {
                         {n.lines.map((line) => (
                           <div key={`${n.id}-${line.feedNumber}`} style={{ marginTop: 2 }}>
                             {/* Pass 15 (§30): quantity first, like the TV
-                                tickets — "130 lbs Cracked Corn", not
-                                "Cracked Corn 130 lbs". */}
-                            <span className="tnum">{line.netLb} lbs</span> {feedName(line.feedNumber)}{n.lines.length > 1 && (<> · <span className="tnum">{money(line.netLb * priceForCapturedLine(n.customerNumber, line.feedNumber))}</span></>)}
+                                tickets — "130 lbs Feed 7", not
+                                "Feed 7 130 lbs". */}
+                            <span className="tnum">{line.netLb} lbs</span> {feedLabel(line.feedNumber)}{n.lines.length > 1 && (<> · <span className="tnum">{money(line.netLb * priceForCapturedLine(n.customerNumber, line.feedNumber))}</span></>)}
                           </div>
                         ))}
                         <div style={{ marginTop: 2 }}>
@@ -832,9 +835,9 @@ export default function FrontApp() {
                           number, "Customer N — Name" otherwise. */}
                       <div style={{ fontWeight: 700, fontSize: 15, color: "var(--color-ink)" }}>{order.customerName === `Customer ${order.customerNumber}` ? `Customer ${order.customerNumber}` : `Customer ${order.customerNumber} — ${order.customerName}`}</div>
                       {/* Pass 15 (§30): quantity first, like the TV
-                          tickets — "300 lbs Cracked Corn", not
-                          "Cracked Corn 300 lbs". */}
-                      <div style={{ fontSize: 13, color: "var(--color-ink-soft)", marginTop: 4 }}>{order.lines.map((l) => l.qtyLb + " lbs " + feedName(l.feedNumber)).join(", ")}</div>
+                          tickets — "300 lbs Feed 7", not
+                          "Feed 7 300 lbs". */}
+                      <div style={{ fontSize: 13, color: "var(--color-ink-soft)", marginTop: 4 }}>{order.lines.map((l) => l.qtyLb + " lbs " + feedLabel(l.feedNumber)).join(", ")}</div>
                     </div>
                     <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                       <button
@@ -901,7 +904,7 @@ export default function FrontApp() {
               // lines weighed instead of "total lbs".
               const weighedCustomers = new Set(weighed.map((n) => n.customerNumber));
               // Orders with a captured total but no weigh-in event today
-              // (weighed before the event log started, or a mock seed):
+              // (weighed before the event log started):
               // shown as "weighed earlier" with the total only. Per-feed
               // detail lives in the event, so there is none to show here,
               // and the ring-up is only quoted when the ordered lines add
@@ -1007,8 +1010,8 @@ export default function FrontApp() {
                         // Pass 53 (§68): the lookup is per feed, via
                         // orderForCapturedLine — a customer with two open
                         // orders used to read the FIRST order for every
-                        // line, so a Barley weigh against a Cracked Corn
-                        // first order found no Barley line and lost its
+                        // line, so a weigh for one feed against an order
+                        // for another feed found no line and lost its
                         // "ordered … · short …" annotation (probe53-b).
                         return (
                           <div key={n.id} className="card" data-testid={`weighed-card-${n.customerNumber}`} style={{ padding: 16 }}>
@@ -1044,7 +1047,7 @@ export default function FrontApp() {
                                 const over = ordered !== undefined && line.netLb > ordered;
                                 return (
                                   <div key={`${n.id}-${line.feedNumber}`} className="weigh-line" style={{ display: "flex", justifyContent: "space-between", gap: 12, marginBottom: 6 }}>
-                                    <span>{feedName(line.feedNumber)}</span>
+                                    <span>{feedLabel(line.feedNumber)}</span>
                                     <span className="tnum" style={{ whiteSpace: "nowrap" }}>
                                       Full <strong>{line.fullWeightLb} lbs</strong> · Net <strong>{line.netLb} lbs</strong> · <strong>{money(line.netLb * priceForCapturedLine(n.customerNumber, line.feedNumber))}</strong>
                                       {ordered !== undefined && ordered !== line.netLb && (
@@ -1154,7 +1157,7 @@ export default function FrontApp() {
                                   const over = ordered !== undefined && l.qtyLb > ordered;
                                   return (
                                     <div key={`${order.id}-${l.feedNumber}`} className="weigh-line" style={{ display: "flex", justifyContent: "space-between", gap: 12, marginBottom: 4 }}>
-                                      <span>{feedName(l.feedNumber)}</span>
+                                      <span>{feedLabel(l.feedNumber)}</span>
                                       <span className="tnum" style={{ whiteSpace: "nowrap" }}>
                                         {l.qtyLb} lbs · <strong>{money(l.qtyLb * l.pricePerLb)}</strong>
                                         {ordered !== undefined && ordered !== l.qtyLb && (
@@ -1218,10 +1221,10 @@ export default function FrontApp() {
                                 <span style={{ color: "var(--color-ink-soft)", whiteSpace: "nowrap" }}>waiting {order.ageMin} min</span>
                               </div>
                               {/* Pass 15 (§30): quantity first, like the
-                                  TV tickets — "200 lbs Cracked Corn",
-                                  not "Cracked Corn 200 lbs". */}
+                                  TV tickets — "200 lbs Feed 7",
+                                  not "Feed 7 200 lbs". */}
                               <div style={{ marginTop: 4, color: "var(--color-ink-soft)" }}>
-                                {order.lines.map((l) => `${l.qtyLb} lbs ${feedName(l.feedNumber)}`).join(", ")} — no weigh-in yet.
+                                {order.lines.map((l) => `${l.qtyLb} lbs ${feedLabel(l.feedNumber)}`).join(", ")} — no weigh-in yet.
                               </div>
                             </div>
                           );
@@ -1246,7 +1249,7 @@ export default function FrontApp() {
       </main>
 
       <footer style={{ padding: "12px 24px", fontSize: 12, color: "var(--color-ink-soft)", marginTop: 4, background: "var(--color-paper)" }}>
-        (970) 874-7689 · 551 W 5th St, Delta, CO · Prices and feed names are placeholders · <a href="/privacy" style={{ color: "inherit", textDecoration: "underline" }}>Privacy</a> · © 2026 West Slope Farm &amp; Ranch Delta · Developed by Kropf Technologies
+        (970) 874-7689 · 551 W 5th St, Delta, CO · <a href="/privacy" style={{ color: "inherit", textDecoration: "underline" }}>Privacy</a> · © 2026 West Slope Farm &amp; Ranch Delta · Developed by Kropf Technologies
       </footer>
     </div>
   );

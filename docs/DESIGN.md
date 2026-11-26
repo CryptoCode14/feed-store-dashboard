@@ -4773,3 +4773,96 @@ Final set, stamp **202611260148**, real build `s5gl6hq0DAtEdvtZJ7t05`, :4173. Al
 ### 110.7 Push record
 
 - PUSHED TO MAIN: save point at this pass, the FINAL pass of the loop. dashboard-v2 `a00ebc4` ("Pass 96: 5-feed TV ticket overflow fix (spacing-only, 53-54px) + 5 e2e tests; §110"), merged to main as `8fd20fb` ("Merge dashboard-v2 into main (save point, Pass 96)"), pushed 2026-11-26 ~01:52 UTC via gh HTTPS as CryptoCode14. Verified on origin: main `8fd20fb`, dashboard-v2 is this record commit. Per Westin's 2026-11-25 18:35 MST instruction the loop stops here — no Pass 97. The :4173 server is the plain `python3 -m http.server 4173 -d out` (npm → sh 62211 → python 62212), still alive at pass end, serving the rebuilt `out/` (real build `s5gl6hq0DAtEdvtZJ7t05`). The evaluation set is stamp 202611260148, on that build.
+
+## 111. Vercel prep + all placeholder content removed (2026-11-26, new job, not a pass)
+
+Westin's 2026-11-25 20:40 MST authorization: prepare the dashboard for Vercel hosting and remove ALL placeholder content. The Pass 96 polish loop stays stopped — this is a new job, not Pass 97. Worked locally on dashboard-v2 only at first; no deploy, no push until the gates are green.
+
+### 111.1 The rule
+
+The live app starts EMPTY: no orders, no scheduled deliveries, no feed list, no prices, no fake customers. Anything on the board arrived from the front counter or from a previous session's persisted state. No real feed names or prices were invented — Westin has not supplied the real feed list yet, and that stays an open item. Prices and feeds come from the Settings feed list, empty until filled in there.
+
+### 111.2 Placeholder audit (file, line, what it was)
+
+Live code (all removed or replaced — see §111.3):
+
+- `lib/data.ts:2-7` — header: "Mock data layer", "ALL feed names and prices below are PLACEHOLDERS".
+- `lib/data.ts:71-76` — `PLACEHOLDER_FEEDS`: 5 invented feeds (7 Cracked Corn 0.32, 8 Barley 0.28, 9 Layer Pellets 0.41, 10 Sweet Feed 0.36, 11 Alfalfa Pellets 0.30).
+- `lib/data.ts:90-99` — `CUSTOMER_16_CAPTURE`: the terminology-sheet capture (tare 210, 130/145/125).
+- `lib/data.ts:101-200` — `INITIAL_ORDERS`: 7 demo orders (Customer 16, A. Garcia, R. Thompson, S. Patel, L. Chen, D. Miller, K. Brooks).
+- `lib/data.ts:203-212` — `INITIAL_SCHEDULED`: M. Johnson, Tuesday delivery.
+- `lib/store.tsx:113-116` — provider initial state was the demo seed (`INITIAL_ORDERS`, `INITIAL_SCHEDULED`, `PLACEHOLDER_FEEDS`).
+- `lib/voice.ts:18-23,52-71,173` — the parser resolved feed names/shorthands and the "pellets" pair from the placeholder list (`PLACEHOLDER_FEEDS`, `FEED_SHORTHANDS`, `PELLETS_CANDIDATES [9, 11]`, `PELLETS_QUESTION "Which pellets: Layer or Alfalfa?"`).
+- `components/FrontApp.tsx:62-87` — `?demoWeigh=<customerNumber>` hook replaying Customer 16's capture.
+- `components/FrontApp.tsx:655` — "(prices are placeholders, the real price list is not in yet)" under Send order.
+- `components/FrontApp.tsx:1249` — footer: "Prices and feed names are placeholders".
+- `components/SettingsPanel.tsx:260` — "No real price list exists yet. These prices are placeholders."
+- `components/SettingsPanel.tsx:353` — About: "v2 · Next.js · mock data — Supabase is not connected yet".
+- `app/privacy/page.tsx:35` — "Feed names and prices shown in the app are placeholders only."
+- `package.json` — description: "(Next.js, mock data, backend-ready)".
+- `shot.mjs` — `front-weigh` shot via `?demoWeigh=16`; weigh-ins flow via the hook.
+- `e2e/banner390.spec.ts`, `e2e/pass72.spec.ts` — `?demoWeigh=16` to stage a weigh-in; `pass72` test 1 also relied on the live seed scheduled order.
+- Probe comments naming the demo customers/feeds as worked examples in `components/FrontApp.tsx` (§45, §52, §53, §68, §87, §101), `components/PhoneRemote.tsx` (§31), `components/TvBoard.tsx` (§16, §29, §31), `lib/store.tsx` (§66.2, §69) — reworded to generic feed numbers ("Feed 7", "Feed 8") or dropped; the probe dollar figures stay as evidence where they were the measured defect.
+
+Deliberately NOT removed (out of scope, recorded here):
+
+- `telegram/parser.py` + `telegram/bot.py` — the bot still carries the placeholder feed vocabulary (`PLACEHOLDER_FEEDS`, `FEED_SHORTHANDS`, `KNOWN_FEEDS = (7, 8, 9, 10, 11)`, the Layer/Alfalfa pellets keyboard). The task's audit scope was app/, components/, lib/, public/, docs/; telegram/ is a separate Pi deployment, not the web deploy. The bot needs the real feed list wired when Westin supplies it — until then its name resolution still works off the old table, and its parser tests still pass unchanged. The TS parser and the Python parser now differ in exactly one respect: where the feed vocabulary comes from (TS: the store's live list; Python: its module table). The parse RULES still mirror.
+- `tests/test_parser.py`, `tests/test_bot_flow.py`, `tests/test_bot_handlers.py` — Python tests still use the placeholder names as test input; that is test data, allowed.
+- `docs/plug-and-play.md:63` — "the v1 file stays untouched as the v1 demo": a historical note about v1, not live content.
+- The Customer 16 capture math in `README.md` — the terminology-sheet worked example (tare 210 → 130/145/125, total 400 lb), now labelled as such, not presented as live data.
+
+### 111.3 What changed, per item
+
+- `lib/data.ts` — seed deleted. `feedName(n)` now returns only the honest generic name (`Feed 7`); `feedPrice(n)` returns 0 (no price set), never an invented price. All pure rules untouched: `displayLines` (ordered-then-weighed), `perFeedAmounts` / `orderCost` (per-feed ring-up, never summed pounds), `aggregateByFeed`, `boardStatus`, `isMissed`, `newlyMissed`, the no-claim model. Header comment states the empty-start rule and points at `tests/fixtures.ts`.
+- `lib/store.tsx` — initial state `[] / [] / []`. New `addFeed()` (ignores a duplicate feed number; ref updated synchronously like `updateFeedPrice`). `receiveWeighResult` now takes captured-line NAMES from the live list too (same Pass 54 §69 class as the price: the static `feedName()` had baked "Feed 7" into captured lines while the ticket showed the list name). Corrupt-state fallback is now the empty starting state, "never invented data".
+- `lib/voice.ts` — the parser is data-driven: `parseVoiceText(raw, feeds = [])`. `feedVocabulary(feeds)` derives full names plus single-word shorthands (a word that maps to exactly one feed on the list, longest-first, "feed" never resolves); `pelletsCandidates(feeds)` / `pelletsQuestion(feeds)` derive the ambiguity from the list ("Which pellets: Layer or Alfalfa?" for the fixture list, identical wording). Empty list: numeric feeds still parse, names ask "Which feed?", "pellets" asks "Which feed?".
+- `components/VoiceEntry.tsx` — reads `feeds` from the store, passes them to the parser, builds the pellets question from the same list; pellets tap-choice buttons and the approval line read names from the store list first.
+- `components/FrontApp.tsx` — demo hook deleted (no `?demoWeigh` handling anywhere in the app). Feed names resolve through a new `feedLabel()` (store list first, generic fallback). New Send guard: a line whose feed has no price (a voice-filled number with no list entry) cannot send — "Line N: Feed 7 has no price yet — set it in Settings." — so a $0.00 ring-up can never reach the board. Totals panel shows "No price set" and a dash total until every line has a real price, with the hint "One feed has no price yet — set it in Settings." The Send-order note now appears only when the list is empty: "No feeds in the list yet — add the store's feeds and prices in Settings first." Footer drops the placeholder clause; address "551 W 5th St" and "© 2026 West Slope Farm & Ranch Delta · Developed by Kropf Technologies" unchanged.
+- `components/SettingsPanel.tsx` — the feed list starts empty and is filled in here. New "Add feed" form in the same panel (feed number + name + price per lb, validation: whole number over 0, unique number, non-empty name, price over $0.00, errors inline). Empty list shows "No feeds in the list yet. Add the store's feeds below, with each feed's number, name, and price per pound." and no empty table. With feeds, the price table and the "new orders only" scope line are unchanged. About line is now "v2 · Next.js · Local-first — Supabase is not connected yet". Rename/remove-feed is NOT built (open item, §111.6).
+- `app/privacy/page.tsx` — "Feed names and prices" section now reads: "Feed names and prices in the app come from the store's own price list, set in Settings on the front tablet."
+- `package.json` — description: "(Next.js, local-first, backend-ready)".
+- Tests: the old seed moved verbatim to `tests/fixtures.ts` (`TEST_FEEDS`, `TEST_ORDERS`, `TEST_SCHEDULED`, `TEST_CUSTOMER_16_CAPTURE`, `fixtureState()` helper), labelled test data only. All vitest suites seed localStorage with `fixtureState()` in `beforeEach` (the behaviour the old module defaults provided). `tests/voice-parser.test.ts` passes `TEST_FEEDS` into the parser and gains 2 empty-list tests. New locks: fresh-load empty states in `TvBoard.test.tsx`, `PhoneRemote.test.tsx`, `FrontApp.test.tsx` (empty board, empty picker, no-price send refusal), `lib/store.test.tsx` (fresh provider is empty; `addFeed` appends, duplicate ignored), `e2e/empty.spec.ts` (5 tests: TV, front, Settings, phone, privacy, all unseeded, plus a fake-name sweep on the TV).
+- `e2e/banner390.spec.ts`, `e2e/pass72.spec.ts` — demo hook replaced with the pass87 localStorage seed pattern (weighing order + today's notification; scheduled delivery for the Scheduled-card test).
+- `shot.mjs` — `?demoWeigh=16` gone. The three main shots (front, tv, phone) are the unseeded empty states. The weigh shots seed via `addInitScript` with the fixture board.
+- `docs/brand-design-system.md` — "mock data this round" → "local-first this round" (§1, §11.3); §11.6 "Placeholder prices stay editable in settings" → "Prices stay editable in settings; the list starts empty until the store fills it."
+- `README.md` — "Mock data" section replaced by "Starting empty"; stack paragraph corrected (board starts empty, `lib/data.ts` is the pure-function seam); capture math labelled as the terminology-sheet worked example; "Explicitly NOT done yet" updated (feed list empty in Settings until Westin supplies it); new "Deploy on Vercel" section (§111.4); test counts updated.
+
+### 111.4 Vercel readiness
+
+- `next.config.ts` — unchanged and already correct for Vercel: `output: "export"` (static export), `trailingSlash: true`, `images: { unoptimized: true }`, Serwist PWA (`app/sw.ts` → `public/sw.js`, `reloadOnOnline: false`). No `vercel.json` added: Vercel's Next.js preset auto-detects the static export and serves `out/` (verified against Vercel's own docs and community references for `output: 'export'` projects). If Vercel ever mis-detects, the explicit fallback is Output Directory `out` in project settings — not a framework change.
+- `supabase/` — migrations only (`001_init.sql`); no project exists, nothing to deploy, no Supabase env vars.
+- `telegram/`, `pi/` — not part of the web deploy (Pi services, separate).
+- Env vars: none required. Optional: `NEXT_PUBLIC_VOICE_ENDPOINT` — the Pi Whisper URL when it exists; unset means the honest "voice service not connected yet" stub (typed entry works).
+- Deploy steps (also in README.md): push to GitHub → Vercel → Add New Project → Import `CryptoCode14/feed-store-dashboard` → Framework Preset Next.js (auto-detected) → Build Command `npm run build` → Output Directory auto-detected `out` → Install Command `npm install` → Deploy. No env vars to set. First deploy lands on the empty board by design; Westin then fills the feed list in Settings on the front tablet.
+- Verified: `next build` passes cleanly (routes /, /_not-found, /privacy; First Load 151 kB; chunk hashes identical to Pass 96) and the app serves from `out/` over plain HTTP (:4173, `python3 -m http.server`, the same mechanism as the Pi fallback).
+
+### 111.5 Gates (all green before push — a check, not the job)
+
+- Vitest **212/212** (10 files; was 203 — +9: 4 empty-state locks, 3 Add-feed tests, 1 no-price send refusal, 1 addFeed store test; voice-parser file is node:test, not vitest).
+- tsc exit 0.
+- voice-parser **37/37** (`node --test tests/voice-parser.test.ts`; was 35 — +2 empty-list tests).
+- Python **139/139** (`.venv/bin/python -m unittest discover -s tests`; `py_compile` telegram + pi OK; `bash -n` setup/kiosk OK).
+- Build pass (see §111.4).
+- Playwright **84/84** (was 79 — +5 empty.spec.ts). First full run after the seed removal was 63/84: all 21 failures were specs that relied on the live seed or the demo hook. Fixed by seeding test state explicitly in the specs (new `e2e/seed.ts` + per-spec seeds; `weigh.spec.ts` now drives a real `receiveWeighResult` through the live store). One real race found on the second run: the weigh drive could fire before store hydration and be wiped by the hydration effect — `weighIn` now waits for `hydrated` first. Final run 84/84.
+- Fresh screenshots, stamp 202611260413, build id R5QtfXXtOFQcTI3XLyHcK, :4173 — read by eye below.
+
+### 111.6 Visual checks — fresh-eyes sweep of the EMPTY live states, read by eye
+
+Stamp 202611260413 (UTC), build id R5QtfXXtOFQcTI3XLyHcK, served from :4173. Empty shots are unseeded (fresh browser, no saved localStorage); the two weigh shots are fixture-seeded (test data only, labelled in §111.2).
+
+- `shots/front-202611260413.png` (1180x820): empty board — "Board is clear. Nothing waiting to pull.", "No feeds in the list yet — add the store's feeds and prices in Settings first.", picker holds only "Pick a feed", totals panel "Add a feed and a weight to see the total." Footer address + copyright correct. No fake customer, order, or price anywhere.
+- `shots/tv-202611260413.png` (1920x1080): 8 OPEN outlines, "BOARD IS CLEAR BEYOND THESE ORDERS / All caught up for now", DONE 0, "0 done · $0.00 rung up", footer "0 orders · oldest waiting 0 min · 0 done". No fake tickets.
+- `shots/phone-202611260413.png` (390x844): "No orders." / "No orders ready.", 0 ORDERS / 0 DONE, header "West Slope Scale Bot", Online dot + word as one unit.
+- `shots/front-settings-202611260413.png` (1180x820): "No feeds in the list yet. Add the store's feeds below..." + Add-feed form; no price table.
+- `shots/front-weigh-202611260413.png` (1180x820, fixture-seeded): WEIGH-IN READY banner, Customer 16, 130/145/125 lbs at $41.60/$40.60/$51.25, ring-up $133.45, no summed 400 lbs anywhere; Weigh-ins badge 1; board shows Customer 16 ON THE SCALE.
+- `shots/front-weighins-202611260413.png` (1180x820, fixture-seeded): Weighed today 1, Lines weighed 3, To ring up $133.45, full/net per feed, tare 210 lbs.
+- `shots/phone-past-202611260413.png` (390x844): "Nothing done yet today."
+
+### 111.7 Open items + what was NOT done
+
+- **Real feed list still needed (Westin).** The list is empty until he supplies it (feed numbers, names, prices). The Add-feed form in Settings is the way in; bulk import is not built.
+- **Rename / remove feed not built.** A mistyped feed can only be fixed by editing its price, not its name, and cannot be removed. Noted for the next job.
+- **Telegram bot still carries the placeholder vocabulary** (§111.2) — needs the real list wired when it exists.
+- **NOT deployed to Vercel** (per instruction — deploy steps documented, no account connected, no deploy attempted).
+- **NOT pushed yet** (pending the Playwright run + screenshots in §111.5/§111.6; save-point push only if all green).
+- Standing nits from Pass 96 §110.6 untouched (DONE column "2" count, white below the TV clear band, settings role labels at 390px, etc.).

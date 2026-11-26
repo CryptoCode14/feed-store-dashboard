@@ -1,6 +1,8 @@
 // Edge states the standard shots never reached (Pass 24, DESIGN.md §39).
 // Run: npm run test:e2e   (rebuilds, serves out/ over plain HTTP like the Pi)
 import { test, expect } from "@playwright/test";
+import { seedState } from "./seed";
+import { fixtureState } from "../tests/fixtures";
 
 test("privacy page loads at its clean URL on the plain static server", async ({ page }) => {
   // The Pi serves out/ with python http.server, which never resolves
@@ -21,6 +23,7 @@ test("TV new-order flash actually pulses (the class alone is not enough)", async
   // here the way the arrival logic adds it; the arrival itself is covered
   // by TvBoard.test.tsx — the TV page has no in-tab path that adds an
   // order until the Pi sync open item lands.)
+  await seedState(page, fixtureState());
   await page.goto("/?role=tv");
   await expect(page.getByText("ORDERS TODAY")).toBeVisible();
   const hasPulse = await page.evaluate(() => {
@@ -530,6 +533,7 @@ test("typed voice order fills the form and lands on TV and phone (Pass 58, §73)
   // this is the only test that drives the whole typed flow in a real
   // browser: type it, check the approval card, send it, see it land.
   // 400 lbs Cracked Corn at the $0.32 placeholder = $128.00.
+  await seedState(page, fixtureState({ orders: [], scheduled: [] }));
   await page.goto("/?role=front");
   await expect(page.getByRole("heading", { name: "Talk to take an order" })).toBeVisible();
   await page.getByPlaceholder(/Type it like you would say it/).fill("customer 42 feed 7 400 pounds capture");

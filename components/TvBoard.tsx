@@ -5,7 +5,7 @@
 // UniKDS, ideku, Plaum): light board, dark ink on paper (WCAG AA 4.5:1,
 // dark-on-light reads better at distance), a compact grid so many tickets
 // fit at once (UniKDS: 5x2 = 10 orders on 1920x1080), oldest top-left,
-// quantity first ("260 lbs Alfalfa Pellets"), and a DONE column
+// quantity first ("260 lbs Feed 11"), and a DONE column
 // (Plaum's fourth-column pattern) so Westin can verify completed
 // orders on the TV. The status counts strip that used to sit under
 // the header is GONE (Pass 68, §83, Westin: no need for those
@@ -168,7 +168,7 @@ export default function TvBoard() {
   // 36 + ~91px per done entry + Today-so-far 87 + ledger 86 (2 feeds)
   // to 180 (5 feeds). It overflowed by 206px with just 2 open + 2
   // done, and by 435px with 5 open + 6 done — at rush the ledger
-  // printed OVER the footer ("Cracked Corn 290 lbs · $92.80"
+  // printed OVER the footer ("Feed 7 290 lbs · $92.80"
   // colliding with "12 to pull · oldest waiting 40 min · 9 done").
   // A fixed entry count cannot be right: a 3-feed done entry is two
   // lines taller than a 1-feed one. So the budget counts lines —
@@ -224,7 +224,7 @@ export default function TvBoard() {
   // Feed lines, quantity first (KDS rule), one feed per line (Pass 14,
   // §29): joining them with "·" into one wrapping string split a
   // quantity from its feed name mid-phrase ("145 lbs" ended line 1,
-  // "Barley" started line 2 on the Customer 16 ticket). Every other
+  // a feed name started line 2 on a multi-feed ticket). Every other
   // screen lists feeds one per line (§26); the TV does now too.
   // Per-feed only (Westin 00:21 MST, §26): pounds across feeds are
   // never added up — no "Total 400 lbs" suffix. Each feed is priced

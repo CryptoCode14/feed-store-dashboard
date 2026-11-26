@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { newlyMissed, isMissed, boardStatus, perFeedAmounts, aggregateByFeed, orderCost, displayLines, INITIAL_ORDERS, type Order } from "./data";
+import { newlyMissed, isMissed, boardStatus, perFeedAmounts, aggregateByFeed, orderCost, displayLines, type Order } from "./data";
+import { TEST_ORDERS as INITIAL_ORDERS } from "../tests/fixtures";
 
 // Claim model killed (Westin 2026-11-25 00:19 MST, DESIGN.md §25):
 // isClaimed / isClaimStale / CLAIM_STALE_MIN no longer exist. The
@@ -139,13 +140,13 @@ describe("Captured lines replace ordered lines on display (Pass 51, §66)", () =
   });
 });
 
-describe("Captured amounts never re-derive from the placeholder list (Pass 54, §69)", () => {
+describe("Captured amounts never re-derive from the feed list (Pass 54, §69)", () => {
   // displayLines / perFeedAmounts / orderCost / aggregateByFeed take
   // no price input at all: they read the line's own pricePerLb. A
   // captured order's display amount is therefore invariant under a
   // stored-price edit by construction — but only if nothing in the
   // chain consults the list. This test pins the chain: a captured
-  // price that DIFFERS from the placeholder list (Corn captured at
+  // price that DIFFERS from the fixture list (Corn captured at
   // $0.50 while the list says $0.32) must price at the captured
   // $0.50 on every surface that reads through these functions.
   it("perFeedAmounts, orderCost, and the ledger read the captured line's own price", () => {

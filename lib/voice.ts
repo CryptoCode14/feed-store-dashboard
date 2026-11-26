@@ -14,13 +14,21 @@
 //  - delivery: "delivery" / "it's a delivery" / "deliver it" / "for delivery"
 //  - quantity: "<n> pounds" / "<n> lb" / "<n> lbs"
 //  - number words: sixteen, sixty, etc. (ambiguous pairs flagged, never guessed)
-//  - feed name: "cracked corn" / "barley" / "layer pellets" / "sweet feed" /
-//    "alfalfa pellets" (Pass 90, §104 — the placeholder names themselves)
-//  - feed shorthand: "corn" / "cracked" / "layer" / "sweet" / "alfalfa"
-//    (Pass 91, §105 — single words that map to exactly ONE feed; see the
-//    ambiguity table in §105. "pellets" and "feed" do NOT resolve.)
+//  - feed name: the names on the store's Settings feed list, passed in
+//    (Pass 90, §104 — the names resolve from the LIVE list, so the
+//    parser knows exactly the feeds the store sells, and no other)
+//  - feed shorthand: a single word from a feed's name that maps to
+//    exactly ONE feed on the list (Pass 91, §105 — derived from the
+//    list, not a fixed table. "pellets" and "feed" do NOT resolve.)
+//
+// The feed list is a parameter, not a built-in: the live app has no
+// feed list until the store fills it in Settings, so with an empty
+// list only numeric feeds ("feed 7") resolve and names ask
+// "Which feed?". Tests pass the fixture list (tests/fixtures.ts).
+// The Telegram bot (telegram/parser.py) mirrors these rules with its
+// own feed table — see the note in DESIGN.md §111.
 
-import { PLACEHOLDER_FEEDS } from "./data.ts";
+import type { FeedItem } from "./data.ts";
 
 export interface ParsedOrder {
   customerNumber?: number;
@@ -49,28 +57,52 @@ const NUMBER_WORDS: Record<string, number> = {
   ninety: 90, hundred: 100,
 };
 
-// "pellets" names exactly two placeholder feeds (Pass 92, §106): 9 Layer
-// Pellets and 11 Alfalfa Pellets. It never resolves on its own — the
-// parser carries the candidate list so the front can ask with two tap
-// choices. The list is explicit, not derived, like FEED_SHORTHANDS
-// (§105.1). The question uses a colon, not an em dash: customer-facing
-// copy carries zero em dashes (Westin's rule).
-export const PELLETS_CANDIDATES: number[] = [9, 11];
-export const PELLETS_QUESTION = "Which pellets: Layer or Alfalfa?";
+// Feed vocabulary, derived from the store's list — never a fixed
+// table. Full names resolve as-is; a single word from a feed's name
+// is a shorthand ONLY when it maps to exactly one feed on the list
+// (Pass 91, §105). "feed" never resolves: it is the numeric keyword
+// ("feed 7"). "pellets" resolves only when one feed on the list
+// carries the word; with two or more it is the ambiguity below, not
+// a shorthand. With an empty list there is no vocabulary at all.
+export function feedVocabulary(feeds: FeedItem[]): Array<{ phrase: string; feedNumber: number }> {
+  const names = feeds.map((f) => ({ phrase: f.feedName.toLowerCase(), feedNumber: f.feedNumber }));
+  const wordsByFeed = feeds.map((f) => ({
+    feedNumber: f.feedNumber,
+    words: f.feedName.toLowerCase().split(/\s+/),
+  }));
+  const shorthands: Array<{ phrase: string; feedNumber: number }> = [];
+  for (const { feedNumber, words } of wordsByFeed) {
+    for (const word of new Set(words)) {
+      if (word === "feed") continue;
+      const elsewhere = wordsByFeed.some((o) => o.feedNumber !== feedNumber && o.words.includes(word));
+      if (!elsewhere) shorthands.push({ phrase: word, feedNumber });
+    }
+  }
+  // Longest-first: a full name ("cracked corn") must win over its
+  // shorthand ("corn") when both match.
+  return [...names, ...shorthands].sort((a, b) => b.phrase.length - a.phrase.length);
+}
 
-// Single-word feed shorthands (Pass 91, §105). A shorthand resolves ONLY
-// when it maps to exactly one feed among the placeholders — see the
-// ambiguity table in §105. "barley" needs no entry: it IS the full name
-// of feed 8 and already resolves. "pellets" (Layer Pellets + Alfalfa
-// Pellets) and "feed" (every feed, and the numeric "feed 7" keyword) must
-// NOT resolve, so they stay out of this list on purpose.
-const FEED_SHORTHANDS: Array<{ word: string; feedNumber: number }> = [
-  { word: "corn", feedNumber: 7 },
-  { word: "cracked", feedNumber: 7 },
-  { word: "layer", feedNumber: 9 },
-  { word: "sweet", feedNumber: 10 },
-  { word: "alfalfa", feedNumber: 11 },
-];
+// "pellets" names every feed on the list whose name carries the word
+// (Pass 92, §106). It resolves to none of them on its own — the
+// parser carries the candidate list so the front can ask with tap
+// choices. Fewer than two pellet feeds means no ambiguity: one
+// resolves through the vocabulary above, zero means the word names
+// nothing on the list. The question uses a colon, not an em dash:
+// customer-facing copy carries zero em dashes (Westin's rule).
+export function pelletsCandidates(feeds: FeedItem[]): number[] {
+  return feeds
+    .filter((f) => /\bpellets\b/.test(f.feedName.toLowerCase()))
+    .map((f) => f.feedNumber);
+}
+
+export function pelletsQuestion(feeds: FeedItem[]): string | null {
+  const candidates = pelletsCandidates(feeds);
+  if (candidates.length < 2) return null;
+  const short = (n: number) =>
+    (feeds.find((f) => f.feedNumber === n)?.feedName ?? `Feed ${n}`).replace(/\s+pellets$/i, "");
+  return `Which pellets: ${candidates.map(short).join(" or ")}?`;
+}
 
 // Pairs Whisper / speech commonly confuses. Never guess silently.
 const AMBIGUOUS_PAIRS: [string, string][] = [
@@ -99,7 +131,11 @@ function wordsToNumber(text: string): number | undefined {
   return seen ? total : undefined;
 }
 
-export function parseVoiceText(raw: string): ParsedOrder {
+/** Parse one typed or transcribed order sentence.
+ *  `feeds` is the store's Settings feed list: feed names and
+ *  shorthands resolve from it, and only from it. Defaults to empty
+ *  (no list yet): numeric feeds still parse, names do not resolve. */
+export function parseVoiceText(raw: string, feeds: FeedItem[] = []): ParsedOrder {
   // Normalise before matching: hyphens become spaces ("sixty-seven") and
   // runs of whitespace collapse, so a transcript's double space or
   // hyphen never breaks the compound branch below.
@@ -169,10 +205,7 @@ export function parseVoiceText(raw: string): ParsedOrder {
   // the number regex, so "feed sixteen cracked corn" cannot flag a feed
   // the name already settled.
   let nameMatched = false;
-  const feedNames = [
-    ...PLACEHOLDER_FEEDS.map((f) => ({ phrase: f.feedName, feedNumber: f.feedNumber })),
-    ...FEED_SHORTHANDS.map((s) => ({ phrase: s.word, feedNumber: s.feedNumber })),
-  ].sort((a, b) => b.phrase.length - a.phrase.length);
+  const feedNames = feedVocabulary(feeds);
   for (const candidate of feedNames) {
     const escaped = candidate.phrase
       .toLowerCase()
@@ -188,15 +221,17 @@ export function parseVoiceText(raw: string): ParsedOrder {
   const feedWord = nameMatched ? undefined : feed?.[1];
   if (feed && !nameMatched) out.feedNumber = wordsToNumber(feed[1]);
 
-  // "pellets" names exactly two feeds (Pass 92, §106) and resolves to
-  // neither — instead the parser carries the candidate list. Only when
-  // no feed resolved at all: a stated number ("feed 8 pellets") or a
-  // name ("layer pellets") already settles the feed, so neither raises
-  // candidates. Candidates ride along even when the customer is
-  // missing, so the front can surface the question once the customer
-  // is answered instead of dropping the word.
+  // "pellets" names two or more feeds on the list (Pass 92, §106)
+  // and resolves to neither — instead the parser carries the
+  // candidate list. Only when no feed resolved at all: a stated
+  // number ("feed 8 pellets") or a name ("layer pellets") already
+  // settles the feed, so neither raises candidates. Candidates ride
+  // along even when the customer is missing, so the front can
+  // surface the question once the customer is answered instead of
+  // dropping the word.
   const pelletsWord = /\bpellets\b/.test(text) && out.feedNumber === undefined;
-  if (pelletsWord) out.feedCandidates = [...PELLETS_CANDIDATES];
+  const pelletList = pelletsCandidates(feeds);
+  if (pelletsWord && pelletList.length >= 2) out.feedCandidates = [...pelletList];
 
   // quantity: "400 pounds" / "400 lb"
   const qty = text.match(/(\d+)\s*(?:pounds?|lbs?)\b/);
@@ -246,7 +281,9 @@ export function parseVoiceText(raw: string): ParsedOrder {
   // weight?", the capture variant asked "Which feed?", and a tare
   // variant asked nothing at all and would have approved with no feed.
   // A missing customer still asks first — the candidates ride along.
-  else if (out.feedNumber === undefined && pelletsWord) out.question = PELLETS_QUESTION;
+  // With no pellet ambiguity on the list the generic question stands.
+  else if (out.feedNumber === undefined && pelletsWord)
+    out.question = pelletsQuestion(feeds) ?? "Which feed?";
   else if (out.feedNumber === undefined) out.question = "Which feed?";
   else if (out.action === undefined) out.question = "Tare or full weight?";
 
