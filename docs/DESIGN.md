@@ -4702,6 +4702,8 @@ Stamp 202611260134, real build `UIGRaB-Vtqj5YREN6A6r9`, :4173. All 7 shots read:
 
 ### 109.8 Push record
 
+- PUSHED TO MAIN: save point at this pass. dashboard-v2 `91f55d9` ("Pass 95: pellets inline keyboard — tap Layer/Alfalfa buttons route through _pellets_choice; stale taps ignored; §109"), merged to main as `264fe0f` ("Merge dashboard-v2 into main (save point, Pass 95)"), pushed 2026-11-26 ~01:45 UTC via gh HTTPS as CryptoCode14. Verified on origin: main `264fe0f`, dashboard-v2 is this record commit. Work continues on dashboard-v2; push again at the next green checkpoint. The :4173 server is the plain `python3 -m http.server 4173 -d out` (npm → sh 50881 → python 50882), still alive at pass end, serving the rebuilt `out/` (real build `UIGRaB-Vtqj5YREN6A6r9`).
+
 ### 109.9 Observations + what's next
 
 - **Pellets parity is now complete on both paths.** Text (Pass 94) and tap (this pass) share the same helper and the same flow; the front's tap buttons send the same words the bot's buttons now send. Until Westin picks a BotFather token, there is still no live Telegram to tap against — the transcript and tests are the verification, and that limit is unchanged.
