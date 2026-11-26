@@ -4940,7 +4940,7 @@ Reads the persisted sale records, not the notifications. Strip: Sales today coun
 
 ### 112.8 Push record
 
-TBD — filled after a green checkpoint push.
+§112 save-point push 2026-11-26 UTC: `dashboard-v2` 3c36db9 merged into `main` as ddb2af0, both pushed to `CryptoCode14/feed-store-dashboard` and verified with `git ls-remote`. Live Vercel + Supabase approved by Westin 2026-11-25 22:41 MST but NOT created: no accounts connected yet; the next step runs once Vercel is connected and the Supabase project is created via the browser dashboard (steps in README).
 
 ### 112.9 Open items + what was NOT done
 
