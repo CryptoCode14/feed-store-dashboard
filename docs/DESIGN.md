@@ -4418,3 +4418,5 @@ Read by eye: the before shots show the maroon user bubble with the complete sent
 - No other visible improvement was found in the fresh-eyes sweep that this pass could fix clearly better — the sweep confirmed the rest of the app is unchanged and clean, so the pellets tap-choice stands alone as the pass's visible work, per Westin's course correction.
 
 ### 106.7 Push record
+
+- PUSHED TO MAIN: save point at this pass. dashboard-v2 `6a46c43` ("Pass 92: 'Which pellets?' is a tap-choice (Layer or Alfalfa; candidates 9/11 in both parsers + front choice buttons; tap/type complete the same way); §106"), merged to main as `a4d2e51` ("Merge dashboard-v2 into main (save point, Pass 92)"), pushed 2026-11-26 ~00:58 UTC via gh HTTPS as CryptoCode14. Verified on origin: main `a4d2e51`, dashboard-v2 is this record commit. Work continues on dashboard-v2; push again at the next green checkpoint. The :4173 server is the plain `python3 -m http.server 4173 -d out` (npm 20260 → sh 20273 → python 20274), still alive at pass end, serving the rebuilt `out/` (real build `62oaP0B4wgUtWg-hLuCG-`).
