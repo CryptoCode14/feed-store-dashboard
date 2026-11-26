@@ -188,11 +188,16 @@ test("Front nav at 390px: every tab label on one line, no overflow (Pass 71, §8
   const nav = await page.evaluate(() => {
     const navEl = document.querySelector('nav[aria-label="Front counter sections"]')!;
     const lines = [...navEl.querySelectorAll("button")].map((b) => {
-      const textNode = [...b.childNodes].find((n) => n.nodeType === 3 && n.textContent!.trim());
+      // §113: the label is a span now, not a bare text node — it sits
+      // above the sliding pill (position:relative, z-index 1), and the
+      // pill span itself is aria-hidden and empty. Measure the label
+      // span's rects; the count-pill badge (a number, not the label)
+      // is excluded by class.
+      const labelSpan = [...b.querySelectorAll("span")].find((s) => s.textContent!.trim() && !s.classList.contains("count-pill"));
       let count = 0;
-      if (textNode) {
+      if (labelSpan) {
         const range = document.createRange();
-        range.selectNodeContents(textNode);
+        range.selectNodeContents(labelSpan);
         count = range.getClientRects().length;
       }
       // scrollWidth catches the Pass 71 first attempt: nowrap landed

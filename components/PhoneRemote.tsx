@@ -1,7 +1,10 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { AnimatePresence, motion } from 'motion/react'
 import { useStore } from '../lib/store'
+import { cardEnter, fadeSlide } from '../lib/motion'
+import { TabPill } from './SlidingPill'
 import {
   Order,
   orderCost,
@@ -55,6 +58,9 @@ export default function PhoneRemote() {
   // Plain scroll-to-top on every switch was rejected: it throws away the
   // clerk's place in Orders when they flip back (GLM 5.3).
   const scrollPos = useRef<{ orders: number; past: number }>({ orders: 0, past: 0 });
+  // §113: the sliding tab pill is positioned from the active button's
+  // measured box relative to the bone pill container (SlidingPill.tsx).
+  const phoneNavRef = useRef<HTMLDivElement>(null);
   const switchTab = (next: "orders" | "past") => {
     scrollPos.current[tab] = window.scrollY;
     setTab(next);
@@ -161,7 +167,11 @@ export default function PhoneRemote() {
         </section>
 
         {/* Orders — Orders tab only; Past tab is the done record. */}
-        {tab === "orders" && (<>
+        {/* §113: the tab content crossfades (220ms) while the pill below
+            slides — one motion, two parts of it. The lists inside keep
+            their own enter/exit (below), so a switch never replays
+            every card. */}
+        {tab === "orders" && (<motion.div {...fadeSlide}>
         <section className="mt-5">
           <h2 className="text-lg font-bold text-ink mb-2">Orders</h2>
           {waiting.length === 0 ? (
@@ -169,8 +179,9 @@ export default function PhoneRemote() {
               No orders.
             </div>
           ) : (
-            waiting.map(order => (
-              <article key={order.id} className="phone-ticket mb-2">
+            <AnimatePresence initial={false}>
+            {waiting.map(order => (
+              <motion.article key={order.id} {...cardEnter} className="phone-ticket mb-2">
                 <div className="flex justify-between items-start mb-2">
                   <div>
                     <span className="text-[18px] font-bold text-ink">{orderDisplayName(order)}</span>
@@ -251,8 +262,9 @@ export default function PhoneRemote() {
                     </button>
                   </div>
                 )}
-              </article>
-            ))
+              </motion.article>
+            ))}
+            </AnimatePresence>
           )}
         </section>
 
@@ -264,8 +276,9 @@ export default function PhoneRemote() {
               No orders ready.
             </div>
           ) : (
-            ready.map(order => (
-              <article key={order.id} className="phone-ticket mb-2">
+            <AnimatePresence initial={false}>
+            {ready.map(order => (
+              <motion.article key={order.id} {...cardEnter} className="phone-ticket mb-2">
                 <div className="flex justify-between items-start mb-2">
                   <span className="text-[18px] font-bold text-ink">{orderDisplayName(order)}</span>
                   <PackageCheck className="w-4 h-4 text-success" />
@@ -319,16 +332,18 @@ export default function PhoneRemote() {
                 >
                   Mark done
                 </button>
-              </article>
-            ))
+              </motion.article>
+            ))}
+            </AnimatePresence>
           )}
         </section>
-        </>)}
+        </motion.div>)}
 
         {/* Past orders — the full record (Westin 23:20 MST: phone DEFINITELY
             shows past orders). Name + feed + total + amount + done time +
             Bring back, most recent first. */}
         {tab === "past" && (
+        <motion.div {...fadeSlide}>
         <section className="mt-5">
           <h2 className="text-lg font-bold text-ink mb-2">Past orders</h2>
           {done.length === 0 ? (
@@ -369,8 +384,9 @@ export default function PhoneRemote() {
               ))}
             </div>
           </div>
+          <AnimatePresence initial={false}>
           {done.map(order => (
-              <article key={order.id} className="phone-ticket mb-2">
+              <motion.article key={order.id} {...cardEnter} className="phone-ticket mb-2">
                 <div className="flex items-center gap-2 mb-1">
                   <CheckCircle2 className="w-4 h-4 text-success" />
                   <span className="text-[18px] font-bold text-ink">{orderDisplayName(order)}</span>
@@ -402,12 +418,13 @@ export default function PhoneRemote() {
                 >
                   Bring back
                 </button>
-              </article>
+              </motion.article>
             ))}
+          </AnimatePresence>
           </>
           )}
         </section>
-        )}
+        </motion.div>)}
 
         {/* Bottom note: static, never a sticky bar — a sticky bar covered
             the last card while scrolling. Safe-area padding stays. */}
@@ -433,34 +450,43 @@ export default function PhoneRemote() {
         aria-label="Phone sections"
       >
         <div className="max-w-[430px] mx-auto px-4 py-3">
-          <div className="flex gap-2" style={{ background: "var(--color-bone)", borderRadius: 999, padding: 4 }}>
+          <div ref={phoneNavRef} className="flex gap-2" style={{ position: "relative", background: "var(--color-bone)", borderRadius: 999, padding: 4 }}>
+            {/* §113: one pill for the bottom nav, positioned from the
+                active button's measured box (see SlidingPill.tsx). */}
+            <TabPill containerRef={phoneNavRef} activeKey={tab} />
             <button
+              data-pill-key="orders"
               onClick={() => switchTab("orders")}
               aria-current={tab === "orders" ? "page" : undefined}
               className="flex-1 font-label font-bold"
               style={{
+                position: "relative",
                 height: 52,
                 borderRadius: 999,
                 fontSize: 16,
-                background: tab === "orders" ? "var(--color-maroon)" : "transparent",
+                background: "transparent",
                 color: tab === "orders" ? "var(--color-white)" : "var(--color-ink-soft)",
+                transition: "color 200ms ease-out",
               }}
             >
-              Orders{waiting.length + ready.length > 0 ? ` (${waiting.length + ready.length})` : ""}
+              <span style={{ position: "relative", zIndex: 1 }}>Orders{waiting.length + ready.length > 0 ? ` (${waiting.length + ready.length})` : ""}</span>
             </button>
             <button
+              data-pill-key="past"
               onClick={() => switchTab("past")}
               aria-current={tab === "past" ? "page" : undefined}
               className="flex-1 font-label font-bold"
               style={{
+                position: "relative",
                 height: 52,
                 borderRadius: 999,
                 fontSize: 16,
-                background: tab === "past" ? "var(--color-maroon)" : "transparent",
+                background: "transparent",
                 color: tab === "past" ? "var(--color-white)" : "var(--color-ink-soft)",
+                transition: "color 200ms ease-out",
               }}
             >
-              Past orders{done.length > 0 ? ` (${done.length})` : ""}
+              <span style={{ position: "relative", zIndex: 1 }}>Past orders{done.length > 0 ? ` (${done.length})` : ""}</span>
             </button>
           </div>
         </div>

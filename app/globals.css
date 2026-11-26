@@ -114,32 +114,20 @@ body {
   }
 }
 
-/* Pass 24 (§39): this MUST be .ticket-enter.new-flash, not .new-flash.
-   Both classes set the `animation` shorthand, and a plain .new-flash
-   (0-1-0) loses the cascade to .ticket-enter (0-1-0, later in this file)
-   — the class landed on the ticket but the pulse never ran, so a new
-   order never flashed at all. The probe proved it: getAnimations()
-   listed only the finished ticketEnter, no flashPulse, box-shadow none.
-   The combined selector (0-2-0) wins regardless of file order. */
-.ticket-enter.new-flash {
+/* --- new-order flash (TV) --- */
+
+/* Pass 24 (§39) history: the flash used to need the combined
+   selector .ticket-enter.new-flash, because .ticket-enter also set
+   the `animation` shorthand and won the cascade, so the pulse never
+   ran. §113 deletes .ticket-enter entirely — Motion owns the ticket
+   entrance now, and a filling CSS keyframe would have kept
+   overriding Motion's inline transform forever, freezing every
+   layout and exit animation. .new-flash alone sets `animation`, the
+   flash animates box-shadow only (no conflict with Motion's
+   transform/opacity), and e2e/edge.spec.ts still proves the pulse
+   itself runs in a real browser. */
+.new-flash {
   animation: flashPulse 400ms ease-out 2;
-}
-
-/* --- TV card enter (staggered on mount only; re-renders do not replay it) --- */
-
-@keyframes ticketEnter {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.ticket-enter {
-  animation: ticketEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 /* --- weigh banner arrival: 3s gold edge pulse, then solid (DESIGN.md §2) ---
@@ -466,6 +454,7 @@ body {
 }
 
 .seg-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -478,6 +467,17 @@ body {
   font-size: 17px;
   padding: 12px 20px;
   cursor: pointer;
+  /* §113: the label fades to white over the same beat the sliding
+     pill travels, so it is never white-on-paper mid-slide. */
+  transition: color 200ms ease-out;
+}
+
+/* §113: the sliding TabPill is absolutely positioned inside the
+   button (zIndex 0, inline style wins over this rule); the button's
+   own content — label, icon, badge — sits above it. */
+.seg-btn > span {
+  position: relative;
+  z-index: 1;
 }
 
 .seg-btn:not(.active):hover {
@@ -485,7 +485,11 @@ body {
 }
 
 .seg-btn.active {
-  background: var(--color-maroon);
+  /* §113: the maroon is the sliding TabPill now, not this background —
+     a static background here would leave a second maroon pill behind
+     while the real one travels. The text stays white; it sits on the
+     pill. */
+  background: transparent;
   color: var(--color-white);
 }
 

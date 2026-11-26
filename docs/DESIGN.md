@@ -38,6 +38,8 @@ One scale, three durations only, one easing. No parallel animations on the same 
 
 Tailwind v4: define these as `@theme` vars in `app/globals.css`, not in a `tailwind.config.js` (v4 has no config file). `prefers-reduced-motion: reduce` collapses all durations to 0ms, the flash becomes a static ring, the chime is unchanged. Never animate the weight readout (numbers change, the box does not move) or anything during a capture.
 
+> §113 (2026-11-26): Motion (`motion` package) now owns all choreography — the tokens above are mirrored in `lib/motion.ts` (durations 150/220/250/350ms, `EASE_BRAND` cubic-bezier(0.22,1,0.36,1)); CSS keyframes remain only for the flash (box-shadow), weigh pulse, listen ring, and toast. One deliberate exception to "never animate the weight readout": a weigh-in's per-feed numerals and the ring-up total pop once (scale 1.18/1.12 to 1, 200ms) on live arrival, never while numbers change — see §113.5.
+
 ## 2. Weigh notification — the pattern (normative)
 
 > Pass 43 audit (2026-11-25): three bullets below are stale — no "total net" on the banner, no total-lbs hero in the totals panel, the chime is synthesized WebAudio with no audio asset. See §58.5.
@@ -4949,3 +4951,81 @@ Reads the persisted sale records, not the notifications. Strip: Sales today coun
 - **Telegram bot still carries the placeholder vocabulary** (§111.2) — needs the real list wired when it exists.
 - **Weigh-in history sync is schema-only:** `weigh_ins` / `weigh_in_lines` exist in 002, but the app does not enqueue weigh events yet (sales + customers + feeds only). The Pi sync layer should write captures there when it lands.
 - Standing nits from Pass 96 §110.6 untouched.
+
+## 113. Animations across the whole app (2026-11-26, new job, not a pass)
+
+Westin 2026-11-26 10:25 MST: add animations everywhere they make the app feel expensive and polished, loop until it looks like a $10,000 app. Scope is this section only; the loop stopped at the green checkpoint below. No Vercel deploy, no Supabase project, no real feed names/prices invented (all screenshot/test data is the existing invented fixture set).
+
+### 113.1 Library choice — Motion, not GSAP or React Spring
+
+Researched 2026-11-26 (web search; sources: shipgarden.com, codecudos.com, mehd.ir, exodeui.com, nexus-ui.com). Compared on App Router / SSR fit, bundle size, layout animation, polish, React 19 compatibility, testability:
+
+- **Motion (`motion` package v14.14.0, imported from `motion/react`) — CHOSEN.** The declarative default for component/layout animation. Ships `use client` directives and a client entry point for the App Router, MIT licensed, React 19 peer (`^18.0.0 || ^19.0.0`), `layoutId` shared-element pill and `AnimatePresence` for enter/exit. Cost: ~50 kB First Load JS (155 kB at §112 to 205 kB after install), accepted for a local-first kiosk app; LazyMotion is a noted future optimization, not done.
+- **GSAP — rejected.** Imperative/timeline/scroll-oriented and framework-agnostic, no RSC awareness; the wrong shape for tab pills and enter/exit choreography.
+- **React Spring — rejected.** Physics hooks only, no native shared-layout mechanism; the pill would have been hand-measured from the start.
+
+Installed with `npm install motion` (`package.json`, `package-lock.json`; 4 packages added). Apinex GLM 5.3 (`free/glm-5.3`, one short prompt, ~43s) generated the three shared files; all wiring and edits were done by hand.
+
+### 113.2 The motion system — one easing family, one duration family
+
+`lib/motion.ts`: durations fast 0.15s, enter 0.22s, base 0.25s, slow 0.35s (mirroring CSS tokens `--duration-fast 150ms`, `--duration-base 300ms`, `--duration-slow 400ms` and §1 `--motion-tap 150ms`, `--motion-enter 220ms`, `--motion-flash 300ms`); `EASE_BRAND = [0.22, 1, 0.36, 1]`; `pillSpring = { type: "spring", stiffness: 550, damping: 40, mass: 1 }` (measured travel: a ~290px tab gap closes in ~160ms, gap 290 to 7.6px); `fadeSlide` (opacity 0 to 1, y 6 to 0, 0.22s); `cardEnter` (opacity 0 to 1, y 10 to 0, exit opacity 0 scale 0.97, 0.2s); `bannerEnter` (opacity 0 to 1, y -16 to 0, scale 0.98 to 1, exit y -8, 0.3s). `components/MotionProvider.tsx` wraps the app in `MotionConfig reducedMotion="user"` (follows device prefers-reduced-motion); the CSS media query in `globals.css` covers hand-rolled keyframes the same way. All motion is 150-350ms, never sluggish, never gimmicky.
+
+### 113.3 The sliding tab pill — rewritten once, for a real defect
+
+One pill per tab set, all three sets: front nav `front-tab-pill` (`components/FrontApp.tsx`, `Orders / Scheduled / Weigh-ins / Settings`), phone bottom nav `phone-tab-pill` (`components/PhoneRemote.tsx`, `Orders / Past orders`), settings role switcher `settings-role-pill` (`components/SettingsPanel.tsx`, `Front tablet / TV board / Phone remote`).
+
+**First version (layoutId) — built, then replaced.** `components/SlidingPill.tsx` first rendered a `motion.span` with `layoutId` inside the active button. It travelled beautifully between tabs. But Motion's projection system also animates a layoutId element to a new position whenever the page layout shifts for ANY reason. Proved by probe (§113): when a weigh-in banner lands above the front nav, the nav jumps down ~220px and the pill carries a -193px Y correction transform, lagging ~30px behind its own label for ~400ms while the label jumps instantly — a floating pill, caught by eye in `shots/front-weigh-mid-202611261756.png`. `layout={false}` does NOT stop the correction for layoutId elements (proved the same way: the lag survived it). The travel still worked with `layout={false}` (pill visibly between tabs at 60ms), but the banner-arrival lag did not go away, so the mechanism had to go.
+
+**Shipped version (measured box).** `components/SlidingPill.tsx` now renders ONE `motion.span` as the first child of the tab container (not inside a button) and positions it from the active button's measured box (`getBoundingClientRect` relative to the container), animating `x / y / width / height` through `pillSpring`. Each button carries `data-pill-key={key}`; the pill carries `data-active-key={activeKey}`. Because the pill is positioned relative to its container, it moves WITH the container on any layout shift (no projection, no lag) and still genuinely travels on tab switches, because only its x/y/width/height animate. Re-measured after every commit (no-deps effect, setState is a no-op when the box is unchanged), on container resize (ResizeObserver, guarded for jsdom which has none), on window resize, and on font load. `initial={false}` so it appears at the active button on first mount and never slides in from (0, 0). The pill is `pointerEvents: none`, first child so buttons paint above it; label/icon/badge sit above it still (`.seg-btn > span`, inline spans on the phone nav). The container needs `position: relative` (front nav is sticky, so already positioned; added to the phone bone container and the settings role row).
+
+`app/globals.css`: `.seg-btn` is now `position: relative` with `transition: color 200ms ease-out` (the label fades to white over the same beat the pill travels, so it is never white-on-paper mid-slide); `.seg-btn > span { position: relative; z-index: 1 }`; `.seg-btn.active` background changed from maroon to transparent (the pill provides the maroon; a static background would leave a second pill behind mid-slide), color stays white.
+
+### 113.4 Every animation spot
+
+- **Front section swaps** (`FrontApp.tsx`): each of the 4 sections wrapped in `motion.div {...fadeSlide}` (220ms fade-and-rise on mount, no exit/wait).
+- **Weigh-in banner arrival** (`FrontApp.tsx`): the banner is a `motion.div` with `bannerEnter`. The entrance plays ONLY for live arrivals — gated on `prevNotificationIdsRef` (restored banners and tab-switch remounts get `initial={false}`) plus a `hydratedOnce` state set in the same effect run that seeds the ref with restored ids, so the hydration render never animates restored banners.
+- **Banner stack is enter-only, NO AnimatePresence (deliberate).** motion-dom captures the real `requestAnimationFrame` at import time; vitest fake timers replace it after, so no Motion frame ever runs under test and an AnimatePresence exit would linger in the DOM forever — proved by the Pass 33 test (3 banners with 2 in the window, all stuck at opacity 0, even after `vi.advanceTimersByTime(1000)` and even with `MotionConfig reducedMotion="always"`). Dismiss unmounts instantly, as before §113. Comment in code explains this.
+- **Weigh-ins tab** (`FrontApp.tsx`): weighed event cards in `<AnimatePresence initial={false}>` with `{...cardEnter}` (a weigh-in landing while the tab is open animates in at top; opening the tab never replays the list). Strip "To ring up" total and Sales "Total rung up today" pop on value change (keyed motion.span, scale 1.12 to 1).
+- **TV** (`components/TvBoard.tsx`): tickets are `motion.article` with `layout`, mount stagger (220ms, delay `min(qi, 5) * 0.06`, the §1 spec), exit (opacity 0, scale 0.97, 0.15s), wrapped in `<AnimatePresence mode="popLayout">`; Done-column entries in `<AnimatePresence initial={false}>` with `{...cardEnter}`. Density lock untouched (4 columns, fixed 250px rows).
+- **Phone** (`PhoneRemote.tsx`): tab content wrapped in `motion.div {...fadeSlide}` per tab; waiting/ready/past lists in `<AnimatePresence initial={false}>` with `motion.article {...cardEnter}` (mark-done exits animate).
+- **Settings feed rows** (`SettingsPanel.tsx`): `<AnimatePresence initial={false}>` around feed rows, `motion.tr` opacity-only enter/exit (transform on table rows breaks border-collapse rendering).
+- **Unread-count badge** (front nav): the Weigh-ins badge is a keyed `motion.span` that pops (scale 1.35 to 1) when the count changes.
+
+### 113.5 The numeral-pop exception to §1
+
+§1 says "Never animate the weight readout". §113 adds one deliberate narrow exception: on a LIVE weigh-in arrival only, the banner's per-feed 40px numerals and the 48px ring-up total pop once (keyed remount when the id enters `liveWeighIds`, scale 1.18 to 1, 0.2s). It fires once at arrival, never while numbers change — the numbers themselves are never animated, only the arrival is marked. Restored banners never pop.
+
+### 113.6 What was deleted and why
+
+- **`.ticket-enter` CSS keyframe + `@keyframes ticketEnter` deleted from `globals.css`.** Its fill mode ("both") permanently overrides Motion's inline transform, which would freeze every layout/exit animation. `.ticket-enter.new-flash` became plain `.new-flash` (flashPulse animates box-shadow only, no conflict). The Pass 24 cascade history is preserved in the comment above `.new-flash`. `e2e/edge.spec.ts` flash test updated to query `main article` instead of `.ticket-enter`.
+- **The layoutId pill** (see §113.3) — replaced, not deleted piecemeal; the file was rewritten in place.
+
+### 113.7 Test changes and two findings
+
+- New vitest tests: `components/FrontApp.test.tsx` §113 pill-travel test (pill handoff New order to Scheduled to Weigh-ins, plus the settings role-switcher leg) and `components/PhoneRemote.test.tsx` §113 pill test (Orders to Past orders). Both assert the handoff via the pill's `data-active-key` — jsdom has no layout engine (all rects are zero), so the tests assert wiring, not frames; the travel itself is proven by the Playwright mid-slide screenshots (§113.8).
+- **Finding 1 (pre-existing, NOT fixed, out of scope): sessionStorage test leak.** The settings leg failed in full-file runs but passed in isolation. Root cause: role resolution in `lib/store.tsx` reads `sessionStorage.getItem(TAB_ROLE_KEY)` (per-tab identity, Pass 39/§54), and the test file's beforeEach clears only localStorage — so a role switch to TV in an earlier test leaks into later tests (debug showed active role "TV board", localStorage payload had no settings). The test now asserts the pill follows whichever role button is `.active` instead of assuming "Front tablet". The leak itself was NOT fixed.
+- **Finding 2 (fixed in the spec): `e2e/pass71.spec.ts:184`** — the 390px nav test counted text-node client rects via `[...b.childNodes].find(n => n.nodeType === 3 && n.textContent.trim())`, but the label is now wrapped in a `<span>`, so there is no text node and the count was 0 (a test-harness artifact, not a real overflow). Fixed in the spec's measurement: it now measures the label span's rects (excluding the count-pill badge). The 390px 2x2 nav CSS and the label wrapping were NOT changed.
+- **Finding 3 (fixed in the spec): `e2e/edge.spec.ts:17` TV flash test** — flaky under full-suite parallel load: it probed `main article` right after "ORDERS TODAY" appeared, but the header renders before hydration mounts the tickets, so the probe read null. Fixed by waiting for `main article` attached before probing. It passed 3/3 alone before the fix, so this is a load race, not a product defect.
+
+### 113.8 Gates + screenshots
+
+- `npx tsc --noEmit`: exit 0.
+- Vitest: **256/256, 11 files** (baseline 254/254; +2 new pill-travel tests).
+- `node --test tests/voice-parser.test.ts`: **37/37**.
+- `.venv/bin/python -m unittest discover -s tests`: **139/139**.
+- `npm run build`: pass (routes `/`, `/_not-found`, `/privacy`; First Load 205 kB, was 155 kB at §112 — the Motion cost, §113.1).
+- Playwright: **89/89, 23 files** (baseline 89/89). Two failures were found and fixed during the run (pass71 span measurement, edge flash wait — see §113.7); the final run is clean.
+- Screenshots (stamp 202611261809 UTC, read by eye at real sizes, `shots/`): `front-pill-mid-202611261809.png` (pill visibly between New order and Scheduled at 40ms, Scheduled half white-on-maroon, New order half ink — genuine travel); `front-pill-settled-202611261809.png` (pill exactly on Scheduled, white text); `phone-pill-mid-202611261809.png` (pill mid-travel between Orders and Past orders at 40ms); `front-weigh-mid-202611261809.png` (banner landed, pill glued exactly on New order — the §113.3 fix, proved by eye against the 1756 shot where it floated ~30px above its label); `front-weigh-live-202611261809.png` (settled banner: per-feed lines, $133.45 ring-up, badge 1 on Weigh-ins); `tv-stagger-mid-202611261809.png` (4-ticket board: S. Patel READY TO GO, A. Garcia DELIVERY, Customer 16 ON THE SCALE, R. Thompson NEW; density lock intact); plus the standard empties `front-`, `phone-`, `tv-`, `front-weigh-`, `front-weighins-`, `front-settings-`, `front-settings-feeds-`, `phone-past-` (all unchanged from §112, no regressions). Shot timings: pill-mid shots are 40ms after the click, not 120ms — the spring covers the ~290px gap in ~160ms, so at 120ms the pill is ~95% there and reads as settled; at 40ms it is visibly between tabs (probe gap ~210px). The TV stagger shot uses a 4-order seed (`STAGGER_SEED` in `shot.mjs`, invented fixture names only) because the single-order weigh seed has nothing to stagger against; at 120ms the 60ms cascade is mostly settled, so the shot proves the 4-ticket board and states, not the cascade frames.
+- Probe scripts (`probe113*.mjs`, deleted after use): pill trajectory after a tab click (gap 290 to 7.6px over ~160ms) and the banner-arrival Y-correction measurement (transform -193px at arrival, settling over ~400ms) that proved the layoutId defect.
+
+### 113.9 Push record
+
+§113 save-point push 2026-11-26 UTC: `dashboard-v2` WORK-COMMIT merged into `main` as MAIN-COMMIT, both pushed to `CryptoCode14/feed-store-dashboard` and verified with `git ls-remote`. No Vercel deploy, no Supabase project (both still blocked on Westin's accounts, §112.9).
+
+### 113.10 Open items + what was NOT done
+
+- **Live Vercel + Supabase still not created** (§112.9) — same blockers, nothing changed.
+- **Real feed list still needed (Westin)** (§112.9).
+- **SessionStorage test leak** (§113.7 finding 1) — noted, not fixed.
+- **LazyMotion** (bundle trim from 205 kB) — noted as a future optimization, not done.
+- **No other scope.** Density lock, empty states, per-feed ring-up, no-claim model, ordered-then-weighed all untouched and green.

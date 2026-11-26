@@ -51,6 +51,24 @@ describe("PhoneRemote bottom nav (Westin 23:20 MST)", () => {
     expect(screen.queryByText("Past orders", { selector: "h2" })).toBeNull();
   });
 
+  it("§113: the active pill is one shared element that travels to the tapped tab", () => {
+    // Same handoff as the front nav (TabPill): one maroon span for
+    // the bottom nav, carrying data-active-key for the active tab.
+    // jsdom has no layout engine, so the test asserts the handoff,
+    // not the frames; the travel is proven by the Playwright
+    // mid-slide screenshots in shot.mjs.
+    render(
+      <StoreProvider>
+        <PhoneRemote />
+      </StoreProvider>
+    );
+    const nav = screen.getByLabelText("Phone sections");
+    const pillKey = () => nav.querySelector("span[data-active-key]")?.getAttribute("data-active-key");
+    expect(pillKey()).toBe("orders");
+    fireEvent.click(screen.getByRole("button", { name: /Past orders/ }));
+    expect(pillKey()).toBe("past");
+  });
+
   it("Past tab shows the full done record with feed, total, amount and Bring back", () => {
     render(
       <StoreProvider>

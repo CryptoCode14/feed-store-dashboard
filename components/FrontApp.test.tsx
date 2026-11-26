@@ -654,6 +654,42 @@ describe("Front tabs: bare pill row, no container box", () => {
     const active = screen.getByRole("button", { name: /New order/i });
     expect(active.className).toContain("active");
   });
+
+  it("§113: the active pill is one shared element that travels to the tapped tab", () => {
+    // The pill is one maroon span per tab set (TabPill), positioned
+    // from the active button's measured box and carrying
+    // data-active-key. jsdom has no layout engine (all rects are
+    // zero), so the test asserts the handoff — the pill's key follows
+    // the active tab — and the travel itself is proven by the
+    // Playwright mid-slide screenshots in shot.mjs. The frame loop is
+    // dead under fake timers, see the FrontApp banner-stack comment.
+    renderApp();
+    const nav = screen.getByRole("navigation", { name: /Front counter sections/i });
+    const pillKey = () => nav.querySelector("span[data-active-key]")?.getAttribute("data-active-key");
+    expect(pillKey()).toBe("orders");
+    fireEvent.click(screen.getByRole("button", { name: /Scheduled/ }));
+    expect(pillKey()).toBe("scheduled");
+    fireEvent.click(screen.getByRole("button", { name: /Weigh-ins/ }));
+    expect(pillKey()).toBe("weighins");
+    // The Settings role switcher is the third tab set: the pill sits
+    // on the device's current role. Which role that is depends on
+    // sessionStorage (per-tab identity, Pass 39/§54) — the file's
+    // beforeEach clears localStorage only, so a role switch in an
+    // earlier test leaks into this one and the active role here may be
+    // TV, not Front. Assert the pill follows the active role,
+    // whichever it is, instead of assuming one.
+    fireEvent.click(screen.getByRole("button", { name: /Settings/ }));
+    const roleBtns = Array.from(document.querySelectorAll(".seg-btn")).filter((b) =>
+      /TV board|Front tablet|Phone remote/.test(b.textContent || "")
+    );
+    expect(roleBtns).toHaveLength(3);
+    const activeRoleBtns = roleBtns.filter((b) => b.classList.contains("active"));
+    expect(activeRoleBtns).toHaveLength(1);
+    const roleRow = (activeRoleBtns[0] as HTMLElement).closest(".seg");
+    expect(roleRow?.querySelector("span[data-active-key]")?.getAttribute("data-active-key")).toBe(
+      (activeRoleBtns[0] as HTMLElement).getAttribute("data-pill-key")
+    );
+  });
 });
 
 describe("Front form fits an 820px viewport (Pass 10)", () => {

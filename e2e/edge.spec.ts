@@ -15,19 +15,30 @@ test("privacy page loads at its clean URL on the plain static server", async ({ 
 });
 
 test("TV new-order flash actually pulses (the class alone is not enough)", async ({ page }) => {
-  // Pass 24 (§39): .new-flash sets `animation`, but so does .ticket-enter —
-  // same specificity, later in globals.css — so the enter animation won the
-  // cascade and the flash never ran. The class landed on the ticket, the
-  // gold ring never appeared. The unit test only asserts the class; this
-  // test asserts the pulse itself, in a real browser. (The class is added
-  // here the way the arrival logic adds it; the arrival itself is covered
-  // by TvBoard.test.tsx — the TV page has no in-tab path that adds an
-  // order until the Pi sync open item lands.)
+  // Pass 24 (§39): .new-flash sets `animation`, but so did the old
+  // .ticket-enter keyframe — same specificity, later in globals.css —
+  // so the enter animation won the cascade and the flash never ran.
+  // The class landed on the ticket, the gold ring never appeared. The
+  // unit test only asserts the class; this test asserts the pulse
+  // itself, in a real browser. §113 deleted .ticket-enter (Motion owns
+  // the ticket entrance now), so the hook is the ticket article
+  // itself; the cascade lesson still stands — if another `animation`
+  // shorthand ever lands on the ticket, this test catches the flash
+  // losing to it. (The class is added here the way the arrival logic
+  // adds it; the arrival itself is covered by TvBoard.test.tsx — the
+  // TV page has no in-tab path that adds an order until the Pi sync
+  // open item lands.)
   await seedState(page, fixtureState());
   await page.goto("/?role=tv");
   await expect(page.getByText("ORDERS TODAY")).toBeVisible();
+  // §113: the header renders before hydration mounts the tickets, so
+  // wait for a ticket to exist before probing it — under full-suite
+  // parallel load the probe ran first and read null. Attached, not
+  // visible: the probe only needs the element, and the ticket's
+  // entrance starts at opacity 0 by design.
+  await page.locator("main article").first().waitFor({ state: "attached" });
   const hasPulse = await page.evaluate(() => {
-    const el = document.querySelector(".ticket-enter") as HTMLElement | null;
+    const el = document.querySelector("main article") as HTMLElement | null;
     if (!el) return false;
     el.classList.add("new-flash");
     return el.getAnimations().some((a) => (a as CSSAnimation).animationName === "flashPulse");
