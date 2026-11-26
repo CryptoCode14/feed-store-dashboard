@@ -4299,3 +4299,7 @@ The first full Playwright run failed 3 tests that have nothing to do with voice:
 - The §83.2 seed race (parallel load flushing defaults) is a different mechanism from the §104.6 midnight prune — both live in the same seeds, and both are now recorded. The midnight shift fixes the prune; the parallel race remains a watch item.
 - Standing nits, re-checked this pass and still open: white below the TV clear band ~231.5px (DO NOT TOUCH); Done-column empty bottom at 0 done (§29); settings role labels two-line (§86.3); front rail "waiting 22 min" under MISSED (§66.7); 5-line form boundary (§46); DONE column "2" count; phone header name. None of these is a defect this pass could fix clearly better.
 - The Pass 83 probe-run (c) transient (§97.2 point 2) is still an open watch item for the next sync re-drive; this pass ran no sync probe.
+
+### 104.10 Push record
+
+- PUSHED TO MAIN: save point at this pass. dashboard-v2 `f804294` ("Pass 90: typed plain order sentences land as orders (feed-name resolution + front order branch + ORDER label); midnight-safe e2e seeds; §104"), merged to main as `7ffedc8` ("Merge dashboard-v2 into main (save point, Pass 90)"), pushed 2026-11-26 ~00:24 UTC via gh HTTPS as CryptoCode14. Verified on origin: main `7ffedc8`, dashboard-v2 is this record commit. Work continues on dashboard-v2; push again at the next green checkpoint. The :4173 server is the plain `python3 -m http.server 4173 -d out` (npm 80372 → sh 80389 → python 80390), still alive at pass end, serving the rebuilt `out/` (real build `xcywe1FNK-Rxnw2rt_DCy`).
