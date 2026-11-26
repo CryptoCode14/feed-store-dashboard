@@ -4864,5 +4864,10 @@ Stamp 202611260413 (UTC), build id R5QtfXXtOFQcTI3XLyHcK, served from :4173. Emp
 - **Rename / remove feed not built.** A mistyped feed can only be fixed by editing its price, not its name, and cannot be removed. Noted for the next job.
 - **Telegram bot still carries the placeholder vocabulary** (§111.2) — needs the real list wired when it exists.
 - **NOT deployed to Vercel** (per instruction — deploy steps documented, no account connected, no deploy attempted).
-- **NOT pushed yet** (pending the Playwright run + screenshots in §111.5/§111.6; save-point push only if all green).
+- **Pushed as a save point** — see §111.8.
 - Standing nits from Pass 96 §110.6 untouched (DONE column "2" count, white below the TV clear band, settings role labels at 390px, etc.).
+
+### 111.8 Push record
+
+- Work commit `829e77c` on `dashboard-v2` (§111: Vercel prep + placeholder removal).
+- Merged to `main` as `8a83353` ("Merge dashboard-v2 into main (save point, §111)"), pushed to `origin/main` 2026-11-26 ~04:20 UTC. All gates green at push time: tsc 0, vitest 212/212, voice-parser 37/37, Python 139/139, build pass, Playwright 84/84, shots stamp 202611260413 read by eye.
