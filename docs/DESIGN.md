@@ -4480,6 +4480,8 @@ Read by eye: the before shots show the maroon user bubble with the complete sent
 
 ### 107.7 Push record
 
+- PUSHED TO MAIN: save point at this pass. dashboard-v2 `85bb922` ("Pass 93: 'Which feed?' before 'Tare or full weight?' (cascade redesign, both parsers + bot + front; bare-lead pounds guard; Settings em dash); §107"), merged to main as `b9800f3` ("Merge dashboard-v2 into main (save point, Pass 93)"), pushed 2026-11-26 ~01:12 UTC via gh HTTPS as CryptoCode14. Verified on origin: main `b9800f3`, dashboard-v2 is this record commit. Work continues on dashboard-v2; push again at the next green checkpoint. The :4173 server is the plain `python3 -m http.server 4173 -d out` (npm 30960 → sh 30973 → python 30974), still alive at pass end, serving the rebuilt `out/` (real build `sUE3mexHCmIUQW6QJltA5`).
+
 ### 107.8 Observations + what's next
 
 - **The bot still diverges from the front on "pellets" (follow-up from §106.4, unchanged by this pass).** The bot's step 3 has no pellets branch — it never reads the parser's `feed_candidates`, so "customer 16 pellets 200 pounds" on Telegram asks the generic feed question ("Which feed?" now, "Tare or full weight?" before) and resolves only typed names/shorthands. A bot-side choice (inline keyboard, or the bot consuming `feed_candidates`) is a separate change, not built here. This pass did close the bot/front gap on the generic cascade itself: all four cascade copies now ask feed before action.
