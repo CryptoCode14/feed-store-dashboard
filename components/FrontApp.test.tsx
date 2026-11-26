@@ -1987,8 +1987,13 @@ describe("Pass 54 (§69): a price edit never re-prices a captured foreign feed �
     act(() => captured!.setStatus("ord-17", "done"));
     fireEvent.click(screen.getByRole("button", { name: /Weigh-ins/ }));
     // Strip + card line: the notification is the record, and it
-    // survives the order being done.
-    expect(screen.getAllByText("$57.60")).toHaveLength(2);
+    // survives the order being done. The count is 6, not 2: marking
+    // the order done also records its sale (§112), and the Sales
+    // section shows the same rung-up dollars four more times — its
+    // strip total, today's per-feed ledger line, the per-day header,
+    // and the per-day per-feed line. All six are the same baked
+    // captured price; none is the ordered $64.00 or the edited $90.00.
+    expect(screen.getAllByText("$57.60")).toHaveLength(6);
     expect(screen.queryByText("$90.00")).toBeNull();
     expect(screen.queryByText("$64.00")).toBeNull();
   });
@@ -2160,5 +2165,159 @@ describe("Live app starts empty (§111): fresh load with no saved state", () => 
     fireEvent.click(screen.getByRole("button", { name: /^Send order$/i }));
     expect(screen.getByText("Line 1: Feed 7 has no price yet — set it in Settings.")).toBeInTheDocument();
     expect(screen.queryByText(/Order sent/)).toBeNull();
+  });
+});
+
+describe("Sales section (§112): frozen sale records on the Weigh-ins tab", () => {
+  const renderWithProbe = () => {
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <StoreProvider>
+        <Probe>{children}</Probe>
+      </StoreProvider>
+    );
+    return render(<FrontApp />, { wrapper });
+  };
+  const openWeighins = () => fireEvent.click(screen.getByRole("button", { name: /Weigh-ins/ }));
+
+  it("shows 'No sales recorded yet.' when nothing has been rung up", () => {
+    renderApp();
+    openWeighins();
+    const section = screen.getByTestId("sales-section");
+    expect(within(section).getByText("No sales recorded yet.")).toBeInTheDocument();
+    expect(within(section).queryByText("Sales today")).toBeNull();
+    expect(within(section).queryByText("Total rung up today")).toBeNull();
+  });
+
+  it("marking an order done lists its rung-up sale for today and per day, per feed only", () => {
+    renderWithProbe();
+    // Garcia ordered 200 lbs, no capture: the sale rings up the ordered $64.00.
+    act(() => captured!.setStatus("ord-17", "done"));
+    openWeighins();
+    const section = screen.getByTestId("sales-section");
+    expect(within(section).getByText("Sales today")).toBeInTheDocument();
+    expect(within(section).getByText("Total rung up today")).toBeInTheDocument();
+    // Four renderings of the same $64.00: strip total, today's ledger
+    // line, per-day header, per-day per-feed line. No summed pounds.
+    expect(within(section).getAllByText("$64.00")).toHaveLength(4);
+    // The 200 lbs appears twice: today's ledger line and the per-day line.
+    expect(within(section).getAllByText(/200 lbs/)).toHaveLength(2);
+    expect(screen.getByText(/1 sale ·/)).toBeInTheDocument();
+    expect(document.querySelector('[data-testid^="sales-day-"]')).not.toBeNull();
+  });
+
+  it("undoing the done removes the sale again", () => {
+    renderWithProbe();
+    act(() => captured!.setStatus("ord-17", "done"));
+    openWeighins();
+    expect(within(screen.getByTestId("sales-section")).queryByText("No sales recorded yet.")).toBeNull();
+    act(() => captured!.undoLastDone());
+    expect(within(screen.getByTestId("sales-section")).getByText("No sales recorded yet.")).toBeInTheDocument();
+  });
+});
+
+describe("Front form contact fields (§112): optional phone and address ride on the order", () => {
+  it("stores the phone and address on the sent order", () => {
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <StoreProvider>
+        <Probe>{children}</Probe>
+      </StoreProvider>
+    );
+    render(<FrontApp />, { wrapper });
+    fireEvent.change(screen.getAllByRole("spinbutton")[0], { target: { value: "42" } });
+    fireEvent.change(screen.getByLabelText("Phone (optional)"), { target: { value: "555-0142" } });
+    fireEvent.change(screen.getByLabelText("Address (optional, for deliveries)"), { target: { value: "12 County Rd" } });
+    fireEvent.change(screen.getAllByRole("combobox")[0], { target: { value: "7" } });
+    fireEvent.change(screen.getAllByRole("spinbutton")[1], { target: { value: "130" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Send order$/i }));
+    expect(screen.getByText(/Order sent — Customer 42: Cracked Corn 130 lbs/)).toBeInTheDocument();
+    const sent = captured!.orders.find((o) => o.customerNumber === 42)!;
+    expect(sent.customerPhone).toBe("555-0142");
+    expect(sent.customerAddress).toBe("12 County Rd");
+    // And the customer record picked them up.
+    expect(captured!.customers.find((c) => c.customerNumber === 42)).toMatchObject({
+      phone: "555-0142",
+      address: "12 County Rd",
+      orderCount: 1,
+    });
+  });
+
+  it("an order without phone or address still sends, with no contact stored", () => {
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <StoreProvider>
+        <Probe>{children}</Probe>
+      </StoreProvider>
+    );
+    render(<FrontApp />, { wrapper });
+    fireEvent.change(screen.getAllByRole("spinbutton")[0], { target: { value: "42" } });
+    fireEvent.change(screen.getAllByRole("combobox")[0], { target: { value: "7" } });
+    fireEvent.change(screen.getAllByRole("spinbutton")[1], { target: { value: "130" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Send order$/i }));
+    const sent = captured!.orders.find((o) => o.customerNumber === 42)!;
+    expect(sent.customerPhone).toBeUndefined();
+    expect(sent.customerAddress).toBeUndefined();
+  });
+});
+
+describe("Settings feed CRUD + bulk import (§112)", () => {
+  const openSettings = () => fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
+
+  it("renames a feed inline and keeps the new name on the list", () => {
+    renderApp();
+    openSettings();
+    fireEvent.click(screen.getByRole("button", { name: "Rename Feed 7" }));
+    fireEvent.change(screen.getByLabelText("New name for Feed 7"), { target: { value: "Renamed Feed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByText("Feed 7 · Renamed Feed")).toBeInTheDocument();
+    expect(screen.queryByText("Feed 7 · Cracked Corn")).toBeNull();
+  });
+
+  it("rename with a blank name keeps the old name and explains why", () => {
+    renderApp();
+    openSettings();
+    fireEvent.click(screen.getByRole("button", { name: "Rename Feed 7" }));
+    fireEvent.change(screen.getByLabelText("New name for Feed 7"), { target: { value: "   " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getByText("Enter a feed name.")).toBeInTheDocument();
+    // The rename stays open (the old name is still the stored one);
+    // cancelling shows the unchanged row again.
+    expect(screen.getByLabelText("New name for Feed 7")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByText("Feed 7 · Cracked Corn")).toBeInTheDocument();
+  });
+
+  it("remove is two-tap and blocked while an open order uses the feed", () => {
+    renderApp();
+    openSettings();
+    // The accessible name stays "Remove Feed 7" (aria-label); the
+    // visible label is what arms: "Remove" first, "Tap again" second.
+    const removeBtn = () => screen.getByRole("button", { name: "Remove Feed 7" });
+    expect(removeBtn()).toHaveTextContent("Remove");
+    fireEvent.click(removeBtn());
+    expect(removeBtn()).toHaveTextContent("Tap again");
+    fireEvent.click(removeBtn());
+    expect(screen.getByText(/is on 2 open orders/)).toBeInTheDocument();
+    expect(screen.getByText("Feed 7 · Cracked Corn")).toBeInTheDocument();
+  });
+
+  it("bulk import adds new feeds, skips existing numbers and bad lines, and reports both", () => {
+    renderApp();
+    openSettings();
+    fireEvent.change(screen.getByLabelText("Bulk import feed list"), {
+      target: { value: "12, Test Feed Twelve, 0.35\n7, Cracked Corn, 0.32\nbad line\n13; Test Feed Thirteen; 0.40" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Import feeds" }));
+    expect(screen.getByText(/Imported 2 feeds\./)).toBeInTheDocument();
+    expect(screen.getByText(/Skipped 2:/)).toBeInTheDocument();
+    expect(screen.getByText(/Feed 7: already on the list, skipped\./)).toBeInTheDocument();
+    expect(screen.getByText("Feed 12 · Test Feed Twelve")).toBeInTheDocument();
+    expect(screen.getByText("Feed 13 · Test Feed Thirteen")).toBeInTheDocument();
+  });
+
+  it("the About line names the two env vars the Supabase connection needs", () => {
+    renderApp();
+    openSettings();
+    expect(screen.getByText(/Supabase is not connected yet/)).toBeInTheDocument();
+    expect(screen.getByText(/NEXT_PUBLIC_SUPABASE_URL/)).toBeInTheDocument();
+    expect(screen.getByText(/NEXT_PUBLIC_SUPABASE_ANON_KEY/)).toBeInTheDocument();
   });
 });

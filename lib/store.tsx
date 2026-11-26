@@ -5,10 +5,20 @@ import {
   DEFAULT_SETTINGS,
   feedName,
   feedPrice,
+  saleRecordForOrder,
+  Customer,
   Order,
+  SaleRecord,
   ScheduledOrder,
   Settings,
 } from "./data";
+import {
+  customerSyncRow,
+  enqueueSync,
+  feedSyncRow,
+  flushSync,
+  saleSyncRows,
+} from "./backend";
 
 interface WeighCapture {
   feedNumber: number;
@@ -62,7 +72,24 @@ export interface Store {
    * and is filled in by the store; a feed number already on the list
    * is ignored (numbers are the feed's identity). */
   addFeed: (feed: { feedNumber: number; feedName: string; pricePerLb: number }) => void;
+  /** Renames a feed on the list. Orders and sales already taken keep
+   * the name they were taken with (frozen at order time); only new
+   * orders use the new name. A blank name is ignored. */
+  renameFeed: (feedNumber: number, newName: string) => void;
+  /** Removes a feed from the list. Blocked while any OPEN order uses
+   * the feed (returns the reason why); allowed once only done orders
+   * and sales reference it, since sales freeze their own names and
+   * prices. Returns null on success, the blocking reason otherwise. */
+  removeFeed: (feedNumber: number) => string | null;
   feeds: { feedNumber: number; feedName: string; pricePerLb: number }[];
+  /** Customers built up from the front form (§112), newest-seen last.
+   * Starts empty; never seeded. */
+  customers: Customer[];
+  /** Completed orders, frozen at ring-up (§112): one record per
+   * order, recorded exactly once when the order is marked done.
+   * Starts empty; never seeded. The Weigh-ins tab's Sales section
+   * reads this, not the weigh notifications. */
+  sales: SaleRecord[];
   notifications: WeighNotification[];
   /** Count of weigh notifications not yet seen on the Weigh-ins tab. */
   unreadWeighCount: number;
@@ -120,6 +147,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [scheduled, setScheduled] = useState<ScheduledOrder[]>([]);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [feeds, setFeeds] = useState<Store["feeds"]>([]);
+  const [customers, setCustomers] = useState<Customer[]>([]);
+  const [sales, setSales] = useState<SaleRecord[]>([]);
   const [lastDone, setLastDone] = useState<Order | null>(null);
   const [lastDoneStatus, setLastDoneStatus] = useState<Order["status"] | null>(null);
   const [notifications, setNotifications] = useState<WeighNotification[]>([]);
@@ -155,6 +184,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   // built with — the memo closure's `feeds` is stale until the next
   // render, and the Pi layer can hold the handler across the edit.
   const feedsRef = useRef<Store["feeds"]>(feeds);
+  // Latest customers / sales, same class: the done/undo handlers are
+  // memoised and must read the current lists, not the closure's.
+  const customersRef = useRef<Customer[]>(customers);
+  const salesRef = useRef<SaleRecord[]>(sales);
   const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
@@ -200,6 +233,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           setSettings({ ...DEFAULT_SETTINGS, ...s.settings, role });
         }
         if (s.feeds) setFeeds(s.feeds);
+        if (Array.isArray(s.customers)) setCustomers(s.customers);
+        if (Array.isArray(s.sales)) setSales(s.sales);
         if (s.lastDone !== undefined) {
           setLastDone(s.lastDone ?? null);
           setLastDoneStatus(s.lastDoneStatus ?? null);
@@ -229,7 +264,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       // board state matches, so the same-payload skip terminates the
       // echo after one round-trip instead of looping forever.
       const { role, ...settingsWithoutRole } = settings;
-      const json = JSON.stringify({ orders, scheduled, settings: settingsWithoutRole, feeds, lastDone, lastDoneStatus, notifications, lastWeighInsReadAt });
+      const json = JSON.stringify({ orders, scheduled, settings: settingsWithoutRole, feeds, customers, sales, lastDone, lastDoneStatus, notifications, lastWeighInsReadAt });
       lastPersistedJsonRef.current = json;
       localStorage.setItem(LS_KEY, json);
       localStorage.setItem(ROLE_KEY, role);
@@ -240,7 +275,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     } catch {
       /* storage full/blocked: in-memory state still works */
     }
-  }, [orders, scheduled, settings, feeds, lastDone, lastDoneStatus, notifications, lastWeighInsReadAt, hydrated]);
+  }, [orders, scheduled, settings, feeds, customers, sales, lastDone, lastDoneStatus, notifications, lastWeighInsReadAt, hydrated]);
 
   // Cross-tab sync (Pass 39, §54): the three screens share one LS key.
   // Before this, a tab only learned about another tab's writes by
@@ -296,6 +331,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         scheduled?: ScheduledOrder[];
         settings?: Settings;
         feeds?: Store["feeds"];
+        customers?: Customer[];
+        sales?: SaleRecord[];
         lastDone?: Order | null;
         lastDoneStatus?: Order["status"] | null;
         notifications?: WeighNotification[];
@@ -325,6 +362,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       // for Westin, not something to split overnight.
       if (s.settings) setSettings((prev) => ({ ...DEFAULT_SETTINGS, ...s.settings, role: prev.role }));
       if (s.feeds) setFeeds(s.feeds);
+      if (Array.isArray(s.customers)) setCustomers(s.customers);
+      if (Array.isArray(s.sales)) setSales(s.sales);
       if (s.lastDone !== undefined) {
         setLastDone(s.lastDone ?? null);
         setLastDoneStatus(s.lastDoneStatus ?? null);
@@ -336,6 +375,114 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("storage", onStorage);
   }, []);
 
+  // ---- Customers + sales (§112) ----
+  // These run outside the memoised value (stable useCallbacks over
+  // the refs, same pattern as feedsRef): the done/undo/add handlers
+  // below call them, and a stale memo closure must never resurrect
+  // an old customer list or double-record a sale. Every write also
+  // enqueues its Supabase row and kicks a best-effort flush — both
+  // no-ops while no backend is configured, so local-only stays
+  // local-only with zero UI cost.
+
+  /** Create or refresh the customer record for a customer number.
+   *  Blank phone/address never overwrite a known one; a name is kept
+   *  unless a new non-blank one arrives. orderDelta counts a new
+   *  order taken, spentDelta counts dollars rung up. Returns the
+   *  next record (the row the sync path sends). */
+  const upsertCustomer = useCallback(
+    (input: {
+      customerNumber: number;
+      name?: string;
+      phone?: string;
+      address?: string;
+      orderDelta?: number;
+      spentDelta?: number;
+    }): Customer => {
+      const now = Date.now();
+      const prev = customersRef.current;
+      const existing = prev.find((c) => c.customerNumber === input.customerNumber);
+      const next: Customer = existing
+        ? {
+            ...existing,
+            name: input.name?.trim() ? input.name.trim() : existing.name,
+            phone: input.phone?.trim() ? input.phone.trim() : existing.phone,
+            address: input.address?.trim() ? input.address.trim() : existing.address,
+            lastSeenAtMs: now,
+            orderCount: existing.orderCount + (input.orderDelta ?? 0),
+            totalSpent: existing.totalSpent + (input.spentDelta ?? 0),
+          }
+        : {
+            customerNumber: input.customerNumber,
+            name: input.name?.trim() ? input.name.trim() : `Customer ${input.customerNumber}`,
+            phone: input.phone?.trim() ?? "",
+            address: input.address?.trim() ?? "",
+            lastSeenAtMs: now,
+            orderCount: input.orderDelta ?? 0,
+            totalSpent: input.spentDelta ?? 0,
+          };
+      const list = existing
+        ? prev.map((c) => (c.customerNumber === input.customerNumber ? next : c))
+        : [...prev, next];
+      customersRef.current = list;
+      setCustomers(list);
+      enqueueSync("customers", customerSyncRow(next), { dedupeKey: `cust-${next.customerNumber}` });
+      void flushSync();
+      return next;
+    },
+    []
+  );
+
+  /** Record a sale for an order that was just marked done. Idempotent
+   *  by orderId: a second done for the same order records nothing.
+   *  The sale freezes the display lines (captured when weighed) and
+   *  the rung-up total, and the customer record gains the dollars.
+   *  Returns the sale, or null when one already exists. */
+  const recordSale = useCallback(
+    (order: Order, rungUpAtMs: number): SaleRecord | null => {
+      if (salesRef.current.some((s) => s.orderId === order.id)) return null;
+      const id =
+        typeof crypto !== "undefined" && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `sale-${order.id}`;
+      const sale = saleRecordForOrder(order, rungUpAtMs, id);
+      const list = [...salesRef.current, sale];
+      salesRef.current = list;
+      setSales(list);
+      const { sale: saleRow, lines } = saleSyncRows(sale);
+      enqueueSync("sales", saleRow, { dedupeKey: `sale-${sale.orderId}` });
+      for (const line of lines) {
+        enqueueSync("sale_lines", line, {
+          dedupeKey: `sale-line-${sale.id}-${line.feed_number}`,
+        });
+      }
+      void flushSync();
+      upsertCustomer({
+        customerNumber: order.customerNumber,
+        name: order.customerName,
+        phone: order.customerPhone,
+        address: order.customerAddress,
+        orderDelta: customersRef.current.some((c) => c.customerNumber === order.customerNumber) ? 0 : 1,
+        spentDelta: sale.totalAmount,
+      });
+      return sale;
+    },
+    [upsertCustomer]
+  );
+
+  /** Drop the sale for an order brought back from done (undo, or a
+   *  status change away from done). The order itself is untouched —
+   *  only its frozen sale record goes, so re-marking done records a
+   *  fresh one. Also queues the remote delete when configured. */
+  const removeSaleForOrder = useCallback((orderId: string): void => {
+    const existing = salesRef.current.find((s) => s.orderId === orderId);
+    if (!existing) return;
+    const list = salesRef.current.filter((s) => s.orderId !== orderId);
+    salesRef.current = list;
+    setSales(list);
+    enqueueSync("sales", { id: existing.id }, { op: "delete", deleteKey: { column: "id", value: existing.id } });
+    void flushSync();
+  }, []);
+
   const value: Store = useMemo(
     () => ({
       orders,
@@ -343,6 +490,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       settings,
       hydrated,
       feeds,
+      customers,
+      sales,
       roleNotice,
       setRoleNotice,
       lastDone,
@@ -353,20 +502,24 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       setStatus: (id, status) => {
         const target = ordersRef.current.find((o) => o.id === id);
         const priorStatus = target ? target.status : null;
+        const now = Date.now();
         setOrders((prev) =>
           prev.map((o) => {
             if (o.id !== id) return o;
-            return { ...o, status, doneMinAgo: status === "done" ? 0 : o.doneMinAgo };
+            return { ...o, status, doneMinAgo: status === "done" ? 0 : o.doneMinAgo, ...(status === "done" ? { doneAtMs: now } : {}) };
           })
         );
         // A non-done status change invalidates a pending undo: bringing
         // an order back, then undoing the old done, would resurrect a
-        // stale status.
+        // stale status. It also drops the order's sale: a sale records
+        // a completed order, and this order is not complete anymore —
+        // re-marking it done records a fresh one.
         if (status !== "done") {
           lastDoneRef.current = null;
           lastDoneStatusRef.current = null;
           setLastDone(null);
           setLastDoneStatus(null);
+          removeSaleForOrder(id);
         }
         if (status === "done" && target && priorStatus !== "done") {
           // Do not re-capture when the order is already done: a second
@@ -379,11 +532,24 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           lastDoneStatusRef.current = priorStatus;
           setLastDone({ ...target, status: "done" });
           setLastDoneStatus(priorStatus);
+          // The sale is recorded exactly once per order: recordSale is
+          // idempotent by orderId, so a double done still rings up once.
+          recordSale({ ...target, status: "done", doneAtMs: now }, now);
         }
       },
       acknowledge: (id) =>
         setOrders((prev) => prev.map((o) => (o.id === id ? { ...o, acknowledged: true } : o))),
-      addOrder: (o) => setOrders((prev) => [o, ...prev]),
+      addOrder: (o) => {
+        const order: Order = { ...o, createdAtMs: o.createdAtMs ?? Date.now() };
+        setOrders((prev) => [order, ...prev]);
+        upsertCustomer({
+          customerNumber: order.customerNumber,
+          name: order.customerName,
+          phone: order.customerPhone,
+          address: order.customerAddress,
+          orderDelta: 1,
+        });
+      },
       undoLastDone: () => {
         // Read from refs, not the memo closure: a handler captured before
         // the order was marked done would otherwise see lastDone === null
@@ -395,6 +561,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setOrders((prev) =>
           prev.map((o) => (o.id === id ? { ...o, status: prior ?? "ready", doneMinAgo: undefined } : o))
         );
+        // The undo also undoes the ring-up: the sale for this order goes,
+        // so the Sales section never shows an order that is back on the
+        // board. Re-marking it done records a fresh sale.
+        removeSaleForOrder(id);
         setLastDone(null);
         setLastDoneStatus(null);
         lastDoneRef.current = null;
@@ -404,20 +574,28 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         const s = scheduled.find((x) => x.id === id);
         if (!s) return;
         setScheduled((prev) => prev.filter((x) => x.id !== id));
-        setOrders((prev) => [
-          {
-            id: `ord-${s.customerNumber}-${Date.now()}`,
-            customerNumber: s.customerNumber,
-            customerName: s.customerName,
-            lines: s.lines,
-            status: "incoming",
-            delivery: true,
-            scheduled: false,
-            ageMin: 0,
-            acknowledged: true,
-          },
-          ...prev,
-        ]);
+        const order: Order = {
+          id: `ord-${s.customerNumber}-${Date.now()}`,
+          customerNumber: s.customerNumber,
+          customerName: s.customerName,
+          customerPhone: s.customerPhone,
+          customerAddress: s.customerAddress,
+          createdAtMs: Date.now(),
+          lines: s.lines,
+          status: "incoming",
+          delivery: true,
+          scheduled: false,
+          ageMin: 0,
+          acknowledged: true,
+        };
+        setOrders((prev) => [order, ...prev]);
+        upsertCustomer({
+          customerNumber: order.customerNumber,
+          name: order.customerName,
+          phone: order.customerPhone,
+          address: order.customerAddress,
+          orderDelta: 1,
+        });
       },
       cancelScheduled: (id) => setScheduled((prev) => prev.filter((x) => x.id !== id)),
       updateSettings: (patch) => setSettings((prev) => ({ ...prev, ...patch })),
@@ -431,6 +609,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         );
         feedsRef.current = next;
         setFeeds(next);
+        const feed = next.find((f) => f.feedNumber === feedNumber);
+        if (feed) {
+          enqueueSync("feeds", feedSyncRow(feed), { dedupeKey: `feed-${feedNumber}` });
+          void flushSync();
+        }
       },
       addFeed: (feed) => {
         // Feed numbers are the identity: a number already on the list
@@ -440,6 +623,47 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         const next = [...feedsRef.current, feed];
         feedsRef.current = next;
         setFeeds(next);
+        enqueueSync("feeds", feedSyncRow(feed), { dedupeKey: `feed-${feed.feedNumber}` });
+        void flushSync();
+      },
+      renameFeed: (feedNumber, newName) => {
+        const name = newName.trim();
+        if (!name) return;
+        if (!feedsRef.current.some((f) => f.feedNumber === feedNumber)) return;
+        const next = feedsRef.current.map((f) =>
+          f.feedNumber === feedNumber ? { ...f, feedName: name } : f
+        );
+        feedsRef.current = next;
+        setFeeds(next);
+        const feed = next.find((f) => f.feedNumber === feedNumber)!;
+        enqueueSync("feeds", feedSyncRow(feed), { dedupeKey: `feed-${feedNumber}` });
+        void flushSync();
+      },
+      removeFeed: (feedNumber) => {
+        // Blocked while an OPEN order uses the feed: removing it would
+        // leave the order's feed line pointing at a feed that no
+        // longer exists on the list. Done orders and sales are fine —
+        // they freeze their own names and prices, so removing the
+        // list entry never rewrites history.
+        const openUsers = ordersRef.current.filter(
+          (o) => o.status !== "done" && o.lines.some((l) => l.feedNumber === feedNumber)
+        );
+        if (openUsers.length > 0) {
+          return `Feed ${feedNumber} is on ${openUsers.length} open order${openUsers.length === 1 ? "" : "s"} — finish or remove those orders first.`;
+        }
+        if (!feedsRef.current.some((f) => f.feedNumber === feedNumber)) {
+          return `Feed ${feedNumber} is not on the list.`;
+        }
+        const next = feedsRef.current.filter((f) => f.feedNumber !== feedNumber);
+        feedsRef.current = next;
+        setFeeds(next);
+        enqueueSync(
+          "feeds",
+          { feed_number: feedNumber },
+          { op: "delete", deleteKey: { column: "feed_number", value: feedNumber } }
+        );
+        void flushSync();
+        return null;
       },
       /** Back/Pi sync layer calls this when a weigh result arrives.
        * MATCHING RULE (Pass 51, §66 — Westin's decision): the capture
@@ -582,7 +806,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       dismissNotification: (id) =>
         setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, dismissed: true } : n))),
     }),
-    [orders, scheduled, settings, hydrated, feeds, lastDone, lastDoneStatus, notifications, lastWeighInsReadAt, roleNotice, setRoleNotice]
+    [orders, scheduled, settings, hydrated, feeds, customers, sales, lastDone, lastDoneStatus, notifications, lastWeighInsReadAt, roleNotice, setRoleNotice, upsertCustomer, recordSale, removeSaleForOrder]
   );
 
   useEffect(() => {
@@ -597,6 +821,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     feedsRef.current = feeds;
   }, [feeds]);
+
+  useEffect(() => {
+    customersRef.current = customers;
+  }, [customers]);
+
+  useEffect(() => {
+    salesRef.current = sales;
+  }, [sales]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

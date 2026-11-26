@@ -657,3 +657,171 @@ describe("live app starts empty (§111)", () => {
     expect(getStore().feeds[5].feedName).toBe("Test Feed");
   });
 });
+
+describe("sales + customers (§112): done records exactly one sale, undo removes it", () => {
+  it("marking done records one sale with the captured amount and upserts the customer", () => {
+    const store = getStore();
+    const order = INITIAL_ORDERS[0]; // weighing, captured lines on it
+    expect(getStore().sales).toEqual([]);
+    expect(getStore().customers).toEqual([]);
+    act(() => store.setStatus(order.id, "done"));
+    const sales = getStore().sales;
+    expect(sales).toHaveLength(1);
+    expect(sales[0].orderId).toBe(order.id);
+    // Captured lines price the sale: 130 + 145 + 125 at the fixture prices.
+    expect(sales[0].totalAmount).toBeCloseTo(133.45, 2);
+    expect(sales[0].lines).toHaveLength(3);
+    expect(sales[0].day).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    const customer = getStore().customers.find((c) => c.customerNumber === 16);
+    expect(customer).toBeDefined();
+    expect(customer!.totalSpent).toBeCloseTo(133.45, 2);
+    expect(customer!.orderCount).toBe(1);
+  });
+
+  it("a second consecutive done does not record a second sale", () => {
+    const store = getStore();
+    const order = INITIAL_ORDERS[0];
+    act(() => store.setStatus(order.id, "done"));
+    act(() => store.setStatus(order.id, "done"));
+    expect(getStore().sales).toHaveLength(1);
+    expect(getStore().customers.find((c) => c.customerNumber === 16)?.totalSpent).toBeCloseTo(133.45, 2);
+  });
+
+  it("undoLastDone removes the sale, and re-marking done records a fresh one", () => {
+    const store = getStore();
+    const order = INITIAL_ORDERS[0];
+    act(() => store.setStatus(order.id, "done"));
+    expect(getStore().sales).toHaveLength(1);
+    act(() => store.undoLastDone());
+    expect(getStore().sales).toEqual([]);
+    expect(getStore().orders.find((o) => o.id === order.id)?.status).toBe("weighing");
+    act(() => store.setStatus(order.id, "done"));
+    expect(getStore().sales).toHaveLength(1);
+  });
+
+  it("bringing a done order back to ready removes its sale", () => {
+    const store = getStore();
+    const order = INITIAL_ORDERS[0];
+    act(() => store.setStatus(order.id, "done"));
+    expect(getStore().sales).toHaveLength(1);
+    act(() => store.setStatus(order.id, "ready"));
+    expect(getStore().sales).toEqual([]);
+  });
+
+  it("an unweighed done order rings up its ordered lines", () => {
+    const store = getStore();
+    const order = INITIAL_ORDERS[1]; // Garcia: ordered 200 lbs, no capture
+    act(() => store.setStatus(order.id, "done"));
+    expect(getStore().sales).toHaveLength(1);
+    expect(getStore().sales[0].totalAmount).toBeCloseTo(64, 2);
+  });
+
+  it("addOrder upserts the customer with phone/address and counts the order", () => {
+    const store = getStore();
+    act(() =>
+      store.addOrder({
+        id: "ord-99",
+        customerNumber: 99,
+        customerName: "T. Test",
+        customerPhone: "555-0199",
+        customerAddress: "9 Main St",
+        lines: [{ feedNumber: 7, feedName: "Cracked Corn", qtyLb: 10, pricePerLb: 0.32 }],
+        status: "incoming",
+        delivery: true,
+        scheduled: false,
+        ageMin: 0,
+        acknowledged: true,
+      })
+    );
+    const customer = getStore().customers.find((c) => c.customerNumber === 99);
+    expect(customer).toMatchObject({ name: "T. Test", phone: "555-0199", address: "9 Main St", orderCount: 1, totalSpent: 0 });
+    // A second order for the same customer keeps the contact and counts up.
+    act(() =>
+      store.addOrder({
+        id: "ord-100",
+        customerNumber: 99,
+        customerName: "T. Test",
+        lines: [{ feedNumber: 7, feedName: "Cracked Corn", qtyLb: 10, pricePerLb: 0.32 }],
+        status: "incoming",
+        delivery: false,
+        scheduled: false,
+        ageMin: 0,
+        acknowledged: true,
+      })
+    );
+    const again = getStore().customers.find((c) => c.customerNumber === 99);
+    expect(again).toMatchObject({ phone: "555-0199", address: "9 Main St", orderCount: 2 });
+  });
+
+  it("sales + customers survive a reload through the persisted payload", () => {
+    const store = getStore();
+    act(() => store.setStatus(INITIAL_ORDERS[0].id, "done"));
+    expect(getStore().sales).toHaveLength(1);
+    const { result: result2 } = renderHook(() => useStore(), { wrapper });
+    expect(result2.current.sales).toHaveLength(1);
+    expect(result2.current.sales[0].orderId).toBe(INITIAL_ORDERS[0].id);
+    expect(result2.current.customers.find((c) => c.customerNumber === 16)?.totalSpent).toBeCloseTo(133.45, 2);
+  });
+});
+
+describe("feed rename + remove (§112)", () => {
+  it("renameFeed renames only that feed and ignores a blank name", () => {
+    const store = getStore();
+    act(() => store.renameFeed(7, "  "));
+    expect(getStore().feeds.find((f) => f.feedNumber === 7)?.feedName).toBe("Cracked Corn");
+    act(() => store.renameFeed(7, "New Name"));
+    expect(getStore().feeds.find((f) => f.feedNumber === 7)?.feedName).toBe("New Name");
+    expect(getStore().feeds.find((f) => f.feedNumber === 8)?.feedName).toBe("Barley");
+    // Orders keep the name they were taken with.
+    expect(getStore().orders.find((o) => o.id === "ord-17")?.lines[0].feedName).toBe("Cracked Corn");
+  });
+
+  it("removeFeed is blocked while an open order uses the feed", () => {
+    const store = getStore();
+    const reason = (() => {
+      let out: string | null = null;
+      act(() => {
+        out = store.removeFeed(7);
+      });
+      return out;
+    })();
+    expect(reason).toMatch(/open order/);
+    expect(getStore().feeds.some((f) => f.feedNumber === 7)).toBe(true);
+  });
+
+  it("removeFeed succeeds once only done orders use the feed", () => {
+    const store = getStore();
+    // A feed nothing uses removes at once.
+    act(() => store.addFeed({ feedNumber: 12, feedName: "Test Feed", pricePerLb: 0.35 }));
+    let reason: string | null = "unset";
+    act(() => {
+      reason = getStore().removeFeed(12);
+    });
+    expect(reason).toBeNull();
+    expect(getStore().feeds.some((f) => f.feedNumber === 12)).toBe(false);
+    // Feed 9 is on the open weighing order ord-16 AND the done order
+    // ord-15: blocked while the weighing order is open, allowed once
+    // that order is done — done orders freeze their own names/prices,
+    // so removing the list entry never rewrites history.
+    act(() => {
+      reason = getStore().removeFeed(9);
+    });
+    expect(reason).toMatch(/open order/);
+    act(() => store.setStatus("ord-16", "done"));
+    act(() => {
+      reason = getStore().removeFeed(9);
+    });
+    expect(reason).toBeNull();
+    expect(getStore().feeds.some((f) => f.feedNumber === 9)).toBe(false);
+    expect(getStore().feeds).toHaveLength(4);
+  });
+
+  it("removeFeed reports a feed that is not on the list", () => {
+    const store = getStore();
+    let reason: string | null = null;
+    act(() => {
+      reason = getStore().removeFeed(42);
+    });
+    expect(reason).toMatch(/not on the list/);
+  });
+});
