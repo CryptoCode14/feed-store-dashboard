@@ -32,7 +32,7 @@ export default function PrivacyPage() {
 
         <h2 className="text-xl font-display text-[#7a1f2b] mt-8 mb-3">Feed names and prices</h2>
         <p className="mb-4 leading-relaxed">
-          Feed names and prices shown in the app are placeholders only.
+          Feed names and prices in the app come from the store's own price list, set in Settings on the front tablet.
         </p>
 
         <p className="mt-10 text-sm text-ink-soft">

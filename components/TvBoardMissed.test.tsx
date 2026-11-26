@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, act } from "@testing-library/react";
 import TvBoard from "./TvBoard";
-import { StoreProvider, useStore, type Store } from "../lib/store";
-import { INITIAL_ORDERS } from "../lib/data";
+import { StoreProvider, useStore, LS_KEY, type Store } from "../lib/store";
+import { TEST_ORDERS as INITIAL_ORDERS, fixtureState } from "../tests/fixtures";
 import { playChime } from "../lib/chime";
 
 vi.mock("../lib/chime", () => ({
@@ -20,7 +20,10 @@ function Probe({ children }: { children: React.ReactNode }) {
 }
 
 beforeEach(() => {
+  // Fixture board, seeded like the old module defaults (see
+  // TvBoard.test.tsx beforeEach): the live app starts empty.
   localStorage.clear();
+  localStorage.setItem(LS_KEY, JSON.stringify(fixtureState()));
   captured = null;
   vi.mocked(playChime).mockClear();
   vi.useFakeTimers();
@@ -33,7 +36,7 @@ afterEach(() => {
 
 describe("TvBoard MISSED chime (Pass 6)", () => {
   it("does not chime on load for orders that were already missed", () => {
-    // A. Garcia is 22 min old in the mock data — already missed at load.
+    // A. Garcia is 22 min old in the fixture data — already missed at load.
     render(
       <StoreProvider>
         <Probe>

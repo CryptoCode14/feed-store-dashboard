@@ -3,9 +3,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   DEFAULT_SETTINGS,
-  INITIAL_ORDERS,
-  INITIAL_SCHEDULED,
-  PLACEHOLDER_FEEDS,
   feedName,
   feedPrice,
   Order,
@@ -37,8 +34,9 @@ export interface Store {
   settings: Settings;
   /** True once the provider has loaded persisted state from localStorage.
    * Arrival detection (flash, chime) must wait for this: before it, the
-   * screens hold mock data, and the hydrated state arriving afterwards
-   * would otherwise look like a brand-new order or weigh-in. */
+   * screens hold the empty starting state, and the hydrated state
+   * arriving afterwards would otherwise look like a brand-new order
+   * or weigh-in. */
   hydrated: boolean;
   setStatus: (id: string, status: Order["status"]) => void;
   acknowledge: (id: string) => void;
@@ -60,6 +58,10 @@ export interface Store {
   /** Sets (or clears, with null) the role-switch notice. */
   setRoleNotice: (msg: string | null) => void;
   updateFeedPrice: (feedNumber: number, pricePerLb: number) => void;
+  /** Adds a feed to the Settings price list. The list starts empty
+   * and is filled in by the store; a feed number already on the list
+   * is ignored (numbers are the feed's identity). */
+  addFeed: (feed: { feedNumber: number; feedName: string; pricePerLb: number }) => void;
   feeds: { feedNumber: number; feedName: string; pricePerLb: number }[];
   notifications: WeighNotification[];
   /** Count of weigh notifications not yet seen on the Weigh-ins tab. */
@@ -110,10 +112,14 @@ function pruneNotifications(list: WeighNotification[]): WeighNotification[] {
 }
 
 export function StoreProvider({ children }: { children: React.ReactNode }) {
-  const [orders, setOrders] = useState<Order[]>(INITIAL_ORDERS);
-  const [scheduled, setScheduled] = useState<ScheduledOrder[]>(INITIAL_SCHEDULED);
+  // The live app starts EMPTY: no orders, no scheduled deliveries, no
+  // feed list. Anything on the board arrived from the front counter or
+  // from a previous session's persisted state (hydration below). The
+  // old demo seed lives in tests/fixtures.ts, test data only.
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [scheduled, setScheduled] = useState<ScheduledOrder[]>([]);
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
-  const [feeds, setFeeds] = useState<Store["feeds"]>(PLACEHOLDER_FEEDS);
+  const [feeds, setFeeds] = useState<Store["feeds"]>([]);
   const [lastDone, setLastDone] = useState<Order | null>(null);
   const [lastDoneStatus, setLastDoneStatus] = useState<Order["status"] | null>(null);
   const [notifications, setNotifications] = useState<WeighNotification[]>([]);
@@ -202,7 +208,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         if (typeof s.lastWeighInsReadAt === "number") setLastWeighInsReadAt(s.lastWeighInsReadAt);
       }
     } catch {
-      /* corrupted saved state: fall back to mock data, never blank */
+      /* corrupted saved state: fall back to the empty starting state, never invented data */
     }
     hydratedRef.current = true;
     setHydrated(true);
@@ -426,6 +432,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         feedsRef.current = next;
         setFeeds(next);
       },
+      addFeed: (feed) => {
+        // Feed numbers are the identity: a number already on the list
+        // is ignored, so a double-tap can never duplicate a feed.
+        // Same synchronous-ref rule as updateFeedPrice above.
+        if (feedsRef.current.some((f) => f.feedNumber === feed.feedNumber)) return;
+        const next = [...feedsRef.current, feed];
+        feedsRef.current = next;
+        setFeeds(next);
+      },
       /** Back/Pi sync layer calls this when a weigh result arrives.
        * MATCHING RULE (Pass 51, §66 — Westin's decision): the capture
        * is attached to the ORDER itself, as capturedLines, so TV,
@@ -437,8 +452,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
        * prepends), the first whose ordered lines contain at least one
        * of the captured feeds wins. That feed-overlap check is the
        * strengthening over plain most-recent: a customer with two open
-       * orders (recent: Cracked Corn, older: Barley) whose Barley is
-       * weighed must land on the Barley order, not the recent one.
+       * orders (recent: Feed 7, older: Feed 8) whose Feed 8 is
+       * weighed must land on the Feed 8 order, not the recent one.
        * If NO open order for the customer contains any captured feed
        * (a feed weighed that was never ordered — a substitution, or
        * an order taken by phone and never entered), the capture
@@ -488,21 +503,26 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         // that feed (§37: a price edit never re-prices an existing
         // order or capture). A feed weighed that is not on the order
         // has no order-time price, so it takes the CURRENT list price
-        // — the live store feeds, not the static placeholder list
-        // (Pass 54, §69: feedPrice() reads PLACEHOLDER_FEEDS, so a
+        // — the live store feeds, not a built-in list (Pass 54, §69:
+        // feedPrice() used to read a static placeholder list, so a
         // capture arriving after a Settings edit baked the OLD price
         // into capturedLines while the banner priced the same weigh
         // at the new list — the ticket and the banner disagreed).
         // A new weigh prices at the list current when it arrives;
         // the baked price is then frozen, and the front reads it
         // back through priceForCapturedLine, so no later edit can
-        // move it. The static feedPrice is only the last-resort
-        // fallback.
+        // move it. The feedPrice() fallback (no list entry: $0.00)
+        // is only the last resort.
         const capturedLines =
           target && lines.length > 0
             ? lines.map((c) => ({
                 feedNumber: c.feedNumber,
-                feedName: feedName(c.feedNumber),
+                // Name from the live list, like the price below: the
+                // static feedName() fallback ("Feed 7") is only for a
+                // number with no list entry at all.
+                feedName:
+                  feedsRef.current.find((f) => f.feedNumber === c.feedNumber)?.feedName ??
+                  feedName(c.feedNumber),
                 qtyLb: c.netLb,
                 pricePerLb:
                   target.lines.find((l) => l.feedNumber === c.feedNumber)?.pricePerLb ??

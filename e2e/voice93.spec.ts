@@ -6,6 +6,8 @@
 // pounds" asks the same feed question instead of approving a phantom
 // Feed 400 (the second number is the quantity, not a feed).
 import { test, expect } from "@playwright/test";
+import { seedState } from "./seed";
+import { fixtureState } from "../tests/fixtures";
 
 async function typeOrder(page: any, text: string) {
   await page.getByPlaceholder(/Type it like you would say it/).fill(text);
@@ -15,6 +17,7 @@ async function typeOrder(page: any, text: string) {
 
 test("'customer 16 400 pounds' asks which feed, then the weigh question, then tare completes (Pass 93, §107)", async ({ page }) => {
   await page.setViewportSize({ width: 1180, height: 820 });
+  await seedState(page, fixtureState({ orders: [], scheduled: [] }));
   await page.goto("/?role=front");
   await expect(page.getByRole("heading", { name: "Talk to take an order" })).toBeVisible();
   await typeOrder(page, "customer 16 400 pounds");
@@ -33,6 +36,7 @@ test("'customer 16 400 pounds' asks which feed, then the weigh question, then ta
 
 test("'16 400 pounds' asks which feed instead of approving a phantom Feed 400 (Pass 93, §107)", async ({ page }) => {
   await page.setViewportSize({ width: 1180, height: 820 });
+  await seedState(page, fixtureState({ orders: [], scheduled: [] }));
   await page.goto("/?role=front");
   await expect(page.getByRole("heading", { name: "Talk to take an order" })).toBeVisible();
   await typeOrder(page, "16 400 pounds");

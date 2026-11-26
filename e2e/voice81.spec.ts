@@ -8,12 +8,15 @@
 // what was probe-only is the Send reachability + send after the long
 // transcript.
 import { test, expect } from "@playwright/test";
+import { seedState } from "./seed";
+import { fixtureState } from "../tests/fixtures";
 
 test("long voice transcript: Send order reachable by scroll and the order sends (Pass 81, §95)", async ({ page }) => {
   // Standard front size: the Send Y below is geometry at 1180x820
   // (the probe measured y=1092 after the approval; the suite default
   // 1280x720 lays the page out shorter, y=775.5, so pin the size).
   await page.setViewportSize({ width: 1180, height: 820 });
+  await seedState(page, fixtureState({ orders: [], scheduled: [] }));
   await page.goto("/?role=front");
   await expect(page.getByRole("heading", { name: "Talk to take an order" })).toBeVisible();
   const voice = page.getByRole("heading", { name: "Talk to take an order" }).locator("xpath=ancestor::section[1]");

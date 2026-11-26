@@ -8,8 +8,11 @@
 // - The weigh words still approve as weigh captures: "capture" reads
 //   FULL WEIGHT and "tare" reads TARE, never ORDER.
 import { test, expect } from "@playwright/test";
+import { seedState } from "./seed";
+import { fixtureState } from "../tests/fixtures";
 
 test("plain typed order sentence approves as ORDER and lands on TV and phone (Pass 90, §104)", async ({ page }) => {
+  await seedState(page, fixtureState({ orders: [], scheduled: [] }));
   await page.goto("/?role=front");
   await expect(page.getByRole("heading", { name: "Talk to take an order" })).toBeVisible();
   await page.getByPlaceholder(/Type it like you would say it/).fill("customer 42 feed 7 400 pounds");
@@ -42,6 +45,7 @@ test("plain typed order sentence approves as ORDER and lands on TV and phone (Pa
 });
 
 test("the Pass 89 sentence by feed name approves as ORDER and lands at $64.00 (Pass 90, §104)", async ({ page }) => {
+  await seedState(page, fixtureState({ orders: [], scheduled: [] }));
   await page.goto("/?role=front");
   await expect(page.getByRole("heading", { name: "Talk to take an order" })).toBeVisible();
   await page.getByPlaceholder(/Type it like you would say it/).fill("Customer 41 wants 200 pounds of cracked corn");

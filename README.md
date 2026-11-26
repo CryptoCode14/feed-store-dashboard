@@ -1,6 +1,6 @@
 # West Slope Farm & Ranch Delta — Order Board + Scale Capture (v2)
 
-> **Current-state note (2026-11-25, Pass 77 audit):** this README was re-audited against the shipped code; the Pass 47 note below is preserved in git history. What changed since Pass 57: gates are now vitest 181/181 (10 files), Playwright 45/45, Python 96/96, voice-parser 18/18; `RoleRouter` lives in `app/page.tsx`, not in `components/` (only its test file is colocated there — the Pass 57 component-list fix said otherwise); the e2e suite is now 10 spec files, not just weigh/edge/privacy. Everything else in the Pass 57 note still holds: the TV is a light board, not dark; Done is a column, not a strip; `npm start` serves `out/` on :4173 (Pass 48); the Pi voice endpoint exists in code but is untested on hardware; the sync story now includes cross-tab storage sync, the per-tab role key, and the first-visit cache warm-up; the shipped palette is maroon `#7A1F2B` on paper `#FFFFFF`, cream dead. See `docs/DESIGN.md` §92.
+> **Current-state note (2026-11-26, §111 Vercel prep + placeholder removal):** this README was re-audited against the shipped code; the Pass 47 note below is preserved in git history. What changed since Pass 57: gates are now vitest 212/212 (10 files), Playwright 84/84 (22 files), Python 139/139, voice-parser 37/37; the live app starts EMPTY — no orders, no feed list, no prices — until the store fills the feed list in Settings (test seed data lives only in `tests/fixtures.ts`, never shipped); `RoleRouter` lives in `app/page.tsx`, not in `components/` (only its test file is colocated there — the Pass 57 component-list fix said otherwise); the e2e suite is now 22 spec files, not just weigh/edge/privacy. Everything else in the Pass 57 note still holds: the TV is a light board, not dark; Done is a column, not a strip; `npm start` serves `out/` on :4173 (Pass 48); the Pi voice endpoint exists in code but is untested on hardware; the sync story now includes cross-tab storage sync, the per-tab role key, and the first-visit cache warm-up; the shipped palette is maroon `#7A1F2B` on paper `#FFFFFF`, cream dead. See `docs/DESIGN.md` §92 and §111.
 
 KDS-style order board + barrel-scale weight capture for the family feed
 store in Delta, CO. **v2 is a full redo of v1 as a Next.js app** — no
@@ -10,10 +10,13 @@ single-file build, no top tabs. Three device roles, one codebase.
 
 - **Next.js 15 App Router + React 19**, TypeScript, Tailwind v4
 - **Hosted on Vercel eventually — NOT deployed.** No Vercel account is
-  connected; do not expect a live URL yet.
-- **Supabase as sync/backend — NO project exists yet.** `lib/data.ts`
-  serves mock data today and is the seam: swap it for Supabase queries
-  when the project exists. Schema in `supabase/migrations/001_init.sql`.
+  connected; do not expect a live URL yet. Deploy steps are in
+  "Deploy on Vercel" below; no `vercel.json` is needed (the Next.js
+  preset auto-detects the static export).
+- **Supabase as sync/backend — NO project exists yet.** The board starts
+  empty and is the seam: `lib/data.ts` holds the pure ring-up rules and
+  `lib/store.tsx` the in-memory store — swap the store for Supabase
+  queries when the project exists. Schema in `supabase/migrations/001_init.sql`.
   On one device today, tabs stay in sync through localStorage +
   `storage` events (Pass 39, `lib/store.tsx`); the role is per-tab in
   sessionStorage (`TAB_ROLE_KEY`, Pass 55, `lib/store.tsx`), so a new tab
@@ -63,22 +66,24 @@ bot uses the same parser (`telegram/parser.py`).
 ## Capture math (terminology sheet — locked)
 
 Net = Full Weight − Last Weight. Last Weight is the tare for the first
-barrel, then the last Full Weight. Customer 16 example: tare 210 → Feed 7
-Full 340, Net 130 → Feed 8 Full 485, Net 145 → Feed 9 Full 610, Net 125.
-Total feed 400 lb.
+barrel, then the last Full Weight. Worked example from the terminology
+sheet (test data, not a live order): tare 210 → Feed 7 Full 340, Net 130
+→ Feed 8 Full 485, Net 145 → Feed 9 Full 610, Net 125. Total feed 400 lb.
 
-## Mock data (placeholders — flag as such)
+## Starting empty (no placeholder content)
 
-Customer 16 exactly per the terminology sheet; Customers 17 (A. Garcia,
-DELIVERY, 22 min, Missed), 18 (R. Thompson), 19 (S. Patel, Ready, 260 lb),
-21 (L. Chen, incoming, 14 min), completed 14/15, scheduled Customer 20
-(M. Johnson, Tuesday delivery).
-Feed names are placeholders (7 Cracked Corn, 8 Barley, 9 Layer Pellets,
-10 Sweet Feed, 11 Alfalfa Pellets). **No real price list exists yet** —
-prices are placeholders, editable in Settings. Each order line carries
-its own pricePerLb; ring-up is per feed, never summed pounds
-(`perFeedAmounts()` in `lib/data.ts` is the single source). A price edit
-prices new orders only, never an existing order or capture.
+The live app starts EMPTY: no orders, no scheduled deliveries, no feed
+list, no prices, no fake customers. Anything on the board arrived from
+the front counter or from a previous session's saved state. **No real
+feed list exists yet** — the list is empty until the store fills it in
+Settings ("Add feed": number, name, price per lb). No feed names or
+prices are invented anywhere in the app: a feed number with no list
+entry reads "Feed 7" at $0.00, and an order for an unpriced feed cannot
+be sent. Each order line carries its own pricePerLb; ring-up is per
+feed, never summed pounds (`perFeedAmounts()` in `lib/data.ts` is the
+single source). A price edit prices new orders only, never an existing
+order or capture. The old demo board (Customer 16, Garcia, Patel, …)
+lives only in `tests/fixtures.ts` as test data — it never ships.
 
 ## Run it
 
@@ -94,15 +99,31 @@ npm start       # serves out/ on http://localhost:4173 (python3 http.server).
                 # Or: npx serve@latest out (Next's verbatim suggestion; :3000).
 ```
 
+## Deploy on Vercel (not deployed yet — needs Westin's Vercel account)
+
+The app is a Next.js static export (`output: "export"` in
+`next.config.ts`), so Vercel serves it as plain files — no Node server,
+no env vars, no `vercel.json` (the Next.js preset auto-detects the
+static export and serves `out/`).
+
+1. Push `dashboard-v2` / `main` to GitHub (`CryptoCode14/feed-store-dashboard`).
+2. Vercel → Add New Project → Import the repo.
+3. Framework Preset: Next.js (auto-detected). Build Command: `npm run build`. Output Directory: auto-detected `out` (leave it — if Vercel ever mis-detects, set it to `out` explicitly). Install Command: `npm install`.
+4. No environment variables to set. Optional, only when the Pi Whisper endpoint exists: `NEXT_PUBLIC_VOICE_ENDPOINT` (the Pi URL); unset means the honest "voice service not connected yet" stub and typed entry works.
+5. Deploy. First deploy lands on the empty board by design; Westin fills the feed list in Settings on the front tablet.
+6. Kiosk links: TV `https://<project>.vercel.app/?role=tv`, front `?role=front`, phone `?role=phone`. HTTPS is included, so the PWA installs and the mic works (plain-`http://` LAN cannot install or record).
+
+What is NOT in the deploy: `telegram/` and `pi/` (Pi services, separate), `supabase/` (migrations only, no project exists). The Pi fallback copy (`out/` → `/opt/feedstore/board`) still works unchanged if the internet dies.
+
 ## Test it (no live hardware)
 
 ```bash
 npm run build                                  # must pass
 npx tsc --noEmit                               # type check
-npm test                                       # vitest unit suite (181 tests, 10 files)
-npm run test:e2e                               # Playwright, incl. offline + privacy tests (45 tests)
-.venv/bin/python -m unittest discover -s tests  # Python gate: parser, local API, design audit (96 tests)
-node --test tests/voice-parser.test.ts          # shared voice-parser rules (18 tests; node:test, not vitest)
+npm test                                       # vitest unit suite (212 tests, 10 files)
+npm run test:e2e                               # Playwright, incl. offline + privacy tests (84 tests, 22 files)
+.venv/bin/python -m unittest discover -s tests  # Python gate: parser, local API, design audit (139 tests)
+node --test tests/voice-parser.test.ts          # shared voice-parser rules (37 tests; node:test, not vitest)
 python3 -m py_compile telegram/*.py pi/*.py    # telegram + pi scripts
 bash -n pi/setup.sh pi/kiosk.sh               # shell scripts
 python3 pi/local_api.py                        # smoke-test the local API (warns: no API token set, pyserial
@@ -120,13 +141,13 @@ python3 -c "import sys; sys.path.insert(0, 'telegram'); from parser import parse
 ```
 app/                  Next.js App Router (layout, page, privacy/, sw.ts, globals.css)
 components/           TvBoard, FrontApp, VoiceEntry, PhoneRemote, SettingsPanel, OnlineStatus (+ colocated .test.tsx; RoleRouter lives in app/page.tsx, only its test file is colocated in components/)
-lib/                  data.ts (mock store + Supabase seam), voice.ts (parser + voice stub), store.tsx, chime.ts
+lib/                  data.ts (pure rules + Supabase seam), voice.ts (parser + voice stub), store.tsx, chime.ts
 public/               manifest.webmanifest, icons, offline.html, brand-logo.png, sw.js (generated by the build)
 supabase/migrations/  001_init.sql (backend-ready, not backend-live)
 telegram/             Pi-direct bot (long polling, PTB 22.8), parser.py, README
 pi/                   setup.sh, systemd units, kiosk.sh, local_api.py
 docs/                 DESIGN.md (the record — behavior, locks, per-pass log), brand-design-system.md, plug-and-play.md
-tests/                Python gate (parser, local API, design audit) + voice-parser.test.ts
+tests/                Python gate (parser, local API, design audit) + voice-parser.test.ts + fixtures.ts (test-only demo board)
 e2e/                  Playwright specs: weigh, weigh65, edge (offline/privacy), phone66, settings67, tv68, tv69, voice70, pass71, pass72
 shot.mjs              screenshot helper (fresh timestamped shots into shots/)
 ```
@@ -151,9 +172,9 @@ imports, Pass 47).
 
 ## Explicitly NOT done yet
 
-- Vercel deploy (needs his Vercel account connected)
+- Vercel deploy (needs his Vercel account connected; steps below)
 - Supabase project (schema ready, project does not exist)
-- Real feed list / real prices (placeholders in Settings)
+- Real feed list / real prices (feed list empty in Settings until Westin supplies it)
 - Telegram bot token (Westin creates it in BotFather)
 - Pi deployment + live scale (scripts syntax-checked, untested on hardware)
 - Voice endpoint on-hardware test (`POST /api/voice` exists in

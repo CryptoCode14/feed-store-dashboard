@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, act } from "@testing-library/react";
 import TvBoard from "./TvBoard";
 import { StoreProvider, useStore, LS_KEY, type Store } from "../lib/store";
-import { INITIAL_ORDERS, DEFAULT_SETTINGS, PLACEHOLDER_FEEDS } from "../lib/data";
+import { DEFAULT_SETTINGS } from "../lib/data";
+import { TEST_ORDERS as INITIAL_ORDERS, TEST_FEEDS as PLACEHOLDER_FEEDS, fixtureState } from "../tests/fixtures";
 import { playChime } from "../lib/chime";
 
 vi.mock("../lib/chime", () => ({
@@ -20,7 +21,10 @@ function Probe({ children }: { children: React.ReactNode }) {
 }
 
 beforeEach(() => {
+  // Fixture board, seeded like the old module defaults (see
+  // TvBoard.test.tsx beforeEach): the live app starts empty.
   localStorage.clear();
+  localStorage.setItem(LS_KEY, JSON.stringify(fixtureState()));
   captured = null;
   mockedPlayChime.mockClear();
   vi.useFakeTimers();

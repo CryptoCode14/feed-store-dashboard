@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, act, within } from "@testing-library/react";
 import FrontApp from "./FrontApp";
 import { StoreProvider, useStore, LS_KEY, type Store } from "../lib/store";
-import { DEFAULT_SETTINGS, INITIAL_ORDERS, PLACEHOLDER_FEEDS } from "../lib/data";
+import { DEFAULT_SETTINGS } from "../lib/data";
+import { TEST_ORDERS as INITIAL_ORDERS, TEST_FEEDS as PLACEHOLDER_FEEDS, fixtureState } from "../tests/fixtures";
 
 let captured: Store | null = null;
 function Probe({ children }: { children: React.ReactNode }) {
@@ -22,9 +23,13 @@ const renderApp = () => {
 };
 
 beforeEach(() => {
-  // Prices persist in localStorage: without this, test 1's edited Feed 7
-  // price (0.50) leaks into test 2, which must see the placeholder 0.32.
+  // Fixture board, seeded like the old module defaults (see
+  // TvBoard.test.tsx beforeEach): the live app starts empty. Prices
+  // persist in localStorage: without the re-seed, test 1's edited
+  // Feed 7 price (0.50) leaks into test 2, which must see the
+  // fixture 0.32.
   localStorage.clear();
+  localStorage.setItem(LS_KEY, JSON.stringify(fixtureState()));
   vi.useFakeTimers();
 });
 
@@ -324,7 +329,7 @@ describe("Settings price edits price new orders", () => {
     expect(screen.getByText(/Order sent/)).toBeInTheDocument();
   });
 
-  it("falls back to placeholder price when no stored price exists", () => {
+  it("rings up at the stored list price", () => {
     const { getByRole } = renderApp();
     fireEvent.click(getByRole("button", { name: /New order/i }));
 
@@ -334,7 +339,7 @@ describe("Settings price edits price new orders", () => {
     const qtyInput = screen.getAllByRole("spinbutton")[1];
     fireEvent.change(qtyInput, { target: { value: "100" } });
 
-    // Placeholder price for Feed 7 is 0.32 -> 32.00, twice (§26):
+    // Fixture list price for Feed 7 is 0.32 -> 32.00, twice (§26):
     // per-feed line amount and ring-up total.
     expect(screen.getAllByText(/\$32\.00/)).toHaveLength(2);
   });
@@ -352,7 +357,7 @@ describe("Settings: negative prices never save", () => {
     fireEvent.change(feedSelect, { target: { value: "7" } });
     const qtyInput = screen.getAllByRole("spinbutton")[1];
     fireEvent.change(qtyInput, { target: { value: "100" } });
-    // Still the placeholder 0.32, not -1.00 — twice (§26): per-feed
+    // Still the fixture 0.32, not -1.00 — twice (§26): per-feed
     // line amount and ring-up total.
     expect(screen.getAllByText(/\$32\.00/)).toHaveLength(2);
   });
@@ -365,7 +370,7 @@ describe("Settings: a half-typed price never zeroes the stored price (Pass 34, �
     const priceInput = screen.getByLabelText("Price per lb for Feed 9 Layer Pellets");
     fireEvent.change(priceInput, { target: { value: "0." } });
     // No error mid-keystroke, and the stored price is untouched: a
-    // new order still rings up at the placeholder 0.41. Before the
+    // new order still rings up at the fixture 0.41. Before the
     // fix, parseFloat("0.") read as 0 and committed $0.00 — the feed
     // rang up free until someone noticed.
     expect(screen.queryByText(/cannot be below \$0\.00/)).not.toBeInTheDocument();
@@ -760,7 +765,7 @@ describe("On the board rail: top 3 with status words, no single current order (D
     renderApp();
     expect(screen.getByText("On the board")).toBeInTheDocument();
     expect(screen.queryByText("Next up on the board")).not.toBeInTheDocument();
-    // Demo board: S. Patel (ready), A. Garcia (missed), L. Chen (waiting).
+    // Fixture board: S. Patel (ready), A. Garcia (missed), L. Chen (waiting).
     expect(screen.getByText("READY")).toBeInTheDocument();
     expect(screen.getByText("MISSED")).toBeInTheDocument();
     expect(screen.getByText("WAITING")).toBeInTheDocument();
@@ -1075,9 +1080,67 @@ describe("Pass 23 (§38): fresh-eyes sweep — each fact once on the voice notic
     // first clause goes; the second keeps the exact scope.
     renderApp();
     fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
-    expect(screen.getByText("No real price list exists yet. These prices are placeholders.")).toBeInTheDocument();
     expect(screen.queryByText(/update everywhere/)).toBeNull();
     expect(screen.getByText("Any price you change here is used for every new order from now on.")).toBeInTheDocument();
+  });
+
+  it("with an empty feed list, Settings says the list is empty and offers Add feed", () => {
+    // The live app starts with no feed list (no placeholder prices):
+    // the panel must say so plainly and offer the way to fill it in,
+    // not render an empty price table.
+    localStorage.setItem(LS_KEY, JSON.stringify(fixtureState({ feeds: [] })));
+    renderApp();
+    fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
+    expect(screen.getByText(/No feeds in the list yet/)).toBeInTheDocument();
+    expect(document.querySelector("table")).toBeNull();
+    expect(screen.getByRole("button", { name: "Add feed" })).toBeInTheDocument();
+    expect(screen.getByLabelText("New feed number")).toBeInTheDocument();
+    expect(screen.getByLabelText("New feed name")).toBeInTheDocument();
+    expect(screen.getByLabelText("New feed price per lb")).toBeInTheDocument();
+  });
+
+  it("Add feed puts the feed on the list, and the order form offers it", () => {
+    // The list is filled in from Settings: a feed added here appears
+    // in the order form's feed picker with its name and price.
+    localStorage.setItem(LS_KEY, JSON.stringify(fixtureState({ feeds: [] })));
+    renderApp();
+    fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
+    fireEvent.change(screen.getByLabelText("New feed number"), { target: { value: "12" } });
+    fireEvent.change(screen.getByLabelText("New feed name"), { target: { value: "Test Feed" } });
+    fireEvent.change(screen.getByLabelText("New feed price per lb"), { target: { value: "0.35" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add feed" }));
+    expect(screen.getByLabelText("Price per lb for Feed 12 Test Feed")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /New order/i }));
+    expect(screen.getByRole("option", { name: "Feed 12 · Test Feed" })).toBeInTheDocument();
+  });
+
+  it("Add feed refuses a duplicate number, a missing name, and a zero price", () => {
+    localStorage.setItem(LS_KEY, JSON.stringify(fixtureState({ feeds: [] })));
+    renderApp();
+    fireEvent.click(screen.getByRole("button", { name: /Settings/i }));
+    fireEvent.change(screen.getByLabelText("New feed number"), { target: { value: "12" } });
+    fireEvent.change(screen.getByLabelText("New feed name"), { target: { value: "Test Feed" } });
+    fireEvent.change(screen.getByLabelText("New feed price per lb"), { target: { value: "0.35" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add feed" }));
+    // Duplicate number.
+    fireEvent.change(screen.getByLabelText("New feed number"), { target: { value: "12" } });
+    fireEvent.change(screen.getByLabelText("New feed name"), { target: { value: "Other" } });
+    fireEvent.change(screen.getByLabelText("New feed price per lb"), { target: { value: "0.40" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add feed" }));
+    expect(screen.getByText("Feed 12 is already on the list.")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Price per lb for Feed 12 Other")).toBeNull();
+    // Missing name.
+    fireEvent.change(screen.getByLabelText("New feed number"), { target: { value: "13" } });
+    fireEvent.change(screen.getByLabelText("New feed name"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("New feed price per lb"), { target: { value: "0.40" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add feed" }));
+    expect(screen.getByText("Enter a feed name.")).toBeInTheDocument();
+    // Zero price.
+    fireEvent.change(screen.getByLabelText("New feed name"), { target: { value: "Other" } });
+    fireEvent.change(screen.getByLabelText("New feed price per lb"), { target: { value: "0" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add feed" }));
+    expect(screen.getByText("Enter a price over $0.00 per lb.")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Price per lb for Feed 13 Other")).toBeNull();
   });
 });
 
@@ -1264,7 +1327,7 @@ describe("Pass 90 (§104): a plain typed order sentence lands as an order, not t
     approvalAsOrder(16, "Feed 7 · Cracked Corn", "400 lbs");
   });
 
-  it("the placeholder's own example approves: customer 16 feed 7, no quantity yet", () => {
+  it("customer 16 feed 7, no quantity yet, approves as an order", () => {
     renderApp();
     typeOrder("customer 16 feed 7");
     approvalAsOrder(16, "Feed 7 · Cracked Corn");
@@ -1756,7 +1819,7 @@ describe("Pass 53 (§68): captured-line price + annotation read the order that h
     // Before the fix both lookups took the first order for the
     // customer (the Cracked Corn order), found no Barley line, and
     // priced at live + dropped the annotation — probe53-b caught the
-    // annotation live, the price only because the placeholder prices
+    // annotation live, the price only because the fixture prices
     // happened to match. The strip rule itself (§67.3) is untouched:
     // this is the per-line price/annotation lookup, feed-aware like
     // the receiveWeighResult match (§66.2).
@@ -2061,5 +2124,41 @@ describe("Pass 64 (§79): pruned weighs and the strip at the 20 cap", () => {
     expect(document.querySelectorAll('[data-testid^="weighed-card-"]')).toHaveLength(20);
     expect(screen.queryAllByTestId("weighed-card-24")).toHaveLength(0);
     expect(screen.getAllByTestId("weighed-card-43")).toHaveLength(2);
+  });
+});
+
+describe("Live app starts empty (§111): fresh load with no saved state", () => {
+  const typeOrder = (text: string) => {
+    const input = screen.getByPlaceholderText(/Type it like you would say it/);
+    fireEvent.change(input, { target: { value: text } });
+    fireEvent.keyDown(input, { key: "Enter" });
+  };
+  const voiceSection = () =>
+    screen.getByText("Talk to take an order").closest("section") as HTMLElement;
+
+  it("shows an empty board, an empty feed picker, and the empty-list note", () => {
+    localStorage.clear();
+    renderApp();
+    expect(screen.getByText("Board is clear. Nothing waiting to pull.")).toBeInTheDocument();
+    expect(screen.getByText(/No feeds in the list yet/)).toBeInTheDocument();
+    const options = screen.getAllByRole("option");
+    expect(options).toHaveLength(1);
+    expect(options[0]).toHaveTextContent("Pick a feed");
+    fireEvent.click(screen.getByRole("button", { name: "Weigh-ins" }));
+    expect(screen.getByText("No orders yet.")).toBeInTheDocument();
+  });
+
+  it("an order for a feed with no price cannot send — never a $0.00 ring-up", () => {
+    // Voice can fill a feed number that is not on the list; the form
+    // must refuse it with the no-price error, never a $0.00 ring-up.
+    localStorage.clear();
+    renderApp();
+    typeOrder("customer 16 feed 7 100 pounds");
+    const voice = within(voiceSection());
+    fireEvent.click(voice.getByRole("button", { name: "Send order" }));
+    expect(screen.getByText("Filled in. Customer 16, Feed 7. Check it, then send it.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Send order$/i }));
+    expect(screen.getByText("Line 1: Feed 7 has no price yet — set it in Settings.")).toBeInTheDocument();
+    expect(screen.queryByText(/Order sent/)).toBeNull();
   });
 });

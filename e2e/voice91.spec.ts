@@ -8,8 +8,11 @@
 // approves as a weigh capture: "corn capture" reads FULL WEIGHT, never
 // ORDER.
 import { test, expect } from "@playwright/test";
+import { seedState } from "./seed";
+import { fixtureState } from "../tests/fixtures";
 
 test("a shorthand order approves as ORDER and lands on TV and phone (Pass 91, §105)", async ({ page }) => {
+  await seedState(page, fixtureState({ orders: [], scheduled: [] }));
   await page.goto("/?role=front");
   await expect(page.getByRole("heading", { name: "Talk to take an order" })).toBeVisible();
   await page.getByPlaceholder(/Type it like you would say it/).fill("customer 42 corn 400 pounds");
@@ -42,6 +45,7 @@ test("a shorthand order approves as ORDER and lands on TV and phone (Pass 91, §
 });
 
 test("a shorthand for the other end of the list approves and lands at $60.00 (Pass 91, §105)", async ({ page }) => {
+  await seedState(page, fixtureState({ orders: [], scheduled: [] }));
   await page.goto("/?role=front");
   await expect(page.getByRole("heading", { name: "Talk to take an order" })).toBeVisible();
   await page.getByPlaceholder(/Type it like you would say it/).fill("customer 41 wants 200 pounds of alfalfa");
@@ -67,6 +71,7 @@ test("a shorthand for the other end of the list approves and lands at $60.00 (Pa
 });
 
 test("'pellets' now asks which pellets, and a shorthand with a weigh word is still a capture (Pass 91, §105; Pass 92, §106)", async ({ page }) => {
+  await seedState(page, fixtureState({ orders: [], scheduled: [] }));
   await page.goto("/?role=front");
   await expect(page.getByRole("heading", { name: "Talk to take an order" })).toBeVisible();
   await page.getByPlaceholder(/Type it like you would say it/).fill("customer 42 pellets 200 pounds");

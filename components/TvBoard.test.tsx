@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, act, within } from "@testing-library/react";
 import TvBoard from "./TvBoard";
 import { StoreProvider, useStore, LS_KEY, type Store } from "../lib/store";
-import { INITIAL_ORDERS, DEFAULT_SETTINGS, PLACEHOLDER_FEEDS } from "../lib/data";
+import { DEFAULT_SETTINGS } from "../lib/data";
+import { TEST_ORDERS as INITIAL_ORDERS, TEST_FEEDS as PLACEHOLDER_FEEDS, fixtureState } from "../tests/fixtures";
 
 let captured: Store | null = null;
 function Probe({ children }: { children: React.ReactNode }) {
@@ -11,7 +12,11 @@ function Probe({ children }: { children: React.ReactNode }) {
 }
 
 beforeEach(() => {
+  // Fixture board, seeded like the old module defaults: the live app
+  // starts empty, so tests that need a populated board seed it here
+  // (tests/fixtures.ts — test data only, never shipped).
   localStorage.clear();
+  localStorage.setItem(LS_KEY, JSON.stringify(fixtureState()));
   captured = null;
   vi.useFakeTimers();
 });
@@ -737,5 +742,21 @@ describe("Pass 20 (§35): Done column at 0 done says zero once", () => {
     expect(doneCol.textContent).not.toContain("Today by feed");
     // "0 done" said once inside the column (the summary line only).
     expect(doneCol.textContent!.match(/0 done/g)).toHaveLength(1);
+  });
+});
+
+describe("Live app starts empty (§111): fresh load with no saved state", () => {
+  it("shows OPEN outlines and the clear band, no tickets, footer 0 orders", () => {
+    localStorage.clear();
+    render(
+      <StoreProvider>
+        <TvBoard />
+      </StoreProvider>
+    );
+    expect(screen.getByText("Board is clear beyond these orders")).toBeInTheDocument();
+    expect(screen.getByText("All caught up for now")).toBeInTheDocument();
+    expect(screen.getAllByText("Open")).toHaveLength(8);
+    expect(document.querySelectorAll("article").length).toBe(0);
+    expect(screen.getByText("0 orders · oldest waiting 0 min · 0 done")).toBeInTheDocument();
   });
 });

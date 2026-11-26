@@ -4,8 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { Mic, Send, Pencil, VolumeX } from "lucide-react";
 import { BorderBeam } from "border-beam";
 import { ThinkingOrb } from "thinking-orbs";
-import { parseVoiceText, startRecording, voiceServiceConnected, ParsedOrder, PELLETS_QUESTION } from "../lib/voice";
+import { parseVoiceText, startRecording, voiceServiceConnected, ParsedOrder, pelletsQuestion } from "../lib/voice";
 import { feedName } from "../lib/data";
+import { useStore } from "../lib/store";
 
 const WORD_TO_NUM: Record<string, number> = {
   zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9,
@@ -22,6 +23,13 @@ export default function VoiceEntry({
   onOrderReady: (draft: { customerNumber: number; feedNumber?: number; quantityLb?: number; delivery: boolean }) => void;
 }) {
   const connected = voiceServiceConnected();
+  // The parser resolves feed names from this list, and only from it
+  // (lib/voice.ts): with no list yet, only numeric feeds ("feed 7")
+  // resolve and names ask "Which feed?". The pellets question is
+  // built from the same list, so it names the store's real pellet
+  // feeds — or is null when the list has fewer than two.
+  const { feeds } = useStore();
+  const pelletsQ = pelletsQuestion(feeds);
   const [isListening, setIsListening] = useState(false);
   const [listeningError, setListeningError] = useState(false);
   const recordingRef = useRef<{ stop: () => void } | null>(null);
@@ -39,9 +47,9 @@ export default function VoiceEntry({
   const [approval, setApproval] = useState<{ parsed: ParsedOrder; draft: any } | null>(null);
   const [ambiguityOptions, setAmbiguityOptions] = useState<{ a: string; b: string } | null>(null);
   const [pendingAmbiguous, setPendingAmbiguous] = useState<{ raw: string; parsed: ParsedOrder } | null>(null);
-  // Pass 92 (§106): the two feeds "pellets" could mean (9 Layer Pellets,
-  // 11 Alfalfa Pellets), shown as two tap choices while the pellets
-  // question is pending. Same shape as the ambiguity buttons below.
+  // Pass 92 (§106): the feeds "pellets" could mean on the store's
+  // list, shown as tap choices while the pellets question is pending.
+  // Same shape as the ambiguity buttons below.
   const [feedChoiceOptions, setFeedChoiceOptions] = useState<number[] | null>(null);
   // Partial order waiting on the one short question ("Which customer?" …).
   // A fragment answer merges into it instead of starting over and losing it.
@@ -105,7 +113,7 @@ export default function VoiceEntry({
     setAmbiguityOptions(null);
     setFeedChoiceOptions(null);
 
-    let parsed = parseVoiceText(text);
+    let parsed = parseVoiceText(text, feeds);
     if (pendingParsed) {
       // Pass 50 (§65): a fragment answer to the pending question used to
       // die two ways, and both were the clerk answering the exact
@@ -204,9 +212,10 @@ export default function VoiceEntry({
         if (
           parsed.feedNumber === undefined &&
           parsed.customerNumber !== undefined &&
-          parsed.feedCandidates !== undefined
+          parsed.feedCandidates !== undefined &&
+          pelletsQ
         ) {
-          parsed.question = PELLETS_QUESTION;
+          parsed.question = pelletsQ;
         }
         // Pass 92 (§106): answering the pellets question BY TYPING the
         // feed completes the same way a tap does (see chooseFeedChoice):
@@ -270,7 +279,7 @@ export default function VoiceEntry({
     // question — a missing customer is asked first ("Which
     // customer?"), and the candidates ride on the pending parse until
     // the customer is answered.
-    if (parsed.feedCandidates !== undefined && parsed.question === PELLETS_QUESTION) {
+    if (parsed.feedCandidates !== undefined && pelletsQ !== null && parsed.question === pelletsQ) {
       setPendingParsed(parsed);
       setFeedChoiceOptions(parsed.feedCandidates);
       addPiMessage(parsed.question);
@@ -313,12 +322,13 @@ export default function VoiceEntry({
     if (
       resolved.feedCandidates !== undefined &&
       resolved.feedNumber === undefined &&
-      resolved.customerNumber !== undefined
+      resolved.customerNumber !== undefined &&
+      pelletsQ
     ) {
-      resolved.question = PELLETS_QUESTION;
+      resolved.question = pelletsQ;
       setPendingParsed(resolved);
       setFeedChoiceOptions(resolved.feedCandidates);
-      addPiMessage(PELLETS_QUESTION);
+      addPiMessage(pelletsQ);
       return;
     }
     continueParsed(resolved);
@@ -506,8 +516,8 @@ export default function VoiceEntry({
 
       {/* Pass 92 (§106): the pellets tap-choice — same row shape as the
           ambiguity buttons above, same 56px height, full feed names so
-          the clerk taps what they mean. Labels come from feedName() so
-          they can never drift from the feed list. */}
+          the clerk taps what they mean. Labels come from the store's
+          feed list so they can never drift from it. */}
       {feedChoiceOptions && (
         <div className="mb-3 flex gap-2">
           {feedChoiceOptions.map((n) => (
@@ -518,7 +528,7 @@ export default function VoiceEntry({
               className="btn btn-primary flex-1"
               style={{ height: 56 }}
             >
-              {feedName(n)}
+              {feeds.find((f) => f.feedNumber === n)?.feedName ?? feedName(n)}
             </button>
           ))}
         </div>
@@ -531,7 +541,7 @@ export default function VoiceEntry({
           </div>
           {approval.parsed.feedNumber !== undefined && (
             <div className="text-[15px] text-ink-soft mb-1">
-              Feed {approval.parsed.feedNumber} · {feedName(approval.parsed.feedNumber)}
+              Feed {approval.parsed.feedNumber} · {feeds.find((f) => f.feedNumber === approval.parsed.feedNumber)?.feedName ?? feedName(approval.parsed.feedNumber)}
             </div>
           )}
           {approval.parsed.quantityLb && (

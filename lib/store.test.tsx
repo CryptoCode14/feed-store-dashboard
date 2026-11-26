@@ -1,7 +1,8 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
 import { renderHook, act, type RenderHookResult } from "@testing-library/react";
 import { StoreProvider, useStore, LS_KEY, ROLE_KEY, TAB_ROLE_KEY, type Store } from "./store";
-import { INITIAL_ORDERS, orderCost, perFeedAmounts } from "./data";
+import { orderCost, perFeedAmounts } from "./data";
+import { TEST_ORDERS as INITIAL_ORDERS, fixtureState } from "../tests/fixtures";
 
 const wrapper = ({ children }: { children: React.ReactNode }) => <StoreProvider>{children}</StoreProvider>;
 
@@ -12,7 +13,10 @@ let hook: RenderHookResult<Store, unknown>;
 const getStore = () => hook.result.current;
 
 beforeEach(() => {
+  // Fixture board, seeded like the old module defaults (see
+  // TvBoard.test.tsx beforeEach): the live app starts empty.
   localStorage.clear();
+  localStorage.setItem(LS_KEY, JSON.stringify(fixtureState()));
   sessionStorage.clear();
   vi.spyOn(console, "error").mockImplementation(() => {});
   hook = renderHook(() => useStore(), { wrapper });
@@ -303,7 +307,7 @@ describe("price freeze at attach (Pass 54, §69)", () => {
   // where that rule is enforced for captures: the captured lines
   // bake the price at weigh time, and the front reads the baked
   // price back, so no later edit can move them (probe54-B caught
-  // the hole: a foreign feed baked the STATIC placeholder price
+  // the hole: a foreign feed baked the PRE-EDIT list price
   // while the banner priced it at the live list).
   it("a price edit before the weigh still prices the ordered feed at the order's own price", () => {
     const store = getStore();
@@ -318,7 +322,7 @@ describe("price freeze at attach (Pass 54, §69)", () => {
     expect(orderCost(after)).toBeCloseTo(57.6, 2);
   });
 
-  it("a foreign feed in a mixed capture takes the LIVE list price at weigh time, not the static placeholder", () => {
+  it("a foreign feed in a mixed capture takes the LIVE list price at weigh time, not the pre-edit list", () => {
     const store = getStore();
     act(() => store.updateFeedPrice(8, 0.5));
     act(() =>
@@ -338,7 +342,7 @@ describe("price freeze at attach (Pass 54, §69)", () => {
     expect(orderCost(after)).toBeCloseTo(107.6, 2);
   });
 
-  it("without an edit, the foreign feed takes the placeholder list price", () => {
+  it("without an edit, the foreign feed takes the list price", () => {
     const store = getStore();
     act(() =>
       store.receiveWeighResult(17, [
@@ -629,5 +633,27 @@ describe("per-tab role at hydration (Pass 55, §70): a new tab never inherits an
     act(() => getStore().updateSettings({ role: "phone" }));
     expect(localStorage.getItem(ROLE_KEY)).toBe("phone");
     expect(sessionStorage.getItem(TAB_ROLE_KEY)).toBe("phone");
+  });
+});
+
+describe("live app starts empty (§111)", () => {
+  it("a fresh load with no saved state has no orders, no scheduled, no feeds", () => {
+    localStorage.clear();
+    sessionStorage.clear();
+    const { result } = renderHook(() => useStore(), { wrapper });
+    expect(result.current.orders).toEqual([]);
+    expect(result.current.scheduled).toEqual([]);
+    expect(result.current.feeds).toEqual([]);
+  });
+
+  it("addFeed appends to the list and ignores a duplicate number", () => {
+    const store = getStore();
+    expect(getStore().feeds).toHaveLength(5);
+    act(() => store.addFeed({ feedNumber: 12, feedName: "Test Feed", pricePerLb: 0.35 }));
+    expect(getStore().feeds).toHaveLength(6);
+    expect(getStore().feeds[5]).toEqual({ feedNumber: 12, feedName: "Test Feed", pricePerLb: 0.35 });
+    act(() => store.addFeed({ feedNumber: 12, feedName: "Other", pricePerLb: 0.4 }));
+    expect(getStore().feeds).toHaveLength(6);
+    expect(getStore().feeds[5].feedName).toBe("Test Feed");
   });
 });
