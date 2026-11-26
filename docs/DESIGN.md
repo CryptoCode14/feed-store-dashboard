@@ -4577,6 +4577,8 @@ Stamp 202611260116, real build `h-_B5YodZDyST-Hi9HQw1`, :4173. All 7 shots read:
 
 ### 108.7 Push record
 
+- PUSHED TO MAIN: save point at this pass. dashboard-v2 `b7b1334` ("Pass 94: bot pellets parity — Telegram asks 'Which pellets: Layer or Alfalfa?' (text path; keyboard deferred); §108"), merged to main as `079c58f` ("Merge dashboard-v2 into main (save point, Pass 94)"), pushed 2026-11-26 ~01:30 UTC via gh HTTPS as CryptoCode14. Verified on origin: main `079c58f`, dashboard-v2 is this record commit. Work continues on dashboard-v2; push again at the next green checkpoint. The :4173 server is the plain `python3 -m http.server 4173 -d out` (npm → sh 41929 → python 41930), still alive at pass end, serving the rebuilt `out/` (real build `h-_B5YodZDyST-Hi9HQw1`).
+
 ### 108.8 Observations + what's next
 
 - **The bot/front pellets gap is closed on the text path; the tap path is the remaining half.** The keyboard follow-up is scoped in §108.4 (CallbackQueryHandler + `pellets:9` / `pellets:11` data + shared `_pellets_choice` helper). Until it lands, Telegram clerks type "layer" / "9" — the same words the front's tap buttons send.
