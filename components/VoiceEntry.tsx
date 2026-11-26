@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Mic, Send, Pencil, VolumeX } from "lucide-react";
 import { BorderBeam } from "border-beam";
 import { ThinkingOrb } from "thinking-orbs";
-import { parseVoiceText, startRecording, voiceServiceConnected, ParsedOrder } from "../lib/voice";
+import { parseVoiceText, startRecording, voiceServiceConnected, ParsedOrder, PELLETS_QUESTION } from "../lib/voice";
 import { feedName } from "../lib/data";
 
 const WORD_TO_NUM: Record<string, number> = {
@@ -39,6 +39,10 @@ export default function VoiceEntry({
   const [approval, setApproval] = useState<{ parsed: ParsedOrder; draft: any } | null>(null);
   const [ambiguityOptions, setAmbiguityOptions] = useState<{ a: string; b: string } | null>(null);
   const [pendingAmbiguous, setPendingAmbiguous] = useState<{ raw: string; parsed: ParsedOrder } | null>(null);
+  // Pass 92 (§106): the two feeds "pellets" could mean (9 Layer Pellets,
+  // 11 Alfalfa Pellets), shown as two tap choices while the pellets
+  // question is pending. Same shape as the ambiguity buttons below.
+  const [feedChoiceOptions, setFeedChoiceOptions] = useState<number[] | null>(null);
   // Partial order waiting on the one short question ("Which customer?" …).
   // A fragment answer merges into it instead of starting over and losing it.
   const [pendingParsed, setPendingParsed] = useState<ParsedOrder | null>(null);
@@ -99,6 +103,7 @@ export default function VoiceEntry({
     addUserMessage(text);
     setApproval(null);
     setAmbiguityOptions(null);
+    setFeedChoiceOptions(null);
 
     let parsed = parseVoiceText(text);
     if (pendingParsed) {
@@ -167,6 +172,10 @@ export default function VoiceEntry({
           delivery: parsed.delivery ?? pendingParsed.delivery,
           ambiguous: parsed.ambiguous ?? pendingParsed.ambiguous,
           ambiguousField: parsed.ambiguousField ?? pendingParsed.ambiguousField,
+          // Pass 92 (§106): the pellets candidates ride on the pending
+          // parse, so answering "Which customer?" first still surfaces
+          // the pellets question next instead of dropping the word.
+          feedCandidates: parsed.feedCandidates ?? pendingParsed.feedCandidates,
         };
         // Pass 90 (§104): while a weigh question is pending, a fragment
         // answers THAT question — "feed 7" fills the missing feed and the
@@ -179,6 +188,37 @@ export default function VoiceEntry({
         else if (parsed.action === "full" && parsed.feedNumber === undefined) parsed.question = "Which feed?";
         else if (parsed.action === undefined) parsed.question = "Tare or full weight?";
         else delete parsed.question;
+        // Pass 92 (§106): the "pellets" word raises a FEED question, not
+        // the weigh question — while the feed is unresolved and the
+        // customer is known, the specific question replaces the generic
+        // one (order, capture, and tare variants alike). A fragment that
+        // does NOT resolve the feed ("pellets" typed while the weigh
+        // question is pending) therefore asks the pellets question
+        // instead of re-asking the weigh question.
+        if (
+          parsed.feedNumber === undefined &&
+          parsed.customerNumber !== undefined &&
+          parsed.feedCandidates !== undefined
+        ) {
+          parsed.question = PELLETS_QUESTION;
+        }
+        // Pass 92 (§106): answering the pellets question BY TYPING the
+        // feed completes the same way a tap does (see chooseFeedChoice):
+        // the pellets question is a FEED question, so once the feed is
+        // named the sentence is complete — an action-less order approves
+        // as ORDER. The weigh question is different: a feed fragment
+        // while THAT question is pending fills the feed and the weigh
+        // question stands (§104.4). The distinction is the pending
+        // question, and the candidates on it are the marker.
+        if (
+          pendingParsed.feedCandidates !== undefined &&
+          parsed.feedNumber !== undefined &&
+          parsed.action === undefined &&
+          parsed.ambiguous === undefined
+        ) {
+          delete parsed.question;
+          delete parsed.feedCandidates;
+        }
       }
     } else {
       setPendingParsed(null);
@@ -216,6 +256,21 @@ export default function VoiceEntry({
       return;
     }
 
+    // Pass 92 (§106): "pellets" names two feeds — ask WHICH pellets,
+    // with two tap choices, instead of the generic question. This one
+    // branch serves the fresh sentence and the merged fragment alike:
+    // both arrive here with the pellets question and the candidates on
+    // the parse. The question only fires when it IS the current
+    // question — a missing customer is asked first ("Which
+    // customer?"), and the candidates ride on the pending parse until
+    // the customer is answered.
+    if (parsed.feedCandidates !== undefined && parsed.question === PELLETS_QUESTION) {
+      setPendingParsed(parsed);
+      setFeedChoiceOptions(parsed.feedCandidates);
+      addPiMessage(parsed.question);
+      return;
+    }
+
     continueParsed(parsed);
   };
 
@@ -242,12 +297,45 @@ export default function VoiceEntry({
     else if (resolved.action === "full" && resolved.feedNumber === undefined) resolved.question = "Which feed?";
     else if (resolved.action === undefined) resolved.question = "Tare or full weight?";
     else delete resolved.question;
+    // Pass 92 (§106): the resolved parse may still carry the pellets
+    // candidates ("customer sixteen pellets 200 pounds" was ambiguous
+    // AND pellets-named) — the feed question surfaces once the number
+    // is settled, instead of the generic weigh question.
+    if (
+      resolved.feedCandidates !== undefined &&
+      resolved.feedNumber === undefined &&
+      resolved.customerNumber !== undefined
+    ) {
+      resolved.question = PELLETS_QUESTION;
+      setPendingParsed(resolved);
+      setFeedChoiceOptions(resolved.feedCandidates);
+      addPiMessage(PELLETS_QUESTION);
+      return;
+    }
+    continueParsed(resolved);
+  };
+
+  // Pass 92 (§106): tapping a pellets choice completes the parse exactly
+  // as if the clerk had typed that feed. The tap IS the feed name — the
+  // completed sentence reads under the Pass 90 order rule: a customer +
+  // feed with no action word approves as ORDER; a weigh word already in
+  // the sentence keeps its FULL WEIGHT / TARE label. The pending parse
+  // carries the customer, quantity, and action; only the feed was
+  // missing, and the tap fills it.
+  const chooseFeedChoice = (feedNumber: number) => {
+    setFeedChoiceOptions(null);
+    if (!pendingParsed) return;
+    const resolved: ParsedOrder = { ...pendingParsed, feedNumber };
+    delete resolved.feedCandidates;
+    if (resolved.customerNumber === undefined) resolved.question = "Which customer?";
+    else delete resolved.question;
     continueParsed(resolved);
   };
 
   const fixIt = () => {
     setApproval(null);
     setAmbiguityOptions(null);
+    setFeedChoiceOptions(null);
     setPendingParsed(null);
   };
 
@@ -260,6 +348,7 @@ export default function VoiceEntry({
     addPiMessage(`Filled in. Customer ${customerNumber}, Feed ${feedNumber ?? "?"}. Check it, then send it.`);
     setApproval(null);
     setAmbiguityOptions(null);
+    setFeedChoiceOptions(null);
     setPendingParsed(null);
   };
 
@@ -403,6 +492,26 @@ export default function VoiceEntry({
           >
             {ambiguityOptions.b}
           </button>
+        </div>
+      )}
+
+      {/* Pass 92 (§106): the pellets tap-choice — same row shape as the
+          ambiguity buttons above, same 56px height, full feed names so
+          the clerk taps what they mean. Labels come from feedName() so
+          they can never drift from the feed list. */}
+      {feedChoiceOptions && (
+        <div className="mb-3 flex gap-2">
+          {feedChoiceOptions.map((n) => (
+            <button
+              key={n}
+              type="button"
+              onClick={() => chooseFeedChoice(n)}
+              className="btn btn-primary flex-1"
+              style={{ height: 56 }}
+            >
+              {feedName(n)}
+            </button>
+          ))}
         </div>
       )}
 

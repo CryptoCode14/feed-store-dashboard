@@ -1353,13 +1353,135 @@ describe("Pass 91 (§105): a single-word feed shorthand lands as an order, a rej
   });
 
   it("'pellets' still asks — it names two feeds, so no approval card appears", () => {
+    // Pass 92 (§106): the question is now the specific one — "Which
+    // pellets: Layer or Alfalfa?" with two tap choices — not the generic
+    // "Tare or full weight?" / "Which feed?" this test used to expect.
+    // The word still asks, and still no approval card appears.
     renderApp();
     typeOrder("customer 16 pellets 200 pounds");
-    expect(screen.getByText("Tare or full weight?", { exact: true })).toBeInTheDocument();
+    expect(screen.getByText("Which pellets: Layer or Alfalfa?", { exact: true })).toBeInTheDocument();
     expect(screen.queryByText("Order", { exact: true })).toBeNull();
     typeOrder("customer 16 pellets capture");
-    expect(screen.getByText("Which feed?", { exact: true })).toBeInTheDocument();
+    // The transcript keeps both asks: the question appears twice, once
+    // per sentence, and still no approval card.
+    expect(screen.getAllByText("Which pellets: Layer or Alfalfa?", { exact: true })).toHaveLength(2);
     expect(screen.queryByText("Order", { exact: true })).toBeNull();
+  });
+});
+
+describe("Pass 92 (§106): 'Which pellets?' is a tap-choice — Layer or Alfalfa, same approval as typing the feed", () => {
+  const typeOrder = (text: string) => {
+    const input = screen.getByPlaceholderText(/Type it like you would say it/);
+    fireEvent.change(input, { target: { value: text } });
+    fireEvent.keyDown(input, { key: "Enter" });
+  };
+  const voiceSection = () =>
+    screen.getByText("Talk to take an order").closest("section") as HTMLElement;
+  const tapChoice = (name: string) => {
+    fireEvent.click(screen.getByRole("button", { name, exact: true }));
+  };
+
+  it("asks which pellets with two tap choices, no approval card yet", () => {
+    renderApp();
+    typeOrder("customer 16 pellets 200 pounds");
+    const voice = within(voiceSection());
+    expect(voice.getByText("Which pellets: Layer or Alfalfa?", { exact: true })).toBeInTheDocument();
+    expect(voice.getByRole("button", { name: "Layer Pellets", exact: true })).toBeInTheDocument();
+    expect(voice.getByRole("button", { name: "Alfalfa Pellets", exact: true })).toBeInTheDocument();
+    expect(voice.queryByText("Order", { exact: true })).toBeNull();
+    expect(screen.queryByText("Tare or full weight?", { exact: true })).toBeNull();
+    expect(screen.queryByText("Which feed?", { exact: true })).toBeNull();
+  });
+
+  it("tapping Layer Pellets approves as ORDER for Feed 9, exactly as typing 'layer pellets' would", () => {
+    renderApp();
+    typeOrder("customer 16 pellets 200 pounds");
+    tapChoice("Layer Pellets");
+    const voice = within(voiceSection());
+    expect(voice.getByText("Customer 16", { exact: true })).toBeInTheDocument();
+    expect(voice.getByText("Feed 9 · Layer Pellets")).toBeInTheDocument();
+    expect(voice.getByText("200 lbs")).toBeInTheDocument();
+    expect(voice.getByText("Order", { exact: true })).toBeInTheDocument();
+    // The question bubble stays in the transcript as the record of what
+    // was asked — but the choice buttons are gone once tapped.
+    expect(voice.queryByRole("button", { name: "Layer Pellets", exact: true })).toBeNull();
+    expect(voice.queryByRole("button", { name: "Alfalfa Pellets", exact: true })).toBeNull();
+  });
+
+  it("tapping Alfalfa Pellets approves as ORDER for Feed 11", () => {
+    renderApp();
+    typeOrder("customer 16 pellets 200 pounds");
+    tapChoice("Alfalfa Pellets");
+    const voice = within(voiceSection());
+    expect(voice.getByText("Feed 11 · Alfalfa Pellets")).toBeInTheDocument();
+    expect(voice.getByText("200 lbs")).toBeInTheDocument();
+    expect(voice.getByText("Order", { exact: true })).toBeInTheDocument();
+  });
+
+  it("a capture sentence plus a tap still approves FULL WEIGHT, never ORDER", () => {
+    renderApp();
+    typeOrder("customer 16 pellets capture");
+    expect(screen.getByText("Which pellets: Layer or Alfalfa?", { exact: true })).toBeInTheDocument();
+    tapChoice("Layer Pellets");
+    const voice = within(voiceSection());
+    expect(voice.getByText("Feed 9 · Layer Pellets")).toBeInTheDocument();
+    expect(voice.getByText("Full Weight")).toBeInTheDocument();
+    expect(voice.queryByText("Order", { exact: true })).toBeNull();
+  });
+
+  it("a tare sentence plus a tap still approves TARE", () => {
+    renderApp();
+    typeOrder("customer 16 pellets tare");
+    expect(screen.getByText("Which pellets: Layer or Alfalfa?", { exact: true })).toBeInTheDocument();
+    tapChoice("Alfalfa Pellets");
+    const voice = within(voiceSection());
+    expect(voice.getByText("Feed 11 · Alfalfa Pellets")).toBeInTheDocument();
+    expect(voice.getByText("Tare")).toBeInTheDocument();
+    expect(voice.queryByText("Order", { exact: true })).toBeNull();
+  });
+
+  it("typing the feed name after the question completes the same way as a tap", () => {
+    renderApp();
+    typeOrder("customer 16 pellets 200 pounds");
+    typeOrder("layer");
+    const voice = within(voiceSection());
+    expect(voice.getByText("Feed 9 · Layer Pellets")).toBeInTheDocument();
+    expect(voice.getByText("Order", { exact: true })).toBeInTheDocument();
+  });
+
+  it("typing the feed number after the question completes the same way as a tap", () => {
+    renderApp();
+    typeOrder("customer 16 pellets 200 pounds");
+    typeOrder("11");
+    const voice = within(voiceSection());
+    expect(voice.getByText("Feed 11 · Alfalfa Pellets")).toBeInTheDocument();
+    expect(voice.getByText("Order", { exact: true })).toBeInTheDocument();
+  });
+
+  it("no customer asks for the customer first, then the pellets question surfaces", () => {
+    renderApp();
+    typeOrder("pellets 200 pounds");
+    expect(screen.getByText("Which customer?", { exact: true })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Layer Pellets", exact: true })).toBeNull();
+    typeOrder("customer 16");
+    expect(screen.getByText("Which pellets: Layer or Alfalfa?", { exact: true })).toBeInTheDocument();
+    tapChoice("Alfalfa Pellets");
+    const voice = within(voiceSection());
+    expect(voice.getByText("Feed 11 · Alfalfa Pellets")).toBeInTheDocument();
+    expect(voice.getByText("Order", { exact: true })).toBeInTheDocument();
+  });
+
+  it("an ambiguous number plus pellets settles the number first, then asks which pellets", () => {
+    renderApp();
+    typeOrder("customer sixteen pellets 200 pounds");
+    expect(screen.getByText("Did you say 16 or 60? Tap one:", { exact: true })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "16", exact: true }));
+    expect(screen.getByText("Which pellets: Layer or Alfalfa?", { exact: true })).toBeInTheDocument();
+    tapChoice("Layer Pellets");
+    const voice = within(voiceSection());
+    expect(voice.getByText("Customer 16", { exact: true })).toBeInTheDocument();
+    expect(voice.getByText("Feed 9 · Layer Pellets")).toBeInTheDocument();
+    expect(voice.getByText("Order", { exact: true })).toBeInTheDocument();
   });
 });
 

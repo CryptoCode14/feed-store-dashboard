@@ -15,6 +15,11 @@ Terminology sheet rules:
 - feed shorthand: "corn" / "cracked" / "layer" / "sweet" / "alfalfa"
   (Pass 91, §105 — single words that map to exactly ONE feed; see the
   ambiguity table in §105. "pellets" and "feed" do NOT resolve.)
+- "pellets" names exactly two feeds (Pass 92, §106): 9 Layer Pellets
+  and 11 Alfalfa Pellets. It never resolves — the parser carries
+  feed_candidates [9, 11] and asks "Which pellets: Layer or Alfalfa?"
+  instead of the generic question (customer known; a missing customer
+  still asks first, candidates carried).
 """
 
 import re
@@ -42,6 +47,15 @@ FEED_SHORTHANDS = [
     ("sweet", 10),
     ("alfalfa", 11),
 ]
+
+# "pellets" names exactly two placeholder feeds (Pass 92, §106): 9 Layer
+# Pellets and 11 Alfalfa Pellets. It never resolves on its own — the
+# parser carries the candidate list so the caller can ask with two tap
+# choices. The list is explicit, not derived, like FEED_SHORTHANDS
+# (§105.1). The question uses a colon, not an em dash: customer-facing
+# copy carries zero em dashes (Westin's rule).
+PELLETS_CANDIDATES = [9, 11]
+PELLETS_QUESTION = "Which pellets: Layer or Alfalfa?"
 
 NUMBER_WORDS = {
     "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
@@ -96,6 +110,8 @@ def parse_command(raw: str) -> dict:
     delivery (bool), question (str|None), ambiguous (str|None),
     ambiguous_field ("customer"/"feed"/None),
     ambiguous_options (list[int]|None — the two numbers to choose between),
+    feed_candidates (list[int]|None — the two feeds "pellets" could mean,
+    9 and 11, in order),
     raw."""
     text = re.sub(r"\s+", " ", (raw or "").lower().strip().replace("-", " "))
     out = {
@@ -108,6 +124,7 @@ def parse_command(raw: str) -> dict:
         "ambiguous": None,
         "ambiguous_field": None,
         "ambiguous_options": None,
+        "feed_candidates": None,
         "raw": raw or "",
     }
 
@@ -189,6 +206,17 @@ def parse_command(raw: str) -> dict:
     if feed and not name_matched:
         out["feed_number"] = _words_to_number(feed.group(1))
 
+    # "pellets" names exactly two feeds (Pass 92, §106) and resolves to
+    # neither — instead the parser carries the candidate list. Only when
+    # no feed resolved at all: a stated number ("feed 8 pellets") or a
+    # name ("layer pellets") already settles the feed, so neither raises
+    # candidates. Candidates ride along even when the customer is
+    # missing, so the caller can surface the question once the customer
+    # is answered instead of dropping the word.
+    pellets_word = bool(re.search(r"\bpellets\b", text)) and out["feed_number"] is None
+    if pellets_word:
+        out["feed_candidates"] = list(PELLETS_CANDIDATES)
+
     qty = re.search(r"(\d+)\s*(?:pounds?|lbs?)\b", text)
     if qty:
         out["quantity_lb"] = int(qty.group(1))
@@ -220,6 +248,13 @@ def parse_command(raw: str) -> dict:
     # The one short question when something is missing
     if out["customer_number"] is None:
         out["question"] = "Which customer?"
+    # "pellets" with a known customer asks WHICH pellets, not the generic
+    # question (Pass 92, §106): the order variant asked "Tare or full
+    # weight?", the capture variant asked "Which feed?", and a tare
+    # variant asked nothing at all and would have approved with no feed.
+    # A missing customer still asks first — the candidates ride along.
+    elif out["feed_number"] is None and pellets_word:
+        out["question"] = PELLETS_QUESTION
     elif out["action"] == "full" and out["feed_number"] is None:
         out["question"] = "Which feed?"
     elif out["action"] is None:
