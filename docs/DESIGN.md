@@ -5158,7 +5158,7 @@ Stamp 202611270527 UTC, read by eye at real sizes, `shots/` (built app served on
 - `front-settings-voice115-202611270527.png` (1180x820): summary strip "Voice on this device" (green tag) beside Front tablet / Chime on / Tuesday 8:00 AM. No fix needed.
 - `front-settings-voice-section115-202611270527.png` (1180x820, scrolled): Voice section "Voice — ON THIS DEVICE / Talk works on this device. Tap the mic, say the order, check it, then send it. It needs network, a tap, and mic permission."; About section reads "Supabase is not set up yet". No fix needed.
 - `front-voice-typed115-202611270527.png` (1180x820, SpeechRecognition constructors shadowed away to force the fallback): plain line "Talk is not available in this browser. Type the order below and it works the same way.", no mic button, no banner, typed path and "Customer #1" intact. No fix needed.
-- Work commit: `06549b3` "§115: TV Done count only, auto customer numbers, on-device Web Speech voice" (29 files, +1030/-256). Dashboard-v2 only, no merge to main, no push, no Vercel deploy.
+- Work commit: `439bc29` "§115: TV Done count only, auto customer numbers, on-device Web Speech voice" (29 files, +1030/-256). Dashboard-v2 only, no merge to main, no push, no Vercel deploy.
 
 ### 115.6 Open items + what was NOT done
 
