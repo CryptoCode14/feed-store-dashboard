@@ -5,6 +5,7 @@ import {
   DEFAULT_SETTINGS,
   feedName,
   feedPrice,
+  localDay,
   saleRecordForOrder,
   Customer,
   Order,
@@ -115,6 +116,15 @@ export interface Store {
    *  "3 test orders loaded." Nothing here runs on app load — only
    *  the explicit Settings button calls it. */
   loadTestOrders: () => string;
+  /** Per-day customer-number sequence (§115): customer numbers are
+   *  auto-assigned by the system, never typed. peekNextCustomerNumber
+   *  is the number the next order WILL get (1 when the stored date
+   *  is not today, else last + 1) — read-only display only, it
+   *  assigns nothing. assignCustomerNumber bumps the counter for
+   *  today and returns the number; call it at Send time only, after
+   *  the order validates, so a refused send never burns a number. */
+  peekNextCustomerNumber: () => number;
+  assignCustomerNumber: () => number;
   /** Test mode (§114): remove ONLY test data — orders (and scheduled)
    *  with a "test-" id, their sales by orderId, their weigh
    *  notifications by "test-notif-" id, the test customers 901-903
@@ -184,6 +194,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   // in the shared payload like the other fields — no new LS key.
   const [testFeedNumbers, setTestFeedNumbers] = useState<number[]>([]);
   const testFeedNumbersRef = useRef<number[]>(testFeedNumbers);
+  // Per-day customer-number sequence (§115): the local calendar day
+  // plus the last number assigned that day. First customer of the
+  // day is 1, then 2, 3, 4. The counter is monotonic and is never
+  // derived from the orders list, so a deleted order's number is
+  // never reused, and a new day restarts at 1. Persisted in the
+  // shared payload like the other fields — no new LS key.
+  const [customerNumberSequence, setCustomerNumberSequence] = useState<{
+    date: string;
+    last: number;
+  } | null>(null);
+  const customerNumberSequenceRef = useRef<{ date: string; last: number } | null>(null);
   // Epoch ms the Weigh-ins tab was last opened. A notification is unread
   // while receivedAt is after this. Default 0: notifications saved before
   // this field existed count as unread until the tab is opened once.
@@ -279,6 +300,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         if (s.notifications) setNotifications(pruneNotifications(s.notifications));
         if (typeof s.lastWeighInsReadAt === "number") setLastWeighInsReadAt(s.lastWeighInsReadAt);
         if (Array.isArray((s as { testFeedNumbers?: unknown }).testFeedNumbers)) setTestFeedNumbers((s as { testFeedNumbers: number[] }).testFeedNumbers);
+        // §115 counter: set the ref synchronously here, not only via
+        // the effect below — an assign in the same tick as hydration
+        // must see the stored last, not the empty starting null.
+        const seq = (s as { customerNumberSequence?: unknown }).customerNumberSequence;
+        if (seq && typeof seq === "object" && typeof (seq as { date?: unknown }).date === "string" && typeof (seq as { last?: unknown }).last === "number") {
+          const next = seq as { date: string; last: number };
+          customerNumberSequenceRef.current = next;
+          setCustomerNumberSequence(next);
+        }
       }
     } catch {
       /* corrupted saved state: fall back to the empty starting state, never invented data */
@@ -302,7 +332,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       // board state matches, so the same-payload skip terminates the
       // echo after one round-trip instead of looping forever.
       const { role, ...settingsWithoutRole } = settings;
-      const json = JSON.stringify({ orders, scheduled, settings: settingsWithoutRole, feeds, customers, sales, lastDone, lastDoneStatus, notifications, lastWeighInsReadAt, testFeedNumbers });
+      const json = JSON.stringify({ orders, scheduled, settings: settingsWithoutRole, feeds, customers, sales, lastDone, lastDoneStatus, notifications, lastWeighInsReadAt, testFeedNumbers, customerNumberSequence });
       lastPersistedJsonRef.current = json;
       localStorage.setItem(LS_KEY, json);
       localStorage.setItem(ROLE_KEY, role);
@@ -313,7 +343,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     } catch {
       /* storage full/blocked: in-memory state still works */
     }
-  }, [orders, scheduled, settings, feeds, customers, sales, lastDone, lastDoneStatus, notifications, lastWeighInsReadAt, testFeedNumbers, hydrated]);
+  }, [orders, scheduled, settings, feeds, customers, sales, lastDone, lastDoneStatus, notifications, lastWeighInsReadAt, testFeedNumbers, customerNumberSequence, hydrated]);
 
   // Cross-tab sync (Pass 39, §54): the three screens share one LS key.
   // Before this, a tab only learned about another tab's writes by
@@ -376,6 +406,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         notifications?: WeighNotification[];
         lastWeighInsReadAt?: number;
         testFeedNumbers?: number[];
+        customerNumberSequence?: { date: string; last: number };
       };
       try {
         s = JSON.parse(raw);
@@ -410,6 +441,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       if (s.notifications) setNotifications(pruneNotifications(s.notifications));
       if (typeof s.lastWeighInsReadAt === "number") setLastWeighInsReadAt(s.lastWeighInsReadAt);
       if (Array.isArray(s.testFeedNumbers)) setTestFeedNumbers(s.testFeedNumbers);
+      if (s.customerNumberSequence && typeof s.customerNumberSequence.date === "string" && typeof s.customerNumberSequence.last === "number") {
+        customerNumberSequenceRef.current = s.customerNumberSequence;
+        setCustomerNumberSequence(s.customerNumberSequence);
+      }
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
@@ -423,6 +458,32 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   // enqueues its Supabase row and kicks a best-effort flush — both
   // no-ops while no backend is configured, so local-only stays
   // local-only with zero UI cost.
+
+  // ---- Per-day customer numbers (§115) ----
+  // Read-only peek: 1 when nothing is stored for today, else last + 1.
+  // Reads the ref, not state, so a caller holding a stale closure
+  // still sees the current counter.
+  const peekNextCustomerNumber = useCallback((): number => {
+    const today = localDay(Date.now());
+    const current = customerNumberSequenceRef.current;
+    return current?.date === today ? current.last + 1 : 1;
+  }, []);
+
+  // Assign at Send time only. Bumps the ref synchronously first, so
+  // two assigns in the same tick (before a re-render flushes the
+  // state) cannot hand out the same number twice; the setState after
+  // it is what the persistence effect writes. A stored date that is
+  // not today restarts at 1. Test orders (901-903) never call this —
+  // their numbers are explicit, not sequenced.
+  const assignCustomerNumber = useCallback((): number => {
+    const today = localDay(Date.now());
+    const current = customerNumberSequenceRef.current;
+    const next = current?.date === today ? current.last + 1 : 1;
+    const updated = { date: today, last: next };
+    customerNumberSequenceRef.current = updated;
+    setCustomerNumberSequence(updated);
+    return next;
+  }, []);
 
   /** Create or refresh the customer record for a customer number.
    *  Blank phone/address never overwrite a known one; a name is kept
@@ -539,6 +600,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       notifications,
       unreadWeighCount: notifications.filter((n) => (n.receivedAt ?? 0) > lastWeighInsReadAt).length,
       markWeighInsRead: () => setLastWeighInsReadAt(Date.now()),
+      peekNextCustomerNumber,
+      assignCustomerNumber,
       setStatus: (id, status) => {
         const target = ordersRef.current.find((o) => o.id === id);
         const priorStatus = target ? target.status : null;
@@ -984,7 +1047,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         return "Test orders cleared.";
       },
     }),
-    [orders, scheduled, settings, hydrated, feeds, customers, sales, lastDone, lastDoneStatus, notifications, lastWeighInsReadAt, roleNotice, setRoleNotice, upsertCustomer, recordSale, removeSaleForOrder]
+    [orders, scheduled, settings, hydrated, feeds, customers, sales, lastDone, lastDoneStatus, notifications, lastWeighInsReadAt, roleNotice, setRoleNotice, upsertCustomer, recordSale, removeSaleForOrder, peekNextCustomerNumber, assignCustomerNumber]
   );
 
   useEffect(() => {
@@ -1019,6 +1082,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     testFeedNumbersRef.current = testFeedNumbers;
   }, [testFeedNumbers]);
+
+  useEffect(() => {
+    customerNumberSequenceRef.current = customerNumberSequence;
+  }, [customerNumberSequence]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

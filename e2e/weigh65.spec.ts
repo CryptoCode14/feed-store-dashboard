@@ -129,7 +129,8 @@ test("combined worst case: 2 banners + long transcript + 4-line form, Send stays
 
   // 4-line form through the real UI. Per-feed only (§26):
   // 130×0.32 + 145×0.28 + 125×0.41 + 150×0.36 = $187.45.
-  await page.locator('input[type="number"]').first().fill("42");
+  // §115: no customer number to type — the first number input is
+  // the first line's qty now, not the customer number.
   const lines: [string, string][] = [["7", "130"], ["8", "145"], ["9", "125"], ["10", "150"]];
   for (let i = 0; i < lines.length; i++) {
     if (i > 0) {
@@ -137,7 +138,7 @@ test("combined worst case: 2 banners + long transcript + 4-line form, Send stays
       await page.waitForTimeout(200);
     }
     await page.locator("select").nth(i).selectOption(lines[i][0]);
-    await page.locator('input[type="number"]').nth(i + 1).fill(lines[i][1]);
+    await page.locator('input[type="number"]').nth(i).fill(lines[i][1]);
   }
   await expect(page.getByTestId("totals-panel")).toContainText("$187.45");
   await expect(page.getByTestId("totals-panel")).toContainText("$41.60");

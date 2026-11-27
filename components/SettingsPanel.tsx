@@ -5,7 +5,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { Settings, Tv, Tablet, Smartphone, Clock, DollarSign, Mic, Info, Bell } from "lucide-react";
 import { useStore } from "../lib/store";
 import { TabPill } from "./SlidingPill";
-import { voiceServiceConnected } from "../lib/voice";
+import { speechSupported } from "../lib/voice";
 import { isBackendConfigured } from "../lib/backend";
 
 type RoleKey = "tv" | "front" | "phone";
@@ -289,7 +289,9 @@ export default function SettingsPanel() {
     updateSettings({ soundOn: !settings.soundOn });
   };
 
-  const connected = voiceServiceConnected();
+  // §115: talk-to-text runs on this device when the browser exposes
+  // Web Speech. The strip names the state, never a connection.
+  const voiceOnDevice = speechSupported();
 
   return (
     <>
@@ -320,8 +322,8 @@ export default function SettingsPanel() {
         <span className="tag" style={{ background: "var(--color-white)", border: "1px solid var(--color-line)", color: "var(--color-ink)" }}>
           Tuesday {settings.tuesdayShowTime}
         </span>
-        <span className={connected ? "tag tag-success" : "tag tag-waiting"}>
-          Voice {connected ? "connected" : "not connected"}
+        <span className={voiceOnDevice ? "tag tag-success" : "tag tag-waiting"}>
+          Voice {voiceOnDevice ? "on this device" : "typing only"}
         </span>
       </div>
 
@@ -631,19 +633,19 @@ export default function SettingsPanel() {
         </div>
       </div>
 
-      {/* 6. Voice service */}
+      {/* 6. Voice */}
       <div style={{ background: "var(--color-paper)", border: "2px solid var(--color-line)", borderRadius: 8, padding: 16, marginBottom: 12 }}>
         <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
           <Mic className="w-5 h-5 text-ink-soft" />
-          <h3 style={{ fontSize: 18, fontWeight: 700, margin: 0, color: "var(--color-ink)" }}>Voice service</h3>
-          <span className={connected ? "tag tag-success" : "tag tag-waiting"} style={{ marginLeft: 4 }}>
-            {connected ? "CONNECTED" : "NOT CONNECTED"}
+          <h3 style={{ fontSize: 18, fontWeight: 700, margin: 0, color: "var(--color-ink)" }}>Voice</h3>
+          <span className={voiceOnDevice ? "tag tag-success" : "tag tag-waiting"} style={{ marginLeft: 4 }}>
+            {voiceOnDevice ? "ON THIS DEVICE" : "TYPING ONLY"}
           </span>
         </div>
         <p style={{ fontSize: 14, color: "var(--color-ink)", margin: 0 }}>
-          {connected
-            ? "Voice service: connected."
-            : "The Pi Whisper endpoint is not set up — typed entry works today, voice starts when the Pi is plugged in."}
+          {voiceOnDevice
+            ? "Talk works on this device. Tap the mic, say the order, check it, then send it. It needs network, a tap, and mic permission."
+            : "Talk is not available in this browser. Type the order in the front counter and it works the same way."}
         </p>
       </div>
 
@@ -653,7 +655,7 @@ export default function SettingsPanel() {
           <Info className="w-5 h-5 text-ink-soft" />
           <h3 style={{ fontSize: 18, fontWeight: 700, margin: 0, color: "var(--color-ink)" }}>About this app</h3>
         </div>
-        <p style={{ fontSize: 14, color: "var(--color-ink)" }}>v2 · Next.js · Local-first — {isBackendConfigured() ? "Supabase is connected" : "Supabase is not connected yet"}</p>
+        <p style={{ fontSize: 14, color: "var(--color-ink)" }}>v2 · Next.js · Local-first — {isBackendConfigured() ? "Supabase is connected" : "Supabase is not set up yet"}</p>
         {!isBackendConfigured() && (
           <p style={{ marginTop: 4, fontSize: 14, color: "var(--color-ink)" }}>To connect it, set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY in Vercel (see README). Until then the board keeps working from this device alone, and sales, customers, and feeds wait in its sync outbox.</p>
         )}

@@ -1,9 +1,13 @@
-// Voice entry — deterministic parser + MediaRecorder capture.
-// Per the v2 research verdict: Web Speech API is NOT the primary path on
-// iOS (fails silently in an installed PWA). The real path is MediaRecorder
-// -> POST clip to the on-Pi Whisper endpoint -> this parser. That endpoint
-// does not exist in this round, so the voice path is an honest stub
-// (lib/voice.ts: VOICE_ENDPOINT unset -> "voice service not connected yet").
+// Voice entry — deterministic parser + on-device talk-to-text.
+// Verdict (§115): the path is the browser Web Speech API on the
+// device itself. It works in a Safari tab on iOS 14.5+ and in Chrome
+// desktop; in an installed iOS PWA it historically failed silently,
+// but 2026 device tests on iOS 18.7 report it working installed too.
+// It is server-based behind the scenes (Apple/Google), so it needs
+// network, a user gesture, and mic permission. One utterance per tap
+// (iOS ignores continuous mode). The MediaRecorder -> Pi Whisper path
+// below is NOT built: VOICE_ENDPOINT is unset, and startRecording
+// stays as the later Pi path, not the live one.
 // The TYPED path below is fully working end to end and uses the same parser
 // the Telegram bot uses (telegram/parser.py mirrors these rules).
 //
@@ -304,13 +308,60 @@ export function validateFullWeight(fullLb: number, lastWeightLb: number): string
   return null;
 }
 
-/** Voice endpoint config. Empty = not connected yet (honest stub state).
+/** Voice endpoint config. Empty = the Pi path is not set up (the
+ *  MediaRecorder route below stays as the later Pi path, not the
+ *  live one — the live talk path is startSpeechRecognition).
  *  Set NEXT_PUBLIC_VOICE_ENDPOINT to the Pi Whisper URL when it exists. */
 export const VOICE_ENDPOINT =
   (typeof process !== "undefined" && process.env.NEXT_PUBLIC_VOICE_ENDPOINT) || "";
 
 export function voiceServiceConnected(): boolean {
   return VOICE_ENDPOINT.length > 0;
+}
+
+/** Minimal Web Speech shapes. TS lib.dom carries no
+ *  SpeechRecognition type, so these live here; the Like suffix keeps
+ *  them from ever merging with a future lib.dom addition. */
+interface SpeechRecognitionResultLike {
+  isFinal: boolean;
+  [index: number]: { transcript: string };
+}
+interface SpeechRecognitionResultListLike {
+  length: number;
+  [index: number]: SpeechRecognitionResultLike;
+}
+interface SpeechRecognitionEventLike {
+  results: SpeechRecognitionResultListLike;
+}
+interface SpeechRecognitionErrorEventLike {
+  error: string;
+}
+interface SpeechRecognitionLike {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onstart: ((this: SpeechRecognitionLike, ev: Event) => void) | null;
+  onresult: ((this: SpeechRecognitionLike, ev: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((this: SpeechRecognitionLike, ev: SpeechRecognitionErrorEventLike) => void) | null;
+  onend: ((this: SpeechRecognitionLike, ev: Event) => void) | null;
+  start(): void;
+  stop(): void;
+  abort(): void;
+}
+interface SpeechRecognitionConstructorLike {
+  new (): SpeechRecognitionLike;
+}
+declare global {
+  interface Window {
+    SpeechRecognition?: SpeechRecognitionConstructorLike;
+    webkitSpeechRecognition?: SpeechRecognitionConstructorLike;
+  }
+}
+
+/** Talk-to-text is available when this browser exposes Web Speech. */
+export function speechSupported(): boolean {
+  if (typeof window === "undefined") return false;
+  return Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
 }
 
 /** A recording in progress: the transcript promise plus a real stop.
@@ -321,11 +372,101 @@ export interface Recording {
   stop: () => void;
 }
 
+/** One utterance through the device's own talk-to-text (§115), same
+ *  {transcript, stop} shape as startRecording: continuous=false,
+ *  interimResults=false, lang en-US, one utterance per tap (iOS
+ *  ignores continuous mode). Errors map to one plain line each, and
+ *  the caller falls back to typed entry. Tapping Stop with nothing
+ *  said yet resolves "" (no error, just nothing) so the mic turns
+ *  off cleanly instead of flashing a failure the clerk did not cause. */
+export function startSpeechRecognition(onStatus: (s: string) => void): Recording {
+  const Ctor =
+    typeof window !== "undefined"
+      ? window.SpeechRecognition || window.webkitSpeechRecognition
+      : undefined;
+  if (!Ctor) {
+    return {
+      transcript: Promise.reject(
+        new Error("Talk is not available in this browser. Type the order instead.")
+      ),
+      stop: () => {},
+    };
+  }
+  let rec: SpeechRecognitionLike | null = null;
+  let stopped = false;
+  let settled = false;
+  let finalTranscript = "";
+  let resolveFn: (text: string) => void = () => {};
+  let rejectFn: (err: Error) => void = () => {};
+  const transcript = new Promise<string>((resolve, reject) => {
+    resolveFn = resolve;
+    rejectFn = reject;
+  });
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    try {
+      rec?.stop();
+    } catch {
+      /* stop on an ended recogniser throws in some browsers; onend still settles */
+    }
+  };
+  try {
+    rec = new Ctor();
+  } catch {
+    settled = true;
+    rejectFn(new Error("Voice entry did not start. Type the order instead."));
+    return { transcript, stop };
+  }
+  rec.continuous = false;
+  rec.interimResults = false;
+  rec.lang = "en-US";
+  rec.onresult = (event) => {
+    const last = event.results[event.results.length - 1];
+    finalTranscript = last?.[0]?.transcript?.trim() ?? "";
+  };
+  rec.onerror = (event) => {
+    // A stop tap can surface as an "aborted" error after onend's
+    // work is done: the tap is not a failure, so it never rejects.
+    if (settled || stopped) return;
+    settled = true;
+    const message =
+      event.error === "not-allowed" || event.error === "service-not-allowed"
+        ? "Microphone is blocked. Type the order instead."
+        : event.error === "no-speech"
+          ? "Didn't hear anything. Tap to try again, or type it."
+          : event.error === "network"
+            ? "Voice entry needs network. Type the order instead."
+            : "Voice entry did not work. Type the order instead.";
+    rejectFn(new Error(message));
+  };
+  rec.onend = () => {
+    if (settled) return;
+    settled = true;
+    if (finalTranscript) resolveFn(finalTranscript);
+    // Tapped Stop with nothing said yet: no error, just nothing.
+    // The UI treats an empty transcript as no order, not a failure.
+    else if (stopped) resolveFn("");
+    // Ended on its own with nothing heard and no error: say so.
+    else rejectFn(new Error("Didn't hear anything. Tap to try again, or type it."));
+  };
+  rec.onstart = () => onStatus("Listening… tap Stop when you are done.");
+  try {
+    rec.start();
+  } catch {
+    if (!settled) {
+      settled = true;
+      rejectFn(new Error("Voice entry did not start. Type the order instead."));
+    }
+  }
+  return { transcript, stop };
+}
+
 export function startRecording(onStatus: (s: string) => void): Recording {
   if (!voiceServiceConnected()) {
     return {
       transcript: Promise.reject(
-        new Error("Voice service is not connected yet. Type the order instead — it works the same way.")
+        new Error("Talk is not set up on this device. Type the order instead.")
       ),
       stop: () => {},
     };
@@ -370,7 +511,7 @@ export function startRecording(onStatus: (s: string) => void): Recording {
     const fd = new FormData();
     fd.append("audio", blob, "order.webm");
     const res = await fetch(`${VOICE_ENDPOINT}/api/voice`, { method: "POST", body: fd });
-    if (!res.ok) throw new Error("The voice service did not answer. Type the order instead.");
+    if (!res.ok) throw new Error("That recording did not send. Type the order instead.");
     const data = await res.json();
     return data.transcript as string;
   })();

@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
 import { renderHook, act, type RenderHookResult } from "@testing-library/react";
 import { StoreProvider, useStore, LS_KEY, ROLE_KEY, TAB_ROLE_KEY, type Store } from "./store";
-import { orderCost, perFeedAmounts } from "./data";
+import { orderCost, localDay, perFeedAmounts } from "./data";
 import { TEST_ORDERS as INITIAL_ORDERS, fixtureState } from "../tests/fixtures";
 
 const wrapper = ({ children }: { children: React.ReactNode }) => <StoreProvider>{children}</StoreProvider>;
@@ -823,5 +823,81 @@ describe("feed rename + remove (§112)", () => {
       reason = getStore().removeFeed(42);
     });
     expect(reason).toMatch(/not on the list/);
+  });
+});
+
+describe("§115: per-day customer-number sequence", () => {
+  const yesterday = () => localDay(Date.now() - 24 * 60 * 60 * 1000);
+
+  it("first of the day is 1, then increments, same-tick assigns never collide", () => {
+    const store = getStore();
+    expect(store.peekNextCustomerNumber()).toBe(1);
+    let a = 0;
+    let b = 0;
+    act(() => {
+      a = store.assignCustomerNumber();
+      b = store.assignCustomerNumber();
+    });
+    expect(a).toBe(1);
+    expect(b).toBe(2);
+    expect(getStore().peekNextCustomerNumber()).toBe(3);
+  });
+
+  it("a new day restarts at 1", () => {
+    localStorage.setItem(
+      LS_KEY,
+      JSON.stringify(fixtureState({ customerNumberSequence: { date: yesterday(), last: 4 } }))
+    );
+    hook = renderHook(() => useStore(), { wrapper });
+    expect(getStore().peekNextCustomerNumber()).toBe(1);
+    let n = 0;
+    act(() => {
+      n = getStore().assignCustomerNumber();
+    });
+    expect(n).toBe(1);
+    expect(getStore().peekNextCustomerNumber()).toBe(2);
+  });
+
+  it("a stored counter for today resumes instead of restarting", () => {
+    localStorage.setItem(
+      LS_KEY,
+      JSON.stringify(fixtureState({ customerNumberSequence: { date: localDay(Date.now()), last: 7 } }))
+    );
+    hook = renderHook(() => useStore(), { wrapper });
+    expect(getStore().peekNextCustomerNumber()).toBe(8);
+  });
+
+  it("the counter survives a reload", () => {
+    const store = getStore();
+    act(() => {
+      store.assignCustomerNumber();
+    });
+    act(() => {
+      store.assignCustomerNumber();
+    });
+    // Simulate reload: a new provider reads from localStorage.
+    const { result: reloaded } = renderHook(() => useStore(), { wrapper });
+    expect(reloaded.current.peekNextCustomerNumber()).toBe(3);
+  });
+
+  it("a deleted order's number is never reused", () => {
+    const store = getStore();
+    let first = 0;
+    let second = 0;
+    act(() => {
+      first = store.assignCustomerNumber();
+      second = store.assignCustomerNumber();
+    });
+    expect(first).toBe(1);
+    expect(second).toBe(2);
+    // The order for customer 1 leaves the board: the counter is
+    // never derived from the orders list, so reloading a payload
+    // without that order still resumes at 3. (There is no
+    // order-deletion path that touches the counter; clearTestOrders
+    // never touches it either.)
+    const saved = JSON.parse(localStorage.getItem(LS_KEY)!);
+    localStorage.setItem(LS_KEY, JSON.stringify({ ...saved, orders: [] }));
+    const { result: reloaded } = renderHook(() => useStore(), { wrapper });
+    expect(reloaded.current.peekNextCustomerNumber()).toBe(3);
   });
 });

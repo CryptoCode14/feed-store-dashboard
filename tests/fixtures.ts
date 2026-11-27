@@ -161,6 +161,7 @@ export function fixtureState(overrides: {
   settings?: { role: "tv" | "front" | "phone"; tuesdayShowTime: string; soundOn: boolean; voiceEndpoint: string };
   notifications?: unknown[];
   lastWeighInsReadAt?: number;
+  customerNumberSequence?: { date: string; last: number };
 } = {}) {
   return {
     orders: overrides.orders ?? TEST_ORDERS,
@@ -178,5 +179,6 @@ export function fixtureState(overrides: {
     lastDoneStatus: null,
     notifications: overrides.notifications ?? [],
     lastWeighInsReadAt: overrides.lastWeighInsReadAt ?? 0,
+    customerNumberSequence: overrides.customerNumberSequence ?? null,
   };
 }

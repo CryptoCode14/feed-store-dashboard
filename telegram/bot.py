@@ -314,7 +314,7 @@ async def done_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     log.info("Marked Customer %d done on the Pi log.", customer)
     await update.message.reply_text(
         f"Marked Customer {customer} done on the Pi log. "
-        "The board update needs the Supabase sync, which is not connected yet."
+        "The board update needs the Supabase sync, which is not set up yet."
     )
 
 
@@ -483,7 +483,7 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     except Exception:
         log.exception("Failed to get voice file")
         await update.message.reply_text(
-            "Voice notes need the Pi voice service, which is not set up yet. "
+            "Voice notes are not set up on the Pi yet. "
             "Type the order instead — it works the same way."
         )
         return
@@ -498,7 +498,7 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             # answer as every other voice failure.
             log.exception("Voice file download failed")
             await update.message.reply_text(
-                "Voice notes need the Pi voice service, which is not set up yet. "
+                "Voice notes are not set up on the Pi yet. "
                 "Type the order instead — it works the same way."
             )
             return
@@ -511,7 +511,7 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         except Exception:
             log.exception("ffmpeg transcode failed")
             await update.message.reply_text(
-                "Voice notes need the Pi voice service, which is not set up yet. "
+                "Voice notes are not set up on the Pi yet. "
                 "Type the order instead — it works the same way."
             )
             return
@@ -520,7 +520,7 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         except Exception:
             log.exception("faster-whisper not installed")
             await update.message.reply_text(
-                "Voice notes need the Pi voice service, which is not set up yet. "
+                "Voice notes are not set up on the Pi yet. "
                 "Type the order instead — it works the same way."
             )
             return
@@ -531,7 +531,7 @@ async def handle_voice(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         except Exception:
             log.exception("Transcription failed")
             await update.message.reply_text(
-                "Voice notes need the Pi voice service, which is not set up yet. "
+                "Voice notes are not set up on the Pi yet. "
                 "Type the order instead — it works the same way."
             )
             return

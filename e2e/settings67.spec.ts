@@ -90,6 +90,18 @@ const stripText = (page: Page) =>
     return h?.parentElement?.querySelector("div")?.textContent ?? "";
   });
 
+// §115: whether THIS browser exposes Web Speech. Headless Chromium
+// reports whatever it reports — read it from the page instead of
+// assuming either state, so the test locks the mapping, not the browser.
+const voiceSupported = (page: Page) =>
+  page.evaluate(
+    () =>
+      Boolean(
+        window.SpeechRecognition ||
+          (window as unknown as { webkitSpeechRecognition?: unknown }).webkitSpeechRecognition
+      )
+  );
+
 test("Settings price table: half-typed and negative edits never commit, valid edits commit and persist (Pass 67, §82)", async ({ page }) => {
   await seedState(page);
   await openSettings(page);
@@ -166,8 +178,9 @@ test("a new order prices at the edited list while the captured order's dollars d
   await expect.poll(() => priceOf(page, 8)).toBe(0.35);
 
   // 100 lbs Corn at $0.50 + 100 lbs Barley at $0.35 = $85.00.
+  // §115: no customer number to type — the form shows Customer #1.
   await page.getByRole("button", { name: "New order" }).click();
-  await page.locator('input[type="number"]').first().fill("42");
+  await expect(page.getByText("Customer #1")).toBeVisible();
   // Text input [0] is the voice typed-entry box; [1] is Customer name.
   await page.locator('input[type="text"]').nth(1).fill("T. Test");
   await page.locator("select.select").nth(0).selectOption("7");
@@ -181,10 +194,11 @@ test("a new order prices at the edited list while the captured order's dollars d
   await expect(totals).toContainText("$85.00");
   await page.getByRole("button", { name: "Send order" }).click();
   await expect(page.getByText(/sent to the board|on the board/i)).toBeVisible();
-  // The stored order lines carry the NEW prices.
+  // The stored order lines carry the NEW prices. §115: the order
+  // takes the first number of the day, so it is Customer 1, not 42.
   const lines = await page.evaluate(() => {
     const s = JSON.parse(localStorage.getItem("feedstore-v2-state-v1")!);
-    return s.orders.find((o: { customerNumber: number }) => o.customerNumber === 42).lines;
+    return s.orders.find((o: { customerNumber: number }) => o.customerNumber === 1).lines;
   });
   expect(lines).toEqual([
     { feedNumber: 7, feedName: "Cracked Corn", qtyLb: 100, pricePerLb: 0.5 },
@@ -195,7 +209,7 @@ test("a new order prices at the edited list while the captured order's dollars d
   const tvPage = await page.context().newPage();
   await tvPage.setViewportSize({ width: 1920, height: 1080 });
   await tvPage.goto("/?role=tv");
-  await expect(tvPage.getByText("T. Test #42")).toBeVisible();
+  await expect(tvPage.getByText("T. Test #1")).toBeVisible();
   await expect(tvPage.getByText("100 lbs Cracked Corn")).toBeVisible();
   const phonePage = await page.context().newPage();
   await phonePage.setViewportSize({ width: 390, height: 844 });
@@ -212,7 +226,9 @@ test("chime toggle and Tuesday select commit, persist, and the summary strip agr
   expect(strip).toContain("Front tablet");
   expect(strip).toContain("Chime on");
   expect(strip).toContain("Tuesday 8:00 AM");
-  expect(strip).toContain("Voice not connected");
+  // §115: the strip names the talk state for this browser — on this
+  // device when Web Speech exists, typing only when it does not.
+  expect(strip).toContain((await voiceSupported(page)) ? "Voice on this device" : "Voice typing only");
 
   // Chime off, both ways, with a real reload between.
   await page.locator("label.switch").click();
@@ -293,25 +309,29 @@ test("switching one tab's role leaves the other tabs' screens alone; toast shows
   expect(overflow).toBe(true);
 });
 
-test("Voice service heading + status pill never break mid-phrase at 390px (Pass 86, §100)", async ({ page }) => {
+test("Voice heading + status pill never break mid-phrase at 390px (Pass 86, §100; §115)", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await openSettings(page);
-  const heading = page.getByRole("heading", { name: "Voice service" });
+  const heading = page.getByRole("heading", { name: "Voice", exact: true });
   await heading.scrollIntoViewIfNeeded();
-  const pill = page.getByText("NOT CONNECTED", { exact: true });
+  // §115: the pill names the state for this browser, not a connection.
+  const pill = page.getByText((await voiceSupported(page)) ? "ON THIS DEVICE" : "TYPING ONLY", { exact: true });
   await expect(pill).toBeVisible();
   const boxes = await page.evaluate(() => {
-    const h3 = [...document.querySelectorAll("h3")].find((e) => e.textContent === "Voice service")!;
+    const h3 = [...document.querySelectorAll("h3")].find((e) => e.textContent === "Voice")!;
     const span = h3.parentElement!.querySelector("span")!;
     const r = (el: Element) => { const b = el.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; };
     return { h3: r(h3), pill: r(span), overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth };
   });
-  // One line each: 18px heading is ~27px tall, the tag ~23px. Before the
-  // fix the heading measured 54px ("Voice" / "service") and the pill 38px
-  // ("NOT" / "CONNECTED"). The pill drops to its own line below the
-  // heading instead of squeezing beside it.
+  // One line each: 18px heading is ~27px tall, the tag ~23px. Before
+  // the fix the heading measured 54px ("Voice" / "service") and the pill 38px
+  // ("NOT" / "CONNECTED"). §115: the heading is just "Voice" now, so at
+  // 390px the pill fits BESIDE it on the same row instead of dropping
+  // below — the invariant is one line each and both inside the
+  // viewport, not the pill's row.
   expect(boxes.h3.h).toBeLessThanOrEqual(30);
   expect(boxes.pill.h).toBeLessThanOrEqual(26);
-  expect(boxes.pill.y).toBeGreaterThanOrEqual(boxes.h3.y + boxes.h3.h);
+  expect(boxes.pill.x).toBeGreaterThanOrEqual(0);
+  expect(boxes.pill.x + boxes.pill.w).toBeLessThanOrEqual(390);
   expect(boxes.overflow).toBe(false);
 });

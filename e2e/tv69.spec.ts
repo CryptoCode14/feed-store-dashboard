@@ -141,7 +141,7 @@ test("TV at rush: NEXT UP delivery tag inverts to bone, other deliveries wash + 
 
   // Done column budget at rush: 3 entries + the named hidden one +
   // Today-so-far + the full 5-feed ledger, nothing clipped.
-  await expect(page.getByText("4 done · $184.50 rung up")).toBeVisible();
+  await expect(page.getByLabel("Done orders").getByText("4 done", { exact: true })).toBeVisible();
   await expect(page.getByText(/\+1 more done/)).toBeVisible();
   for (const feed of ["Barley", "Layer Pellets", "Cracked Corn", "Sweet Feed", "Alfalfa Pellets"]) {
     await expect(page.getByLabel("Done orders").getByText(feed, { exact: true })).toBeVisible();

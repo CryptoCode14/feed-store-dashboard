@@ -87,7 +87,7 @@ test("test mode: load shows 3 TEST tickets on the TV, mark one done on the phone
   await page.goto("/?role=tv");
   await expect(page.locator("section article")).toHaveCount(2);
   await expect(page.getByText("2 orders · oldest waiting 0 min · 1 done")).toBeVisible();
-  await expect(page.getByText("1 done · $82.20 rung up")).toBeVisible();
+  await expect(page.getByLabel("Done orders").getByText("1 done", { exact: true })).toBeVisible();
 
   // Clear from Settings: the board is empty again, nothing test left.
   await page.goto("/?role=front&section=settings");

@@ -80,16 +80,16 @@ test("the front form stores phone and address on the order", async ({ page }) =>
   await expect(page.getByRole("button", { name: "Send order" })).toBeVisible();
   await page.getByLabel("Phone (optional)").fill("555-0142");
   await page.getByLabel("Address (optional, for deliveries)").fill("12 County Rd");
-  await page.locator('input[type="number"]').first().fill("42");
+  // §115: no customer number to type — Send assigns the first of the day.
   await page.locator("select").first().selectOption("7");
-  await page.locator('input[type="number"]').nth(1).fill("130");
+  await page.locator('input[type="number"]').first().fill("130");
   await page.getByRole("button", { name: /^Send order$/ }).click();
-  await expect(page.getByText(/Order sent — Customer 42/)).toBeVisible();
+  await expect(page.getByText(/Order sent — Customer 1/)).toBeVisible();
   const orders = await page.evaluate(
     (key: string) => JSON.parse(localStorage.getItem(key)!).orders,
     LS_KEY
   );
-  const sent = orders.find((o: { customerNumber: number }) => o.customerNumber === 42);
+  const sent = orders.find((o: { customerNumber: number }) => o.customerNumber === 1);
   expect(sent.customerPhone).toBe("555-0142");
   expect(sent.customerAddress).toBe("12 County Rd");
 });

@@ -466,18 +466,19 @@ test("a Settings price edit does not move a captured Done total (Pass 54, §69)"
   // confirmation that stays: "Undo: A. Garcia #17 marked done by
   // mistake?"
   await expect(phonePage.getByText(/marked done by mistake/)).toBeVisible();
-  // TV Done column: 3 done · $144.90, ledger Cracked Corn $57.60.
+  // TV Done column: 3 done (count only, §115), ledger Cracked Corn $57.60.
   const tvPage = await page.context().newPage();
   await tvPage.setViewportSize({ width: 1920, height: 1080 });
   await tvPage.goto("/?role=tv");
-  await expect(tvPage.getByText("3 done · $144.90 rung up")).toBeVisible();
+  await expect(tvPage.getByLabel("Done orders").getByText("3 done", { exact: true })).toBeVisible();
   // Both $57.60s: the Done entry ("done 0 min ago · $57.60") and the
   // per-feed ledger ("180 lbs · $57.60") — a bare getByText("$57.60")
   // is a strict-mode violation (2 elements), so assert each in full.
   await expect(tvPage.getByText("done 0 min ago · $57.60")).toBeVisible();
   await expect(tvPage.getByText("180 lbs · $57.60")).toBeVisible();
   await expect(tvPage.getByText("$90.00")).toHaveCount(0);
-  // Phone Past agrees.
+  // Phone Past agrees — and keeps its own dollars total (§115: the
+  // TV Done column drops the money, the phone Past tab does not).
   await phonePage.getByRole("button", { name: /Past orders/ }).click();
   await expect(phonePage.getByText("3 done · $144.90 rung up")).toBeVisible();
   await expect(phonePage.getByText("$90.00")).toHaveCount(0);
@@ -556,7 +557,10 @@ test("typed voice order fills the form and lands on TV and phone (Pass 58, §73)
   await expect(approval.getByText(/full weight/i)).toBeVisible();
   await expect(approval.getByText(/tare/i)).toHaveCount(0);
   await approval.getByRole("button", { name: "Send order" }).click();
-  await expect(page.locator('input[type="number"]').first()).toHaveValue("42");
+  // §115: a capture keeps its customer — the form shows Customer #42
+  // read-only, and the first number input is the qty (400 lbs).
+  await expect(page.getByText("Customer #42")).toBeVisible();
+  await expect(page.locator('input[type="number"]').first()).toHaveValue("400");
   await expect(page.locator("select").first()).toHaveValue("7");
   await expect(page.locator('input[placeholder="lbs"]').first()).toHaveValue("400");
   await page.getByRole("button", { name: "Send order", exact: true }).click();

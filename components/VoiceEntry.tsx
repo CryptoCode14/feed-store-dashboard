@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Mic, Send, Pencil, VolumeX } from "lucide-react";
 import { BorderBeam } from "border-beam";
 import { ThinkingOrb } from "thinking-orbs";
-import { parseVoiceText, startRecording, voiceServiceConnected, ParsedOrder, pelletsQuestion } from "../lib/voice";
+import { parseVoiceText, startSpeechRecognition, speechSupported, ParsedOrder, pelletsQuestion } from "../lib/voice";
 import { feedName } from "../lib/data";
 import { useStore } from "../lib/store";
 
@@ -20,18 +20,32 @@ type Message = { from: "you" | "pi"; text: string };
 export default function VoiceEntry({
   onOrderReady
 }: {
-  onOrderReady: (draft: { customerNumber: number; feedNumber?: number; quantityLb?: number; delivery: boolean }) => void;
+  onOrderReady: (draft: { customerNumber: number; feedNumber?: number; quantityLb?: number; delivery: boolean; action?: "tare" | "full" }) => void;
 }) {
-  const connected = voiceServiceConnected();
+  // Talk-to-text runs on this device (§115): the mic button renders
+  // when this browser exposes Web Speech, and there is no banner
+  // about any connection state at all. When it is not supported the
+  // typed path below is the whole entry, with one plain line saying why.
+  const supported = speechSupported();
   // The parser resolves feed names from this list, and only from it
   // (lib/voice.ts): with no list yet, only numeric feeds ("feed 7")
   // resolve and names ask "Which feed?". The pellets question is
   // built from the same list, so it names the store's real pellet
   // feeds — or is null when the list has fewer than two.
-  const { feeds } = useStore();
+  const { feeds, peekNextCustomerNumber } = useStore();
+  // The number the next order WILL get (§115): the approval card for
+  // an order shows it, not the number the clerk happened to say —
+  // Send auto-assigns, so a spoken number is never the order's
+  // number. A weigh capture keeps the spoken number: it addresses
+  // an existing customer. Read live on every render, so the card
+  // follows the counter if another order sends first.
+  const nextCustomerNumber = peekNextCustomerNumber();
   const pelletsQ = pelletsQuestion(feeds);
   const [isListening, setIsListening] = useState(false);
-  const [listeningError, setListeningError] = useState(false);
+  // The plain-words failure from startSpeechRecognition, or null.
+  // A tap-to-stop with nothing said resolves "" instead, so it
+  // never lands here as an error the clerk did not cause.
+  const [listeningError, setListeningError] = useState<string | null>(null);
   const recordingRef = useRef<{ stop: () => void } | null>(null);
   const [transcript, setTranscript] = useState<Message[]>([]);
   // Pass 24 (§39): the transcript box caps at 280px and scrolls, but it
@@ -64,29 +78,31 @@ export default function VoiceEntry({
   };
 
   const handleMicClick = () => {
-    if (!connected) return;
+    if (!supported) return;
     if (isListening) {
-      // Tap again to stop: ends the recording at once, mic off.
+      // Tap again to stop: ends the recognition at once, mic off.
       recordingRef.current?.stop();
       recordingRef.current = null;
       setIsListening(false);
-      setListeningError(false);
+      setListeningError(null);
       return;
     }
     setIsListening(true);
-    setListeningError(false);
-    const rec = startRecording(() => {});
+    setListeningError(null);
+    const rec = startSpeechRecognition(() => {});
     recordingRef.current = rec;
     rec.transcript
       .then((text) => {
         recordingRef.current = null;
         setIsListening(false);
-        handleTranscript(text);
+        // Empty means Stop was tapped with nothing said: mic off,
+        // no order, no error.
+        if (text.trim()) handleTranscript(text);
       })
-      .catch(() => {
+      .catch((err: Error) => {
         recordingRef.current = null;
         setIsListening(false);
-        setListeningError(true);
+        setListeningError(err.message);
       });
   };
 
@@ -101,7 +117,12 @@ export default function VoiceEntry({
       customerNumber: parsed.customerNumber ?? 0,
       feedNumber: parsed.feedNumber,
       quantityLb: parsed.quantityLb,
-      delivery: parsed.delivery === true
+      delivery: parsed.delivery === true,
+      // §115: the action rides along so the front can tell a weigh
+      // capture (addresses an existing customer) from an order
+      // (auto-numbered at Send). The parser keeps asking it; only
+      // this draft carries it out of the panel.
+      action: parsed.action,
     };
     setApproval({ parsed, draft });
   };
@@ -361,10 +382,16 @@ export default function VoiceEntry({
   const sendOrder = () => {
     if (!approval) return;
     const { customerNumber, feedNumber, quantityLb, delivery } = approval.draft;
-    onOrderReady({ customerNumber, feedNumber, quantityLb, delivery: delivery === true });
+    onOrderReady({ customerNumber, feedNumber, quantityLb, delivery: delivery === true, action: approval.parsed.action });
     // Fills the form only — the order is NOT sent until "Send order" on
-    // the form is tapped. Say so, plainly.
-    addPiMessage(`Filled in. Customer ${customerNumber}, Feed ${feedNumber ?? "?"}. Check it, then send it.`);
+    // the form is tapped. Say so, plainly. A capture names its
+    // customer (it addresses an existing one); an order names no
+    // number yet — Send assigns it, and the form shows the next one.
+    addPiMessage(
+      approval.parsed.action
+        ? `Filled in. Customer ${customerNumber}, Feed ${feedNumber ?? "?"}. Check it, then send it.`
+        : `Filled in. Feed ${feedNumber ?? "?"}. Check it, then send it.`
+    );
     setApproval(null);
     setAmbiguityOptions(null);
     setFeedChoiceOptions(null);
@@ -373,7 +400,7 @@ export default function VoiceEntry({
 
   const MicButton = () => (
     <>
-      {connected && (
+      {supported && (
         <>
           <button
             type="button"
@@ -402,7 +429,7 @@ export default function VoiceEntry({
               <span style={{ fontSize: 14, color: "var(--color-ink-soft)" }}>Listening…</span>
             </span>
           )}
-          {listeningError && <span style={{ marginLeft: 8, fontSize: 13, color: "var(--color-danger)" }}>Didn't catch that. Tap to try again.</span>}
+          {listeningError && <span style={{ marginLeft: 8, fontSize: 13, color: "var(--color-danger)" }}>{listeningError}</span>}
         </>
       )}
     </>
@@ -416,22 +443,22 @@ export default function VoiceEntry({
       </div>
 
       <div className="rounded-lg border border-line p-1.5 mb-3 flex items-center gap-2">
-        {connected ? (
+        {supported ? (
           <>
             <Mic size={18} strokeWidth={2} color="var(--color-maroon)" />
-            <span className="text-[14px] text-ink">Voice listening is connected.</span>
+            <span className="text-[14px] text-ink">Voice listening is on this device.</span>
           </>
         ) : (
           <>
             <VolumeX size={18} strokeWidth={2} color="var(--color-warning)" />
             <span className="text-[14px] px-3 py-1 rounded-md" style={{ color: "var(--color-warning-text)", background: "var(--color-white)" }}>
-              Voice listening is not connected yet. Type the order below and it works the same way.
+              Talk is not available in this browser. Type the order below and it works the same way.
             </span>
           </>
         )}
       </div>
 
-      {connected ? (
+      {supported ? (
         <BorderBeam colorVariant="gold" theme="light" active={isListening} duration={2.4} className="mb-4" style={{ borderRadius: 8 }}>
           <div style={{ padding: 4 }}>
             <MicButton />
@@ -440,14 +467,14 @@ export default function VoiceEntry({
       ) : null}
       {/* Pass 30 (§45): the else branch used to be a bare <div
           className="mb-4"> around MicButton — but MicButton renders
-          an empty fragment when voice is disconnected, so the wrapper
+          an empty fragment when talk is not supported here, so the wrapper
           was 16px of margin for content that is not there. At 4 feed
           lines those 16px are a third of what Send order needs to fit
-          at 820px. Connected, the mic button keeps its wrapper and
-          margin; disconnected, there is no wrapper at all. */}
+          at 820px. Supported, the mic button keeps its wrapper and
+          margin; not supported, there is no wrapper at all. */}
 
       {transcript.length === 0 ? (
-        !connected ? null : (
+        !supported ? null : (
         <div className="rounded-lg border border-line bg-white p-3 mb-3 flex items-center gap-2" role="status">
           <Mic size={16} strokeWidth={2} color="var(--color-ink-soft)" />
           <span className="text-[15px] text-ink-soft">Voice notes. Nothing captured yet. Tap the mic or type below.</span>
@@ -537,7 +564,7 @@ export default function VoiceEntry({
       {approval && (
         <div className="card mb-4" style={{ padding: 16 }}>
           <div className="mb-2">
-            <span className="text-[18px] font-bold text-ink">Customer {approval.parsed.customerNumber}</span>
+            <span className="text-[18px] font-bold text-ink">Customer {approval.parsed.action ? approval.parsed.customerNumber : nextCustomerNumber}</span>
           </div>
           {approval.parsed.feedNumber !== undefined && (
             <div className="text-[15px] text-ink-soft mb-1">

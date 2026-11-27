@@ -462,8 +462,8 @@ describe("FrontApp fill a test order", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Fill a test order" }));
     // Customer fields filled; the feed line filled; nothing sent.
-    const numberInput = document.querySelector('input[type="number"]') as HTMLInputElement;
-    expect(numberInput.value).toBe("901");
+    // §115: the 901 is read-only text now, not a typed input.
+    expect(screen.getByText("Customer #901")).toBeInTheDocument();
     expect((screen.getByDisplayValue("TEST - Patel") as HTMLInputElement).value).toBe("TEST - Patel");
     expect((screen.getByDisplayValue("555-0101") as HTMLInputElement).value).toBe("555-0101");
     expect((document.querySelector("select.select") as HTMLSelectElement).value).toBe("7");
@@ -482,7 +482,8 @@ describe("FrontApp fill a test order", () => {
       </StoreProvider>
     );
     fireEvent.click(screen.getByRole("button", { name: "Fill a test order" }));
-    expect((document.querySelector('input[type="number"]') as HTMLInputElement).value).toBe("901");
+    // §115: the 901 is read-only text now, not a typed input.
+    expect(screen.getByText("Customer #901")).toBeInTheDocument();
     expect((screen.getByDisplayValue("TEST - Patel") as HTMLInputElement).value).toBe("TEST - Patel");
     // No feed invented: the line stays on "Pick a feed".
     expect((document.querySelector("select.select") as HTMLSelectElement).value).toBe("");
