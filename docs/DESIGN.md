@@ -5168,3 +5168,9 @@ Stamp 202611270527 UTC, read by eye at real sizes, `shots/` (built app served on
 - **"Which customer?" question roughness** (§115.2): the parser still asks it for spoken orders, then ignores the spoken number. Noted, not fixed; the approval card shows the auto number the order will actually get.
 - **On-device voice test still needed (Westin)**: headless Chromium exposes the constructor, so the mic path renders and its error states are unit-tested, but real speech recognition on the front tablet (Safari / installed PWA) is unverified until Westin tries it on the device.
 - **No other scope.** Per-feed ring-up, TV density lock, test mode 901-903, Supabase, no-claim model, ordered-then-weighed all untouched and green.
+
+### 115.7 Coordinator verification (2026-11-27, before merge)
+
+- Independent re-runs on dashboard-v2, exit codes captured directly: `npx tsc --noEmit` exit 0; Vitest **299/299, 13 files, exit 0**; `.venv/bin/python -m unittest discover -s tests` **149/149, exit 0**; `npm run build` exit 0. Banned-phrase grep over components/lib/app/e2e/tests: zero UI hits, only the absence-assertions. TvBoard line verified at 577: `{doneOrders.length} done`.
+- Playwright full run 1 (coordinator): **94 passed, 1 failed, exit 1** — `e2e/voice90.spec.ts:47` (feed-name sentence). Error snapshot showed the seeded feed list empty at parse time, so the parser asked "Which feed?" and no approval card appeared. The seed does include the feeds (TEST_FEEDS), so this is a seed/reload timing flake, not a §115 regression: the same spec flaked the same way in the §114 coordinator rerun and passed in Runs A/B/C there. Verified: voice90 alone **3 passed, exit 0**, three times in a row.
+- Playwright full run 2 (coordinator rerun): **95 passed, 0 failed, exit 0 (2.9m)**. Gates green; merged to main.
