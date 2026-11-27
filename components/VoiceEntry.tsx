@@ -65,7 +65,7 @@ export default function VoiceEntry({
   // list, shown as tap choices while the pellets question is pending.
   // Same shape as the ambiguity buttons below.
   const [feedChoiceOptions, setFeedChoiceOptions] = useState<number[] | null>(null);
-  // Partial order waiting on the one short question ("Which customer?" …).
+  // Partial order waiting on the one short question ("Which feed?" …).
   // A fragment answer merges into it instead of starting over and losing it.
   const [pendingParsed, setPendingParsed] = useState<ParsedOrder | null>(null);
 
@@ -149,8 +149,8 @@ export default function VoiceEntry({
       // The fix stays in this component, not the parser: the parser's
       // bare-number blank is correct with no context, and only this
       // component knows which question is pending. A lone number now
-      // answers that question — customer if that is what is missing,
-      // else feed — and a named customer fills a missing customer
+      // answers that question — the field the pending question asks
+      // for — and a named customer fills a missing customer
       // instead of replacing the order. Only a DIFFERENT customer than
       // the pending one starts a fresh order. The bare-number fill
       // skips ambiguous words ("sixteen"): the guessed 16 must never
@@ -165,8 +165,19 @@ export default function VoiceEntry({
         parsed.quantityLb === undefined &&
         parsed.action === undefined
       ) {
-        if (pendingParsed.customerNumber === undefined) parsed.customerNumber = bare;
-        else if (pendingParsed.feedNumber === undefined) parsed.feedNumber = bare;
+        // §115.8: a bare number answers the question the board
+        // actually asked. It used to fill the customer first whenever
+        // one was missing, so a bare "7" to "Which feed?" on an order
+        // filled the customer (ignored at Send) and re-asked the
+        // feed. Now the pending question decides: customer question
+        // fills the customer, feed or pellets question fills the
+        // feed, weigh question takes no number at all.
+        if (pendingParsed.question === "Which customer?") parsed.customerNumber = bare;
+        else if (
+          pendingParsed.question === "Which feed?" ||
+          (pelletsQ !== null && pendingParsed.question === pelletsQ)
+        )
+          parsed.feedNumber = bare;
       }
       if (
         parsed.ambiguous &&
@@ -202,8 +213,8 @@ export default function VoiceEntry({
           ambiguous: parsed.ambiguous ?? pendingParsed.ambiguous,
           ambiguousField: parsed.ambiguousField ?? pendingParsed.ambiguousField,
           // Pass 92 (§106): the pellets candidates ride on the pending
-          // parse, so answering "Which customer?" first still surfaces
-          // the pellets question next instead of dropping the word.
+          // parse, so the pellets question still surfaces next instead
+          // of dropping the word.
           feedCandidates: parsed.feedCandidates ?? pendingParsed.feedCandidates,
         };
         // Pass 90 (§104): while a weigh question is pending, a fragment
@@ -219,9 +230,17 @@ export default function VoiceEntry({
         // weigh question follows once the feed is known. The flow
         // below is unchanged: feed known + action unknown still asks
         // "Tare or full weight?" until a weigh word arrives.
-        if (parsed.customerNumber === undefined) parsed.question = "Which customer?";
+        // §115.8: only a weigh capture asks for its customer — it
+        // addresses an existing one. An order's number is
+        // auto-assigned at Send, so a missing customer is never a
+        // question on the order path. Feed known + customer known +
+        // no action still asks "Tare or full weight?" (the weigh
+        // fragment flow, "customer 42" -> "feed 7" -> "tare"), but
+        // feed known + NO customer + no action is a complete order,
+        // not a question.
+        if (parsed.customerNumber === undefined && parsed.action !== undefined) parsed.question = "Which customer?";
         else if (parsed.feedNumber === undefined) parsed.question = "Which feed?";
-        else if (parsed.action === undefined) parsed.question = "Tare or full weight?";
+        else if (parsed.action === undefined && parsed.customerNumber !== undefined) parsed.question = "Tare or full weight?";
         else delete parsed.question;
         // Pass 92 (§106): the "pellets" word raises a FEED question, not
         // the weigh question — while the feed is unresolved and the
@@ -260,6 +279,30 @@ export default function VoiceEntry({
       setPendingParsed(null);
     }
 
+    // §115.8: an order never asks for its customer number — Send
+    // auto-assigns it. A spoken number on an order is ignored, never
+    // asked for and never resolved with tap choices, so an ambiguous
+    // customer word ("sixteen feed 7") is dropped instead of opening
+    // the 16-or-60 choice. Only a weigh capture (tare/full) addresses
+    // an existing customer, so only that path asks "Which customer?".
+    // The parser itself keeps asking it (the Telegram bot's weigh
+    // flow depends on it); the override lives here, in the panel
+    // that knows this is the front counter. It runs before the Pass
+    // 90 override below so a dropped number never blocks an order.
+    if (parsed.action === undefined && parsed.ambiguousField === "customer") {
+      delete parsed.ambiguous;
+      delete parsed.ambiguousField;
+      parsed.customerNumber = undefined;
+    }
+    if (parsed.action === undefined && parsed.question === "Which customer?") {
+      if (parsed.feedNumber === undefined) {
+        parsed.question =
+          parsed.feedCandidates !== undefined && pelletsQ !== null ? pelletsQ : "Which feed?";
+      } else {
+        delete parsed.question;
+      }
+    }
+
     // Pass 90 (§104): this panel takes ORDERS. A fresh sentence naming a
     // customer and a feed is an order, not a weigh capture missing its
     // action — the parser's "Tare or full weight?" is the weigh path's
@@ -269,9 +312,11 @@ export default function VoiceEntry({
     // A named feed plus a quantity is a complete order; a named feed
     // with no quantity still approves, and the form's own Send blocks
     // with the named line error until a weight is given (§65.1a).
+    // §115.8: the customer is no longer part of the test — Send
+    // auto-assigns it. A fresh sentence naming a feed and no action
+    // is an order whether or not a customer was named.
     if (
       !pendingParsed &&
-      parsed.customerNumber !== undefined &&
       parsed.feedNumber !== undefined &&
       parsed.action === undefined &&
       parsed.ambiguous === undefined
@@ -329,12 +374,12 @@ export default function VoiceEntry({
     if (resolved.ambiguousField === "feed") resolved.feedNumber = parseInt(choice, 10);
     else resolved.customerNumber = parseInt(choice, 10);
     delete resolved.ambiguousField;
-    if (resolved.customerNumber === undefined) resolved.question = "Which customer?";
+    if (resolved.customerNumber === undefined && resolved.action !== undefined) resolved.question = "Which customer?";
     // Pass 93 (§107): feed before action, same as the parser — a
     // resolved number that still leaves the feed missing asks "Which
     // feed?" instead of assuming weigh intent.
     else if (resolved.feedNumber === undefined) resolved.question = "Which feed?";
-    else if (resolved.action === undefined) resolved.question = "Tare or full weight?";
+    else if (resolved.action === undefined && resolved.customerNumber !== undefined) resolved.question = "Tare or full weight?";
     else delete resolved.question;
     // Pass 92 (§106): the resolved parse may still carry the pellets
     // candidates ("customer sixteen pellets 200 pounds" was ambiguous
@@ -367,7 +412,9 @@ export default function VoiceEntry({
     if (!pendingParsed) return;
     const resolved: ParsedOrder = { ...pendingParsed, feedNumber };
     delete resolved.feedCandidates;
-    if (resolved.customerNumber === undefined) resolved.question = "Which customer?";
+    // §115.8: a pellets choice on an order approves it — the number
+    // is auto-assigned. Only a capture still asks for its customer.
+    if (resolved.customerNumber === undefined && resolved.action !== undefined) resolved.question = "Which customer?";
     else delete resolved.question;
     continueParsed(resolved);
   };
@@ -501,7 +548,7 @@ export default function VoiceEntry({
           value={typedValue}
           onChange={(e) => setTypedValue(e.target.value)}
           onKeyDown={(e) => e.key === "Enter" && parseTyped()}
-          placeholder='Type it like you would say it: "customer 42 feed 7" or "42 7 capture"'
+          placeholder='Type it like you would say it: "cracked corn 130 pounds" or "42 7 capture"'
           className="input flex-1 min-w-0"
         />
         <button
