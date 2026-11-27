@@ -313,7 +313,7 @@ describe("Settings price edits price new orders", () => {
     // Add a Feed 7 line
     const feedSelect = screen.getAllByRole("combobox")[0];
     fireEvent.change(feedSelect, { target: { value: "7" } });
-    const qtyInput = screen.getAllByRole("spinbutton")[1];
+    const qtyInput = screen.getAllByRole("spinbutton")[0];
     fireEvent.change(qtyInput, { target: { value: "100" } });
 
     // Total should reflect 100 * 0.50 = 50.00 — twice (§26): once on
@@ -321,12 +321,10 @@ describe("Settings price edits price new orders", () => {
     // order still breaks down per feed first.
     expect(screen.getAllByText(/\$50\.00/)).toHaveLength(2);
 
-    // Send requires a customer number; the form's first spinbutton is it.
-    const customerInput = screen.getAllByRole("spinbutton")[0];
-    fireEvent.change(customerInput, { target: { value: "16" } });
-
+    // §115: no customer number to type — Send auto-assigns the next
+    // number of the day, and the sent card names it.
     fireEvent.click(getByRole("button", { name: /Send order/i }));
-    expect(screen.getByText(/Order sent/)).toBeInTheDocument();
+    expect(screen.getByText(/Order sent — Customer 1/)).toBeInTheDocument();
   });
 
   it("rings up at the stored list price", () => {
@@ -335,8 +333,9 @@ describe("Settings price edits price new orders", () => {
 
     const feedSelect = screen.getAllByRole("combobox")[0];
     fireEvent.change(feedSelect, { target: { value: "7" } });
-    // Spinbutton [0] is the customer number; the qty input is [1].
-    const qtyInput = screen.getAllByRole("spinbutton")[1];
+    // §115: the only spinbutton on the form is the qty input — the
+    // customer number is read-only text now, never an input.
+    const qtyInput = screen.getAllByRole("spinbutton")[0];
     fireEvent.change(qtyInput, { target: { value: "100" } });
 
     // Fixture list price for Feed 7 is 0.32 -> 32.00, twice (§26):
@@ -355,7 +354,7 @@ describe("Settings: negative prices never save", () => {
     fireEvent.click(screen.getByRole("button", { name: /New order/i }));
     const feedSelect = screen.getAllByRole("combobox")[0];
     fireEvent.change(feedSelect, { target: { value: "7" } });
-    const qtyInput = screen.getAllByRole("spinbutton")[1];
+    const qtyInput = screen.getAllByRole("spinbutton")[0];
     fireEvent.change(qtyInput, { target: { value: "100" } });
     // Still the fixture 0.32, not -1.00 — twice (§26): per-feed
     // line amount and ring-up total.
@@ -377,7 +376,7 @@ describe("Settings: a half-typed price never zeroes the stored price (Pass 34, �
     fireEvent.click(screen.getByRole("button", { name: /New order/i }));
     const feedSelect = screen.getAllByRole("combobox")[0];
     fireEvent.change(feedSelect, { target: { value: "9" } });
-    const qtyInput = screen.getAllByRole("spinbutton")[1];
+    const qtyInput = screen.getAllByRole("spinbutton")[0];
     fireEvent.change(qtyInput, { target: { value: "100" } });
     expect(screen.getAllByText(/\$41\.00/)).toHaveLength(2);
   });
@@ -391,7 +390,7 @@ describe("Settings: a half-typed price never zeroes the stored price (Pass 34, �
     fireEvent.click(screen.getByRole("button", { name: /New order/i }));
     const feedSelect = screen.getAllByRole("combobox")[0];
     fireEvent.change(feedSelect, { target: { value: "7" } });
-    const qtyInput = screen.getAllByRole("spinbutton")[1];
+    const qtyInput = screen.getAllByRole("spinbutton")[0];
     fireEvent.change(qtyInput, { target: { value: "100" } });
     expect(screen.getAllByText(/\$32\.00/)).toHaveLength(2);
   });
@@ -408,7 +407,7 @@ describe("Settings: a half-typed price never zeroes the stored price (Pass 34, �
     fireEvent.click(screen.getByRole("button", { name: /New order/i }));
     const feedSelect = screen.getAllByRole("combobox")[0];
     fireEvent.change(feedSelect, { target: { value: "9" } });
-    const qtyInput = screen.getAllByRole("spinbutton")[1];
+    const qtyInput = screen.getAllByRole("spinbutton")[0];
     fireEvent.change(qtyInput, { target: { value: "100" } });
     expect(screen.getAllByText(/\$45\.00/)).toHaveLength(2);
   });
@@ -429,7 +428,7 @@ describe("Settings: a half-typed price never zeroes the stored price (Pass 34, �
     fireEvent.click(screen.getByRole("button", { name: /New order/i }));
     const feedSelect = screen.getAllByRole("combobox")[0];
     fireEvent.change(feedSelect, { target: { value: "8" } });
-    const qtyInput = screen.getAllByRole("spinbutton")[1];
+    const qtyInput = screen.getAllByRole("spinbutton")[0];
     fireEvent.change(qtyInput, { target: { value: "100" } });
     expect(screen.getAllByText(/\$28\.00/)).toHaveLength(2);
   });
@@ -707,12 +706,15 @@ describe("Front form fits an 820px viewport (Pass 10)", () => {
 });
 
 describe("Front form validation: a half-filled line never sends (Pass 30, §45)", () => {
-  // Before this pass the form sent anything with a customer number:
+  // Before this pass the form sent anything:
   // no lines at all ("Order sent — Customer 42: ."), a feed with no
   // weight ("Cracked Corn 0 lbs"), a weight with no feed (silently
   // dropped), and a negative weight ("Cracked Corn -50 lbs") — all
   // with the green success message. A line is complete only with a
   // feed AND a weight over 0 lbs; a fully blank line is ignored.
+  // §115: there is no customer number to type anymore — Send
+  // auto-assigns the next number of the day — so a refused send is
+  // also the proof no number was burned: the board is unchanged.
   const renderWithProbe = () => {
     const wrapper = ({ children }: { children: React.ReactNode }) => (
       <StoreProvider>
@@ -721,18 +723,14 @@ describe("Front form validation: a half-filled line never sends (Pass 30, §45)"
     );
     return render(<FrontApp />, { wrapper });
   };
-  const setCustomer = (n: string) => {
-    fireEvent.change(screen.getAllByRole("spinbutton")[0], { target: { value: n } });
-  };
   const send = () => fireEvent.click(screen.getByRole("button", { name: /^Send order$/i }));
   const expectNotSent = () => {
     expect(screen.queryByText(/Order sent/)).toBeNull();
-    expect(captured!.orders.find((o) => o.customerNumber === 42)).toBeUndefined();
+    expect(captured!.orders).toHaveLength(INITIAL_ORDERS.length);
   };
 
   it("refuses an order with no feed lines at all", () => {
     renderWithProbe();
-    setCustomer("42");
     send();
     expect(screen.getByText("Add at least one feed with a weight.")).toBeInTheDocument();
     expectNotSent();
@@ -740,7 +738,6 @@ describe("Front form validation: a half-filled line never sends (Pass 30, §45)"
 
   it("refuses a feed picked with no weight, naming the line", () => {
     renderWithProbe();
-    setCustomer("42");
     fireEvent.change(screen.getAllByRole("combobox")[0], { target: { value: "7" } });
     send();
     expect(screen.getByText("Line 1: Cracked Corn needs a weight over 0 lbs.")).toBeInTheDocument();
@@ -749,13 +746,12 @@ describe("Front form validation: a half-filled line never sends (Pass 30, §45)"
 
   it("refuses a zero weight and a negative weight, naming the line", () => {
     renderWithProbe();
-    setCustomer("42");
     fireEvent.change(screen.getAllByRole("combobox")[0], { target: { value: "7" } });
-    fireEvent.change(screen.getAllByRole("spinbutton")[1], { target: { value: "0" } });
+    fireEvent.change(screen.getAllByRole("spinbutton")[0], { target: { value: "0" } });
     send();
     expect(screen.getByText("Line 1: Cracked Corn needs a weight over 0 lbs.")).toBeInTheDocument();
     expectNotSent();
-    fireEvent.change(screen.getAllByRole("spinbutton")[1], { target: { value: "-50" } });
+    fireEvent.change(screen.getAllByRole("spinbutton")[0], { target: { value: "-50" } });
     send();
     expect(screen.getByText("Line 1: Cracked Corn needs a weight over 0 lbs.")).toBeInTheDocument();
     expectNotSent();
@@ -763,8 +759,7 @@ describe("Front form validation: a half-filled line never sends (Pass 30, §45)"
 
   it("refuses a weight typed with no feed, naming the line", () => {
     renderWithProbe();
-    setCustomer("42");
-    fireEvent.change(screen.getAllByRole("spinbutton")[1], { target: { value: "200" } });
+    fireEvent.change(screen.getAllByRole("spinbutton")[0], { target: { value: "200" } });
     send();
     expect(screen.getByText("Line 1: pick a feed for the 200 lbs.")).toBeInTheDocument();
     expectNotSent();
@@ -772,25 +767,24 @@ describe("Front form validation: a half-filled line never sends (Pass 30, §45)"
 
   it("clears the line error as soon as the line is fixed", () => {
     renderWithProbe();
-    setCustomer("42");
     fireEvent.change(screen.getAllByRole("combobox")[0], { target: { value: "7" } });
     send();
     expect(screen.getByText(/needs a weight over 0 lbs/)).toBeInTheDocument();
-    fireEvent.change(screen.getAllByRole("spinbutton")[1], { target: { value: "130" } });
+    fireEvent.change(screen.getAllByRole("spinbutton")[0], { target: { value: "130" } });
     expect(screen.queryByText(/needs a weight over 0 lbs/)).toBeNull();
     send();
-    expect(screen.getByText(/Order sent — Customer 42: Cracked Corn 130 lbs/)).toBeInTheDocument();
+    // First order of the day: Customer 1, auto-assigned at Send.
+    expect(screen.getByText(/Order sent — Customer 1: Cracked Corn 130 lbs/)).toBeInTheDocument();
   });
 
   it("sends a valid line and ignores a fully blank second line", () => {
     renderWithProbe();
-    setCustomer("42");
     fireEvent.change(screen.getAllByRole("combobox")[0], { target: { value: "7" } });
-    fireEvent.change(screen.getAllByRole("spinbutton")[1], { target: { value: "130" } });
+    fireEvent.change(screen.getAllByRole("spinbutton")[0], { target: { value: "130" } });
     fireEvent.click(screen.getByRole("button", { name: /Add another feed/i }));
     send();
-    expect(screen.getByText(/Order sent — Customer 42: Cracked Corn 130 lbs/)).toBeInTheDocument();
-    const sent = captured!.orders.find((o) => o.customerNumber === 42)!;
+    expect(screen.getByText(/Order sent — Customer 1: Cracked Corn 130 lbs/)).toBeInTheDocument();
+    const sent = captured!.orders.find((o) => o.customerNumber === 1)!;
     expect(sent.lines).toHaveLength(1);
     expect(sent.lines[0].qtyLb).toBe(130);
   });
@@ -1095,17 +1089,18 @@ describe("Pass 22 (§37): Weighed earlier sorts oldest-first and shows its age; 
 });
 
 describe("Pass 23 (§38): fresh-eyes sweep — each fact once on the voice notice and the Settings price panel", () => {
-  it("says voice is not connected once, then the typed fallback", () => {
-    // The notice read "Voice listening is not connected yet. The Pi
-    // voice service is not set up. Type the order below..." — sentences
-    // 1 and 2 state the same fact in adjacent breaths, the Pass 22
-    // Scheduled-empty-state class. Sentence 2 goes; the fact survives
-    // once, and the instruction is untouched.
+  it("says talk is not available once, then the typed fallback (§115)", () => {
+    // §115: talk runs on the device when the browser exposes Web
+    // Speech; jsdom exposes none, so the panel says so once, in
+    // one line, and the typed path below is the whole entry. No
+    // banner about any connection state, anywhere.
     renderApp();
     expect(
-      screen.getByText("Voice listening is not connected yet. Type the order below and it works the same way.")
+      screen.getByText("Talk is not available in this browser. Type the order below and it works the same way.")
     ).toBeInTheDocument();
-    expect(screen.queryByText(/Pi voice service/)).toBeNull();
+    expect(screen.queryByText(/not connected/i)).toBeNull();
+    expect(screen.queryByText(/disconnected/i)).toBeNull();
+    expect(screen.queryByText(/voice service/i)).toBeNull();
   });
 
   it("says the price-change scope once, in the exact 'new orders only' line", () => {
@@ -1295,8 +1290,9 @@ describe("Pass 50 (§65): a fragment answer to the pending voice question resolv
     renderApp();
     typeOrder("customer 16 feed 7");
     // Pass 90 (§104): a complete order sentence now approves as an order
-    // instead of asking "Tare or full weight?".
-    approvalFor(16);
+    // instead of asking "Tare or full weight?". §115: the order
+    // approval shows the NEXT auto number (1), not the spoken 16.
+    approvalFor(1);
     typeOrder("customer 17 feed 8 capture");
     const voice = within(voiceSection());
     expect(voice.getByText("Customer 17", { exact: true })).toBeInTheDocument();
@@ -1335,7 +1331,9 @@ describe("Pass 90 (§104): a plain typed order sentence lands as an order, not t
     screen.getByText("Talk to take an order").closest("section") as HTMLElement;
   // The approval card is the proof the sentence landed as an order: its
   // heading names the customer, its label reads Order (not Tare), and
-  // the weigh question is nowhere on the page.
+  // the weigh question is nowhere on the page. §115: the heading
+  // names the NEXT auto number (1 on a fresh day), not the number
+  // the clerk happened to say — Send assigns it.
   const approvalAsOrder = (customer: number, feedLine: string, qty?: string) => {
     const voice = within(voiceSection());
     expect(voice.getByText(`Customer ${customer}`, { exact: true })).toBeInTheDocument();
@@ -1348,25 +1346,25 @@ describe("Pass 90 (§104): a plain typed order sentence lands as an order, not t
   it("customer 16 feed 7 400 pounds approves as an order", () => {
     renderApp();
     typeOrder("customer 16 feed 7 400 pounds");
-    approvalAsOrder(16, "Feed 7 · Cracked Corn", "400 lbs");
+    approvalAsOrder(1, "Feed 7 · Cracked Corn", "400 lbs");
   });
 
   it("the Pass 89 sentence approves as an order: Customer 41 wants 200 pounds of cracked corn", () => {
     renderApp();
     typeOrder("Customer 41 wants 200 pounds of cracked corn");
-    approvalAsOrder(41, "Feed 7 · Cracked Corn", "200 lbs");
+    approvalAsOrder(1, "Feed 7 · Cracked Corn", "200 lbs");
   });
 
   it("the word 'order' is not needed, and does not break it either", () => {
     renderApp();
     typeOrder("order customer 16 feed 7 400 pounds");
-    approvalAsOrder(16, "Feed 7 · Cracked Corn", "400 lbs");
+    approvalAsOrder(1, "Feed 7 · Cracked Corn", "400 lbs");
   });
 
   it("customer 16 feed 7, no quantity yet, approves as an order", () => {
     renderApp();
     typeOrder("customer 16 feed 7");
-    approvalAsOrder(16, "Feed 7 · Cracked Corn");
+    approvalAsOrder(1, "Feed 7 · Cracked Corn");
   });
 
   it("an order with no customer still asks Which customer, order-shaped", () => {
@@ -1417,10 +1415,13 @@ describe("Pass 90 (§104): a plain typed order sentence lands as an order, not t
     typeOrder("customer 16 feed 7 400 pounds");
     const voice = within(voiceSection());
     fireEvent.click(voice.getByRole("button", { name: "Send order" }));
-    expect(screen.getByText("Filled in. Customer 16, Feed 7. Check it, then send it.")).toBeInTheDocument();
+    // §115: an order names no customer number in the fill message —
+    // Send assigns it. The form shows the next number read-only.
+    expect(screen.getByText("Filled in. Feed 7. Check it, then send it.")).toBeInTheDocument();
+    expect(screen.getByText("Customer #1")).toBeInTheDocument();
     const numbers = screen.getAllByRole("spinbutton");
-    expect(numbers[0]).toHaveValue(16);
-    expect(numbers[1]).toHaveValue(400);
+    expect(numbers).toHaveLength(1);
+    expect(numbers[0]).toHaveValue(400);
   });
 });
 
@@ -1462,7 +1463,8 @@ describe("Pass 91 (§105): a single-word feed shorthand lands as an order, a rej
     renderApp();
     typeOrder("customer 16 corn 400 pounds");
     const voice = within(voiceSection());
-    expect(voice.getByText("Customer 16", { exact: true })).toBeInTheDocument();
+    // §115: the order approval shows the next auto number, not 16.
+    expect(voice.getByText("Customer 1", { exact: true })).toBeInTheDocument();
     expect(voice.getByText("Feed 7 · Cracked Corn")).toBeInTheDocument();
     expect(voice.getByText("400 lbs")).toBeInTheDocument();
     expect(voice.getByText("Order", { exact: true })).toBeInTheDocument();
@@ -1524,7 +1526,8 @@ describe("Pass 92 (§106): 'Which pellets?' is a tap-choice — Layer or Alfalfa
     typeOrder("customer 16 pellets 200 pounds");
     tapChoice("Layer Pellets");
     const voice = within(voiceSection());
-    expect(voice.getByText("Customer 16", { exact: true })).toBeInTheDocument();
+    // §115: the order approval shows the next auto number, not 16.
+    expect(voice.getByText("Customer 1", { exact: true })).toBeInTheDocument();
     expect(voice.getByText("Feed 9 · Layer Pellets")).toBeInTheDocument();
     expect(voice.getByText("200 lbs")).toBeInTheDocument();
     expect(voice.getByText("Order", { exact: true })).toBeInTheDocument();
@@ -1605,7 +1608,8 @@ describe("Pass 92 (§106): 'Which pellets?' is a tap-choice — Layer or Alfalfa
     expect(screen.getByText("Which pellets: Layer or Alfalfa?", { exact: true })).toBeInTheDocument();
     tapChoice("Layer Pellets");
     const voice = within(voiceSection());
-    expect(voice.getByText("Customer 16", { exact: true })).toBeInTheDocument();
+    // §115: the order approval shows the next auto number, not 16.
+    expect(voice.getByText("Customer 1", { exact: true })).toBeInTheDocument();
     expect(voice.getByText("Feed 9 · Layer Pellets")).toBeInTheDocument();
     expect(voice.getByText("Order", { exact: true })).toBeInTheDocument();
   });
@@ -1628,7 +1632,7 @@ describe("Pass 37 (§52): a price commits on blur, never mid-keystroke; a price 
     fireEvent.click(screen.getByRole("button", { name: /New order/i }));
     const feedSelect = screen.getAllByRole("combobox")[0];
     fireEvent.change(feedSelect, { target: { value: "9" } });
-    const qtyInput = screen.getAllByRole("spinbutton")[1];
+    const qtyInput = screen.getAllByRole("spinbutton")[0];
     fireEvent.change(qtyInput, { target: { value: "100" } });
     expect(screen.getAllByText(/\$41\.00/)).toHaveLength(2);
   });
@@ -1644,7 +1648,7 @@ describe("Pass 37 (§52): a price commits on blur, never mid-keystroke; a price 
     fireEvent.click(screen.getByRole("button", { name: /New order/i }));
     const feedSelect = screen.getAllByRole("combobox")[0];
     fireEvent.change(feedSelect, { target: { value: "9" } });
-    const qtyInput = screen.getAllByRole("spinbutton")[1];
+    const qtyInput = screen.getAllByRole("spinbutton")[0];
     fireEvent.change(qtyInput, { target: { value: "100" } });
     expect(screen.getAllByText(/\$125\.00/)).toHaveLength(2);
   });
@@ -1662,7 +1666,7 @@ describe("Pass 37 (§52): a price commits on blur, never mid-keystroke; a price 
     fireEvent.click(screen.getByRole("button", { name: /New order/i }));
     const feedSelect = screen.getAllByRole("combobox")[0];
     fireEvent.change(feedSelect, { target: { value: "9" } });
-    const qtyInput = screen.getAllByRole("spinbutton")[1];
+    const qtyInput = screen.getAllByRole("spinbutton")[0];
     fireEvent.change(qtyInput, { target: { value: "100" } });
     expect(screen.getAllByText(/\$45\.00/)).toHaveLength(2);
   });
@@ -1710,7 +1714,7 @@ describe("Pass 37 (§52): a price commits on blur, never mid-keystroke; a price 
     fireEvent.click(screen.getByRole("button", { name: /New order/i }));
     const feedSelect = screen.getAllByRole("combobox")[0];
     fireEvent.change(feedSelect, { target: { value: "7" } });
-    const qtyInput = screen.getAllByRole("spinbutton")[1];
+    const qtyInput = screen.getAllByRole("spinbutton")[0];
     fireEvent.change(qtyInput, { target: { value: "100" } });
     expect(screen.getAllByText(/\$50\.00/)).toHaveLength(2);
   });
@@ -2197,7 +2201,8 @@ describe("Live app starts empty (§111): fresh load with no saved state", () => 
     typeOrder("customer 16 feed 7 100 pounds");
     const voice = within(voiceSection());
     fireEvent.click(voice.getByRole("button", { name: "Send order" }));
-    expect(screen.getByText("Filled in. Customer 16, Feed 7. Check it, then send it.")).toBeInTheDocument();
+    // §115: an order names no customer number in the fill message.
+    expect(screen.getByText("Filled in. Feed 7. Check it, then send it.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^Send order$/i }));
     expect(screen.getByText("Line 1: Feed 7 has no price yet — set it in Settings.")).toBeInTheDocument();
     expect(screen.queryByText(/Order sent/)).toBeNull();
@@ -2259,18 +2264,18 @@ describe("Front form contact fields (§112): optional phone and address ride on 
       </StoreProvider>
     );
     render(<FrontApp />, { wrapper });
-    fireEvent.change(screen.getAllByRole("spinbutton")[0], { target: { value: "42" } });
+    // §115: no customer number to type — Send assigns Customer 1.
     fireEvent.change(screen.getByLabelText("Phone (optional)"), { target: { value: "555-0142" } });
     fireEvent.change(screen.getByLabelText("Address (optional, for deliveries)"), { target: { value: "12 County Rd" } });
     fireEvent.change(screen.getAllByRole("combobox")[0], { target: { value: "7" } });
-    fireEvent.change(screen.getAllByRole("spinbutton")[1], { target: { value: "130" } });
+    fireEvent.change(screen.getAllByRole("spinbutton")[0], { target: { value: "130" } });
     fireEvent.click(screen.getByRole("button", { name: /^Send order$/i }));
-    expect(screen.getByText(/Order sent — Customer 42: Cracked Corn 130 lbs/)).toBeInTheDocument();
-    const sent = captured!.orders.find((o) => o.customerNumber === 42)!;
+    expect(screen.getByText(/Order sent — Customer 1: Cracked Corn 130 lbs/)).toBeInTheDocument();
+    const sent = captured!.orders.find((o) => o.customerNumber === 1)!;
     expect(sent.customerPhone).toBe("555-0142");
     expect(sent.customerAddress).toBe("12 County Rd");
     // And the customer record picked them up.
-    expect(captured!.customers.find((c) => c.customerNumber === 42)).toMatchObject({
+    expect(captured!.customers.find((c) => c.customerNumber === 1)).toMatchObject({
       phone: "555-0142",
       address: "12 County Rd",
       orderCount: 1,
@@ -2284,11 +2289,10 @@ describe("Front form contact fields (§112): optional phone and address ride on 
       </StoreProvider>
     );
     render(<FrontApp />, { wrapper });
-    fireEvent.change(screen.getAllByRole("spinbutton")[0], { target: { value: "42" } });
     fireEvent.change(screen.getAllByRole("combobox")[0], { target: { value: "7" } });
-    fireEvent.change(screen.getAllByRole("spinbutton")[1], { target: { value: "130" } });
+    fireEvent.change(screen.getAllByRole("spinbutton")[0], { target: { value: "130" } });
     fireEvent.click(screen.getByRole("button", { name: /^Send order$/i }));
-    const sent = captured!.orders.find((o) => o.customerNumber === 42)!;
+    const sent = captured!.orders.find((o) => o.customerNumber === 1)!;
     expect(sent.customerPhone).toBeUndefined();
     expect(sent.customerAddress).toBeUndefined();
   });
@@ -2352,8 +2356,80 @@ describe("Settings feed CRUD + bulk import (§112)", () => {
   it("the About line names the two env vars the Supabase connection needs", () => {
     renderApp();
     openSettings();
-    expect(screen.getByText(/Supabase is not connected yet/)).toBeInTheDocument();
+    expect(screen.getByText(/Supabase is not set up yet/)).toBeInTheDocument();
     expect(screen.getByText(/NEXT_PUBLIC_SUPABASE_URL/)).toBeInTheDocument();
     expect(screen.getByText(/NEXT_PUBLIC_SUPABASE_ANON_KEY/)).toBeInTheDocument();
+  });
+});
+
+describe("§115: customer numbers are auto-assigned, never typed", () => {
+  const typeOrder = (text: string) => {
+    const input = screen.getByPlaceholderText(/Type it like you would say it/);
+    fireEvent.change(input, { target: { value: text } });
+    fireEvent.keyDown(input, { key: "Enter" });
+  };
+  const voiceSection = () =>
+    screen.getByText("Talk to take an order").closest("section") as HTMLElement;
+  const fillLine = () => {
+    fireEvent.change(screen.getAllByRole("combobox")[0], { target: { value: "7" } });
+    fireEvent.change(screen.getAllByRole("spinbutton")[0], { target: { value: "130" } });
+  };
+  const sendForm = () => fireEvent.click(screen.getByRole("button", { name: /^Send order$/i }));
+
+  it("shows the next number read-only and no number input", () => {
+    renderApp();
+    // First customer of the day: the form reads it off, it is not typed.
+    expect(screen.getByText("Customer #1")).toBeInTheDocument();
+    // The only number input on the form is the qty — nothing to type
+    // a customer number into.
+    expect(screen.getAllByRole("spinbutton")).toHaveLength(1);
+  });
+
+  it("assigns 1, then 2, and a refused send burns no number", () => {
+    renderApp();
+    // A refused send assigns nothing: the next number stays 1.
+    sendForm();
+    expect(screen.getByText("Add at least one feed with a weight.")).toBeInTheDocument();
+    expect(screen.getByText("Customer #1")).toBeInTheDocument();
+    fillLine();
+    sendForm();
+    expect(screen.getByText(/Order sent — Customer 1: Cracked Corn 130 lbs/)).toBeInTheDocument();
+    // The form already shows the next number for the next customer.
+    expect(screen.getByText("Customer #2")).toBeInTheDocument();
+    fillLine();
+    sendForm();
+    expect(screen.getByText(/Order sent — Customer 2: Cracked Corn 130 lbs/)).toBeInTheDocument();
+    expect(screen.getByText("Customer #3")).toBeInTheDocument();
+  });
+
+  it("a voice order ignores the spoken number; a weigh capture keeps it", () => {
+    renderApp();
+    typeOrder("customer 16 feed 7 400 pounds");
+    const voice = within(voiceSection());
+    // Order: the approval shows the next auto number, not 16.
+    expect(voice.getByText("Customer 1", { exact: true })).toBeInTheDocument();
+    fireEvent.click(voice.getByRole("button", { name: "Send order" }));
+    expect(screen.getByText("Customer #1")).toBeInTheDocument();
+    sendForm();
+    expect(screen.getByText(/Order sent — Customer 1: Cracked Corn 400 lbs/)).toBeInTheDocument();
+    // Capture: the spoken number addresses an existing customer, so
+    // it stays — the form shows #16, not the next auto number.
+    typeOrder("customer 16 feed 7 tare");
+    const voice2 = within(voiceSection());
+    expect(voice2.getByText("Customer 16", { exact: true })).toBeInTheDocument();
+    expect(voice2.getByText("Tare", { exact: true })).toBeInTheDocument();
+    fireEvent.click(voice2.getByRole("button", { name: "Send order" }));
+    expect(screen.getByText("Customer #16")).toBeInTheDocument();
+  });
+
+  it("Fill a test order keeps 901, sends as 901, and burns no sequence number", () => {
+    renderApp();
+    fireEvent.click(screen.getByRole("button", { name: "Fill a test order" }));
+    expect(screen.getByText("Customer #901")).toBeInTheDocument();
+    sendForm();
+    expect(screen.getByText(/Order sent — Customer 901: Cracked Corn 130 lbs/)).toBeInTheDocument();
+    // The test fill never touched the sequence: the next real
+    // customer is still 1.
+    expect(screen.getByText("Customer #1")).toBeInTheDocument();
   });
 });

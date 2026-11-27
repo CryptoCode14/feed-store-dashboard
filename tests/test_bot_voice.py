@@ -28,7 +28,7 @@ sys.path.insert(0, str(REPO / "telegram"))
 import bot as bot_module  # noqa: E402
 
 VOICE_DOWN = (
-    "Voice notes need the Pi voice service, which is not set up yet. "
+    "Voice notes are not set up on the Pi yet. "
     "Type the order instead — it works the same way."
 )
 EMPTY_TRANSCRIPT = (

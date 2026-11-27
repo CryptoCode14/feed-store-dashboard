@@ -300,7 +300,7 @@ describe("TvBoard new-order flash", () => {
     expect(screen.getByText(/5 orders · oldest waiting 31 min · 2 done/)).toBeInTheDocument();
     // The Done column is untouched: header, entries, summary.
     expect(screen.getByLabelText("Done orders")).toBeInTheDocument();
-    expect(screen.getByText("2 done · $87.30 rung up")).toBeInTheDocument();
+    expect(screen.getByText("2 done")).toBeInTheDocument();
   });
 
   it("Pass 68: a delivery ticket wears the brass wash AND the DELIVERY tag; a pickup ticket wears neither", () => {
@@ -401,10 +401,13 @@ describe("TvBoard new-order flash", () => {
     expect(doneCol.style.gridRow).toBe("1 / 3");
     expect(doneCol.textContent).toContain("$50.40");
     expect(doneCol.textContent).toContain("Today so far");
-    // §26: the day total is dollars rung up, not pounds pulled.
-    // D. Miller $50.40 + K. Brooks $36.90 = $87.30. Pounds across
-    // feeds can never be added — every feed is a different price.
-    expect(doneCol.textContent).toContain("2 done · $87.30 rung up");
+    // §115: the Today-so-far line is the count only ("2 done"), no
+    // dollars — the money already lives on every done entry
+    // (D. Miller $50.40 + K. Brooks $36.90) and in the ledger below.
+    // Pounds across feeds can never be added (§26) — every feed is
+    // a different price.
+    expect(doneCol.textContent).toContain("2 done");
+    expect(doneCol.textContent).not.toContain("2 done · $");
     expect(doneCol.textContent).not.toContain("lbs pulled");
     expect(doneCol.textContent).toContain("Next delivery Tuesday 8:00 AM");
     // Pass 12: the ledger aggregates done work per feed — Barley is
@@ -523,8 +526,9 @@ describe("TvBoard new-order flash", () => {
     // (16 lines) + the more-note (2) + the full 5-feed ledger (6) is
     // 24 lines in a 22-line box, so it shows the 3 most recent entries
     // and the COMPLETE ledger instead (12 + 2 + 6 = 20). Today so far
-    // still aggregates ALL 9 done ($460.45), because dollars are the
-    // only number that sums.
+    // still counts ALL 9 done (§115: count only, no dollars — the
+    // dollars live in the ledger, which is the only place a day
+    // total sums, per feed).
     localStorage.setItem(LS_KEY, JSON.stringify({ orders: MANY_DONE_ORDERS, scheduled: [], settings: DEFAULT_SETTINGS, feeds: PLACEHOLDER_FEEDS, lastDone: null, lastDoneStatus: null, notifications: [] }));
     render(
       <StoreProvider>
@@ -542,8 +546,8 @@ describe("TvBoard new-order flash", () => {
     // Hidden done is named, Pass 15 style, and points at the record.
     expect(doneCol.textContent).toContain("+6 more done");
     expect(doneCol.textContent).toContain("full record on the phone Past tab");
-    // Today so far aggregates all 9 done, not just the 3 shown.
-    expect(doneCol.textContent).toContain("9 done · $460.45 rung up");
+    // Today so far counts all 9 done, not just the 3 shown.
+    expect(doneCol.textContent).toContain("9 done");
     // Ledger keeps all 5 feeds at rush (no rollup needed).
     expect(doneCol.textContent).toContain("290 lbs · $92.80");
     expect(doneCol.textContent).toContain("285 lbs · $102.60");
@@ -579,7 +583,7 @@ describe("TvBoard new-order flash", () => {
     expect(doneCol.textContent).not.toContain("Alfalfa Pellets");
     expect(doneCol.textContent).toContain("+2 more feeds");
     expect(doneCol.textContent).toContain("$197.40");
-    expect(doneCol.textContent).toContain("9 done · $460.45 rung up");
+    expect(doneCol.textContent).toContain("9 done");
   });
 
   it("Done budget prices entries by feed count — 3-feed done entries cost 6 lines each (§31, Pass 28)", () => {
@@ -621,7 +625,7 @@ describe("TvBoard new-order flash", () => {
     expect(doneCol.textContent).toContain("Customer 601");
     expect(doneCol.textContent).not.toContain("Customer 602");
     expect(doneCol.textContent).toContain("+4 more done");
-    expect(doneCol.textContent).toContain("6 done · $605.35 rung up");
+    expect(doneCol.textContent).toContain("6 done");
     expect(doneCol.textContent).toContain("410 lbs · $131.20");
     expect(doneCol.textContent).toContain("360 lbs · $108.00");
     expect(doneCol.textContent).not.toContain("more feeds");
@@ -652,7 +656,7 @@ describe("TvBoard new-order flash", () => {
     expect(doneCol.textContent).not.toContain("355 lbs · $145.55");
     expect(doneCol.textContent).toContain("+4 more feeds");
     expect(doneCol.textContent).toContain("$474.15");
-    expect(doneCol.textContent).toContain("6 done · $605.35 rung up");
+    expect(doneCol.textContent).toContain("6 done");
   });
 
   it("Grid never drops below 2 rows — a 2-open board keeps a usable Done column (§31)", () => {
@@ -678,7 +682,7 @@ describe("TvBoard new-order flash", () => {
     expect(doneCol.textContent).toContain("D. Miller #14");
     expect(doneCol.textContent).toContain("K. Brooks #15");
     expect(doneCol.textContent).not.toContain("more done");
-    expect(doneCol.textContent).toContain("2 done · $87.30 rung up");
+    expect(doneCol.textContent).toContain("2 done");
     expect(doneCol.textContent).toContain("Today by feed");
     expect(doneCol.textContent).toContain("180 lbs · $50.40");
   });
@@ -713,9 +717,10 @@ describe("Pass 20 (§35): Done column at 0 done says zero once", () => {
   it("drops the 'No orders done yet' sentence — DONE 0 plus the summary line already say it", () => {
     // The column used to say zero three times at 0 done: the DONE 0
     // header count, the "No orders done yet" sentence, and the
-    // "0 done · $0.00 rung up" summary line — the same words the
+    // "0 done" summary line — the same words the
     // column uses at every other count, and the same line the phone
-    // Past tab uses. The sentence is the echo; the summary stays.
+    // Past tab uses (its dollars total stays on the phone only).
+    // The sentence is the echo; the summary stays.
     localStorage.setItem(
       LS_KEY,
       JSON.stringify({
@@ -737,7 +742,7 @@ describe("Pass 20 (§35): Done column at 0 done says zero once", () => {
     );
     const doneCol = screen.getByLabelText("Done orders");
     expect(doneCol.textContent).not.toContain("No orders done yet");
-    expect(doneCol.textContent).toContain("0 done · $0.00 rung up");
+    expect(doneCol.textContent).toContain("0 done");
     expect(doneCol.textContent).toContain("Next delivery Tuesday 8:00 AM");
     expect(doneCol.textContent).not.toContain("Today by feed");
     // "0 done" said once inside the column (the summary line only).

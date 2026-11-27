@@ -67,12 +67,16 @@ export default function FrontApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
 
-  const [form, setForm] = useState({ customerNumber: "", customerName: "", customerPhone: "", customerAddress: "", delivery: false as boolean, lines: [{ feed: "", qty: "" }] });
-  const [formError, setFormError] = useState<string | null>(null);
+  // §115: the form carries NO typed customer number. Numbers are
+  // auto-assigned at Send time (store.assignCustomerNumber); the
+  // only number the form ever holds is an explicit override for a
+  // test fill (901) or a weigh capture addressing an existing
+  // customer — null means "assign the next number at Send".
+  const [form, setForm] = useState({ customerNumberOverride: null as number | null, customerName: "", customerPhone: "", customerAddress: "", delivery: false as boolean, lines: [{ feed: "", qty: "" }] });
   // Pass 30 (§45): a half-filled feed line used to send anyway — a feed
   // with no weight sent "Feed 7 0 lbs", a weight with no feed was
-  // silently dropped, a negative weight sent "-50 lbs", and a customer
-  // number alone sent an order with no lines at all ("Order sent —
+  // silently dropped, a negative weight sent "-50 lbs", and a line
+  // with no feed at all sent an order with no lines ("Order sent —
   // Customer 42: ."), all with the green success message. A line that
   // is entirely blank is ignored (it is the "add another" affordance);
   // a half-filled line is an error that names its line.
@@ -168,17 +172,14 @@ export default function FrontApp() {
   const removeLine = (index: number) => setForm((prev) => ({ ...prev, lines: prev.lines.filter((_, i) => i !== index) }));
 
   const handleSendOrder = () => {
-    if (!form.customerNumber) {
-      setFormError("Which customer? Enter the customer number.");
-      return;
-    }
-    setFormError(null);
     // Pass 30 (§45): validate the lines before anything sends. A line
     // is complete only when it has a feed AND a weight over 0 lbs.
     // Untouched lines are ignored; the first half-filled line stops
     // the send with an error that names it, so the clerk fixes the
     // line instead of the board getting a 0-lb, negative, or missing
     // line. An order with no complete line does not send at all.
+    // The customer number is assigned AFTER this validation (§115):
+    // a refused send must never burn a number.
     for (let i = 0; i < form.lines.length; i++) {
       const line = form.lines[i];
       const qty = parseFloat(line.qty);
@@ -215,10 +216,16 @@ export default function FrontApp() {
       .map((line) => {
         const feedNumber = parseInt(line.feed, 10);
         return { feedNumber, feedName: feedLabel(feedNumber), qtyLb: parseFloat(line.qty) || 0, pricePerLb: priceForFeed(feedNumber) };
-      });    const order: Order = {
+      });
+    // §115: the number is assigned HERE, at Send time, after the
+    // order validated — never at form render, never typed. An
+    // explicit override (test fill 901, weigh capture) keeps its
+    // number; anything else takes the next number of the day.
+    const customerNumber = form.customerNumberOverride ?? store.assignCustomerNumber();
+    const order: Order = {
       id: crypto.randomUUID(),
-      customerNumber: parseInt(form.customerNumber, 10),
-      customerName: form.customerName || `Customer ${form.customerNumber}`,
+      customerNumber,
+      customerName: form.customerName || `Customer ${customerNumber}`,
       // Optional contact (§112): stored on the order, then on the
       // customer record and the sale when the order is rung up.
       // Blank stays blank — never an invented phone or address.
@@ -234,9 +241,9 @@ export default function FrontApp() {
     store.addOrder(order);
     // Per-feed only (§26): never sum pounds across feeds for the
     // front. The sent card lists every feed with its own pounds.
-    setSentCard(`Order sent — Customer ${form.customerNumber}: ${lines.map((l) => `${l.feedName} ${l.qtyLb} lbs`).join(", ")}.`);
+    setSentCard(`Order sent — Customer ${customerNumber}: ${lines.map((l) => `${l.feedName} ${l.qtyLb} lbs`).join(", ")}.`);
     setFillNote(null);
-    setForm({ customerNumber: "", customerName: "", customerPhone: "", customerAddress: "", delivery: false, lines: [{ feed: "", qty: "" }] });
+    setForm({ customerNumberOverride: null, customerName: "", customerPhone: "", customerAddress: "", delivery: false, lines: [{ feed: "", qty: "" }] });
   };
 
   // Fill a test order (§114): practice the voice path without talking.
@@ -250,20 +257,27 @@ export default function FrontApp() {
     const hasFeed7 = store.feeds.some((f) => f.feedNumber === 7);
     setForm((prev) => ({
       ...prev,
-      customerNumber: "901",
+      customerNumberOverride: 901,
       customerName: "TEST - Patel",
       customerPhone: "555-0101",
       lines: hasFeed7 ? [{ feed: "7", qty: "130" }] : prev.lines,
     }));
-    setFormError(null);
     setLineError(null);
     setFillNote("Test order filled in. Check the fields, then press Send order.");
   };
 
-  const handleVoiceReady = (draft: { customerNumber: number; feedNumber?: number; quantityLb?: number; delivery: boolean }) => {
+  // §115: a voice draft fills the form, but the number it carries
+  // means two different things. With an action (tare/full) it is a
+  // weigh capture addressing an EXISTING customer, so the spoken
+  // number stays, exactly as before. Without an action it is an
+  // order, and the spoken number is ignored for numbering: the
+  // override is cleared and Send auto-assigns the next number of
+  // the day. (The parser still asks "Which customer?" — it cannot
+  // know yet whether the sentence is an order or a capture.)
+  const handleVoiceReady = (draft: { customerNumber: number; feedNumber?: number; quantityLb?: number; delivery: boolean; action?: "tare" | "full" }) => {
     setForm((prev) => ({
       ...prev,
-      customerNumber: String(draft.customerNumber),
+      customerNumberOverride: draft.action ? draft.customerNumber : null,
       lines: draft.feedNumber !== undefined
         ? [{ feed: String(draft.feedNumber), qty: draft.quantityLb !== undefined ? String(draft.quantityLb) : "" }]
         : prev.lines,
@@ -673,13 +687,14 @@ export default function FrontApp() {
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 8 }}>
                 <div>
                   <label className="field-label">Customer number</label>
-                  <input
-                    className="input"
-                    type="number"
-                    value={form.customerNumber}
-                    onChange={(e) => setForm((prev) => ({ ...prev, customerNumber: e.target.value }))}
-                  />
-                  {formError && !form.customerNumber && <p className="text-danger" style={{ fontSize: 13, marginTop: 6 }}>Which customer? Enter the customer number.</p>}
+                  {/* §115: read-only — the next number of the day, or
+                      the explicit override (test fill, weigh capture).
+                      The clerk reads it off to the customer; Send
+                      assigns it, so the number shown is the number
+                      the order gets unless another order sends first. */}
+                  <div style={{ fontSize: 18, fontWeight: 700, height: 48, display: "flex", alignItems: "center", color: "var(--color-ink)" }}>
+                    Customer #{form.customerNumberOverride ?? store.peekNextCustomerNumber()}
+                  </div>
                 </div>
                 <div>
                   <label className="field-label">Customer name</label>

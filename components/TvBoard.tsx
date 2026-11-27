@@ -500,7 +500,7 @@ export default function TvBoard() {
           </div>
           {/* Pass 20 (§35): at 0 done there is no "No orders done
               yet" sentence — the fact is already carried twice (DONE 0
-              in the header, and "0 done · $0.00 rung up" in the
+              in the header, and "0 done" in the
               Today-so-far summary, the same words the column uses at
               every other count and the phone Past tab uses too). The
               entries area is just empty until the first done lands. */}
@@ -525,9 +525,10 @@ export default function TvBoard() {
                       feed name mid-phrase on a multi-feed done order.
                       Pass 51 (§66): displayLines — a done order that
                       was weighed rings up on what was actually weighed,
-                      so the entry, the "Today so far" total, and the
-                      ledger (all orderCost / aggregateByFeed, same
-                      source) agree to the cent. */}
+                      so the entry and the ledger (all orderCost /
+                      aggregateByFeed, same source) agree to the cent.
+                      The "Today so far" line carries the count only
+                      now (§115), not the day total. */}
                   <div style={{ fontSize: 18, color: "var(--color-ink-soft)", marginTop: 2 }}>
                     {displayLines(o).map((l) => (
                       <div key={l.feedName}>
@@ -563,12 +564,17 @@ export default function TvBoard() {
             <div className="font-label font-black tracking-wide uppercase" style={{ fontSize: 15, color: "var(--color-ink-soft)" }}>
               Today so far
             </div>
-            {/* Today so far: dollars rung up, not pounds pulled (§26).
-                Pounds across feeds cannot be added — every feed is a
-                different price — so the day total is money, the only
-                number that sums correctly across feeds. */}
+            {/* Today so far (§115): the count only, no dollars. The
+                day total used to read here ("2 done · $87.30 rung
+                up"), but the money already lives on every done entry
+                ("done X min ago · $Y") and in the Today-by-feed
+                ledger below, so the line was the third rendering of
+                the same dollars. Pounds across feeds still cannot be
+                added (§26) — the count is the only day number that
+                sums across feeds without a price. The phone Past tab
+                keeps its own dollars total. */}
             <div className="tnum" style={{ fontSize: 20, fontWeight: 700, marginTop: 6, color: "var(--color-ink)" }}>
-              {doneOrders.length} done · {money(doneOrders.reduce((s, o) => s + orderCost(o), 0))} rung up
+              {doneOrders.length} done
             </div>
             <div style={{ fontSize: 16, color: "var(--color-ink-soft)", marginTop: 4 }}>
               Next delivery Tuesday {store.settings.tuesdayShowTime}

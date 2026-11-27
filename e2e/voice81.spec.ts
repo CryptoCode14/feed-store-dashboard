@@ -57,8 +57,10 @@ test("long voice transcript: Send order reachable by scroll and the order sends 
 
   // With the quantity filled, the order sends after the long transcript.
   await approval.getByRole("button", { name: "Send order" }).click();
-  await expect(page.locator('input[type="number"]').first()).toHaveValue("42");
-  await page.locator('input[type="number"]').nth(1).fill("400");
+  // §115: a capture keeps its customer — the form shows Customer #42
+  // read-only, and the first number input is the qty.
+  await expect(page.getByText("Customer #42")).toBeVisible();
+  await page.locator('input[type="number"]').first().fill("400");
   await page.getByRole("button", { name: "Send order", exact: true }).click();
   await expect(page.getByText(/Order sent.*Customer 42: Cracked Corn 400 lbs/)).toBeVisible();
 });

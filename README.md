@@ -57,14 +57,16 @@ screenshots use this). TV and Front are completely different interfaces.
 
 Tap, talk, check the filled-in order, send. Per the research verdict,
 **Web Speech API is NOT the primary path on iOS** (fails silently in an
-installed PWA). The real path is MediaRecorder → POST the clip to the Pi
-Whisper endpoint (`lib/voice.ts`, `NEXT_PUBLIC_VOICE_ENDPOINT`) → the
-deterministic parser. **The Pi endpoint exists in code** (`POST
-/api/voice` in `pi/local_api.py`, faster-whisper tiny, lazy import, 503
-without ffmpeg/whisper) but is untested on hardware and the app is not
-pointed at it yet (`NEXT_PUBLIC_VOICE_ENDPOINT` unset), so the voice path
-is an honest stub ("voice service not connected yet") and
-the **typed fallback works end to end** with the same parser — try
+installed PWA). Talk-to-text runs on the device itself through the
+browser Web Speech API (`lib/voice.ts` startSpeechRecognition: Safari
+tab on iOS 14.5+, Chrome desktop, and installed iOS PWAs on 18.7+;
+needs network, a tap, and mic permission). The MediaRecorder → POST
+the clip to the Pi Whisper endpoint (`NEXT_PUBLIC_VOICE_ENDPOINT`)
+is the later Pi path, not the live one: **the Pi endpoint exists in
+code** (`POST /api/voice` in `pi/local_api.py`, faster-whisper tiny,
+lazy import, 503 without ffmpeg/whisper) but is untested on hardware
+and the app is not pointed at it yet (`NEXT_PUBLIC_VOICE_ENDPOINT`
+unset). The **typed fallback works end to end** with the same parser — try
 `customer 16 feed 7`, `16 7 capture`, or `it's a delivery`. The Telegram
 bot uses the same parser (`telegram/parser.py`).
 
@@ -128,7 +130,7 @@ static export and serves `out/`).
    the board syncs sales, customers, and feeds to it; unset means the
    honest local-only state and typed entry works:
    `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
-   Optional, only when the Pi Whisper endpoint exists: `NEXT_PUBLIC_VOICE_ENDPOINT` (the Pi URL); unset means the honest "voice service not connected yet" stub and typed entry works.
+   Optional, only when the Pi Whisper endpoint exists: `NEXT_PUBLIC_VOICE_ENDPOINT` (the Pi URL); unset means the Pi MediaRecorder path stays off and talk uses the device's Web Speech instead.
 5. Deploy. First deploy lands on the empty board by design; Westin fills the feed list in Settings on the front tablet.
 6. Kiosk links: TV `https://<project>.vercel.app/?role=tv`, front `?role=front`, phone `?role=phone`. HTTPS is included, so the PWA installs and the mic works (plain-`http://` LAN cannot install or record).
 

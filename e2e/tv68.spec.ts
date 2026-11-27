@@ -111,7 +111,7 @@ test("TV strip is gone, footer says Orders, delivery ticket wears the brass wash
   await expect(page.getByText("5 orders · oldest waiting 31 min · 2 done")).toBeVisible();
   // The Done column is untouched.
   await expect(page.getByLabel("Done orders")).toBeVisible();
-  await expect(page.getByText("2 done · $87.30 rung up")).toBeVisible();
+  await expect(page.getByLabel("Done orders").getByText("2 done", { exact: true })).toBeVisible();
 
   // Garcia #17 (delivery, also missed): brass wash + DELIVERY tag.
   expect(await ticketBg(page, "A. Garcia")).toBe("rgb(241, 230, 200)"); // #f1e6c8
@@ -153,9 +153,10 @@ test("a delivery order placed on the front lands on the TV washed + tagged (Pass
   await page.goto("/?role=front");
   await expect(page.getByRole("button", { name: "Send order" })).toBeVisible();
 
-  await page.locator('input[type="number"]').first().fill("42");
-  // The voice typed-entry box is text input [0] (probe67 §82.4.3);
-  // the customer-name field is [1].
+  // §115: no customer number to type — the delivery order takes the
+  // first number of the day, and the ticket reads T. Test #1.
+  // The voice typed-entry box is text input [0]; the customer-name
+  // field is [1].
   await page.locator('input[type="text"]').nth(1).fill("T. Test");
   await page.locator("select.select").nth(0).selectOption("7");
   await page.locator('input[placeholder="lbs"]').nth(0).fill("100");
@@ -168,10 +169,10 @@ test("a delivery order placed on the front lands on the TV washed + tagged (Pass
   await expect(page.getByText(/Order sent/)).toBeVisible();
 
   await page.goto("/?role=tv");
-  const ticket = page.locator("article", { hasText: "T. Test #42" });
+  const ticket = page.locator("article", { hasText: "T. Test #1" });
   await expect(ticket).toBeVisible();
   await expect(ticket.getByText("DELIVERY")).toBeVisible();
-  expect(await ticketBg(page, "T. Test #42")).toBe("rgb(241, 230, 200)"); // #f1e6c8
+  expect(await ticketBg(page, "T. Test #1")).toBe("rgb(241, 230, 200)"); // #f1e6c8
   // The new order is counted in the footer Orders count (5 + 1).
   await expect(page.getByText("6 orders · oldest waiting 31 min · 2 done")).toBeVisible();
 });

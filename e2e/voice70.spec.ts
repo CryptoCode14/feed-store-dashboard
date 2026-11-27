@@ -64,7 +64,10 @@ test("voice order -> weigh-in -> frozen dollars, new order at the new price (Pas
   const approval = page.locator("div.card.mb-4");
   await expect(approval.getByText("Customer 42", { exact: true })).toBeVisible();
   await approval.getByRole("button", { name: "Send order" }).click();
-  await expect(page.locator('input[type="number"]').first()).toHaveValue("42");
+  // §115: a capture keeps its customer — the form shows Customer #42
+  // read-only, and the first number input is the qty (200 lbs).
+  await expect(page.getByText("Customer #42")).toBeVisible();
+  await expect(page.locator('input[type="number"]').first()).toHaveValue("200");
   await page.getByRole("button", { name: "Send order", exact: true }).click();
   await expect(page.getByText(/Order sent.*Customer 42/)).toBeVisible();
 
