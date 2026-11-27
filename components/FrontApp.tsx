@@ -9,6 +9,8 @@ import { playChime, stopChime, unlockChime } from "../lib/chime";
 import { EASE_BRAND, bannerEnter, cardEnter, fadeSlide } from "../lib/motion";
 import { TabPill } from "./SlidingPill";
 import { Order, money, feedName, feedPrice, boardStatus, displayLines, localDay, salesByDay, salesByFeed } from "../lib/data";
+import { isTestOrderId } from "../lib/testMode";
+import { TestBadge } from "./TestBadge";
 import VoiceEntry from "./VoiceEntry";
 import SettingsPanel from "./SettingsPanel";
 import OnlineStatus from "./OnlineStatus";
@@ -213,8 +215,7 @@ export default function FrontApp() {
       .map((line) => {
         const feedNumber = parseInt(line.feed, 10);
         return { feedNumber, feedName: feedLabel(feedNumber), qtyLb: parseFloat(line.qty) || 0, pricePerLb: priceForFeed(feedNumber) };
-      });
-    const order: Order = {
+      });    const order: Order = {
       id: crypto.randomUUID(),
       customerNumber: parseInt(form.customerNumber, 10),
       customerName: form.customerName || `Customer ${form.customerNumber}`,
@@ -234,7 +235,29 @@ export default function FrontApp() {
     // Per-feed only (§26): never sum pounds across feeds for the
     // front. The sent card lists every feed with its own pounds.
     setSentCard(`Order sent — Customer ${form.customerNumber}: ${lines.map((l) => `${l.feedName} ${l.qtyLb} lbs`).join(", ")}.`);
+    setFillNote(null);
     setForm({ customerNumber: "", customerName: "", customerPhone: "", customerAddress: "", delivery: false, lines: [{ feed: "", qty: "" }] });
+  };
+
+  // Fill a test order (§114): practice the voice path without talking.
+  // Fills the form ONLY — it never sends. Customer 901, TEST - Patel,
+  // phone 555-0101, one line Feed 7 at 130 lbs, but only when Feed 7
+  // is on the Settings list: a feed the store never added is left
+  // blank for the clerk to pick, never invented. The note reuses the
+  // sent-card slot, like the voice draft does.
+  const [fillNote, setFillNote] = useState<string | null>(null);
+  const handleFillTestOrder = () => {
+    const hasFeed7 = store.feeds.some((f) => f.feedNumber === 7);
+    setForm((prev) => ({
+      ...prev,
+      customerNumber: "901",
+      customerName: "TEST - Patel",
+      customerPhone: "555-0101",
+      lines: hasFeed7 ? [{ feed: "7", qty: "130" }] : prev.lines,
+    }));
+    setFormError(null);
+    setLineError(null);
+    setFillNote("Test order filled in. Check the fields, then press Send order.");
   };
 
   const handleVoiceReady = (draft: { customerNumber: number; feedNumber?: number; quantityLb?: number; delivery: boolean }) => {
@@ -636,6 +659,17 @@ export default function FrontApp() {
               <div style={{ background: "var(--color-cream)", borderRadius: 8, padding: "10px 12px", marginBottom: 8 }}>
                 <VoiceEntry onOrderReady={handleVoiceReady} />
               </div>
+              {/* Fill a test order (§114): practice the form without
+                  talking. Quiet secondary button, above the customer
+                  fields; it only fills the form, never sends. */}
+              <div style={{ marginBottom: 8 }}>
+                <button className="btn btn-secondary" type="button" onClick={handleFillTestOrder} style={{ height: 48 }}>
+                  Fill a test order
+                </button>
+                {fillNote && (
+                  <p style={{ fontSize: 13, color: "var(--color-ink-soft)", margin: "6px 0 0" }}>{fillNote}</p>
+                )}
+              </div>
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, marginBottom: 8 }}>
                 <div>
                   <label className="field-label">Customer number</label>
@@ -829,7 +863,10 @@ export default function FrontApp() {
                       <div key={o.id} style={{ padding: "6px 0" }}>
                         <div style={{ display: "flex", justifyContent: "space-between", gap: 12 }}>
                           <strong>{o.customerName === `Customer ${o.customerNumber}` ? `Customer ${o.customerNumber}` : `${o.customerName} #${o.customerNumber}`}</strong>
-                          <span className="font-label" style={{ fontSize: 13, fontWeight: 700, color: wordColor, whiteSpace: "nowrap" }}>{word}</span>
+                          <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                            {isTestOrderId(o.id) && <TestBadge />}
+                            <span className="font-label" style={{ fontSize: 13, fontWeight: 700, color: wordColor, whiteSpace: "nowrap" }}>{word}</span>
+                          </span>
                         </div>
                         {/* §26: per-feed pounds, never a summed total.
                             Pass 14 (§29): one feed per line, so a

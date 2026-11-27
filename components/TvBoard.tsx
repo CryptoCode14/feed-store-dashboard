@@ -25,6 +25,8 @@ import { useStore } from "../lib/store";
 import { EASE_BRAND, cardEnter } from "../lib/motion";
 import { playChime, stopChime, unlockChime } from "../lib/chime";
 import { Order, orderCost, money, isMissed, newlyMissed, boardStatus, aggregateByFeed, displayLines, type PerFeedAmount } from "../lib/data";
+import { isTestOrderId } from "../lib/testMode";
+import { TestBadge } from "./TestBadge";
 import { Truck } from "lucide-react";
 import OnlineStatus from "./OnlineStatus";
 
@@ -374,6 +376,7 @@ export default function TvBoard() {
                   </span>
                 </div>
                 <div className="flex gap-2 flex-wrap" style={{ marginTop: 2 }}>
+                  {isTestOrderId(o.id) && <TestBadge fontSize={16} inverse={isNextUp} />}
                   {isNextUp && (
                     <span className="tag shrink-0" style={{ background: "var(--color-bone)", color: "var(--color-brand)", fontSize: tagSize, padding: "2px 14px" }}>
                       NEXT UP
