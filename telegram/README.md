@@ -14,6 +14,27 @@ Runs on the Pi as `feedstore-bot.service`. One poller, one token.
   "Which feed?", "Tare or full weight?" It never guesses and never captures
   a wrong weight.
 
+## Test mode
+
+Practice the Pi scale flow without the scale:
+
+- `/test` adds fixed test captures for customers 901, 902, and 903, then
+  `/board` shows them marked TEST. `/testclear` removes only those test
+  rows. Both commands answer only in staff chats (same allowed-chat gate
+  as `/board`). Running `/test` twice does not duplicate anything, it
+  refreshes the same three test captures.
+- Fixed test weights (tare 100 lb for each, nets are full minus tare):
+  901 Feed 7, full 230 lb, net 130 lb. 902 Feed 7, full 180 lb, net 80 lb,
+  marked delivery. 903 Feed 8, full 250 lb, net 150 lb. These are fixed
+  values written in the code, not scale readings. `/test` never reads the
+  scale.
+- Honest limit: Telegram test captures live in the Pi SQLite DB only.
+  They show in `/board`, NOT on the TV board, until the Supabase sync is
+  connected (it is not yet; the Supabase project is still blocked on
+  Westin's scoped PAT). The web Test mode (Settings, Load test orders) is
+  what puts test orders on the TV. Do not expect Telegram test orders to
+  appear on TV.
+
 ## Setup (on the Pi — done by pi/setup.sh)
 
 ```bash
