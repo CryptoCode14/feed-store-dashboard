@@ -19,6 +19,15 @@ import {
   flushSync,
   saleSyncRows,
 } from "./backend";
+import {
+  TEST_CUSTOMER_NUMBERS,
+  buildTestNotification,
+  buildTestOrders,
+  isTestNotificationId,
+  isTestOrderId,
+  testFeedsToAdd,
+  testOrderId,
+} from "./testMode";
 
 interface WeighCapture {
   feedNumber: number;
@@ -98,6 +107,23 @@ export interface Store {
   /** Called by the back/Pi sync layer when a weigh result arrives. */
   receiveWeighResult: (customerNumber: number, lines: { feedNumber: number; fullWeightLb: number; netLb: number }[]) => void;
   dismissNotification: (id: string) => void;
+  /** Test mode (§114): load the three practice orders (901 Patel,
+   *  902 Garcia delivery, 903 Thompson already weighed) plus their
+   *  weigh notification, adding feeds 7-9 only when the Settings
+   *  feed list is empty. Idempotent: a second load adds nothing.
+   *  Returns the plain confirmation the Settings UI shows, e.g.
+   *  "3 test orders loaded." Nothing here runs on app load — only
+   *  the explicit Settings button calls it. */
+  loadTestOrders: () => string;
+  /** Test mode (§114): remove ONLY test data — orders (and scheduled)
+   *  with a "test-" id, their sales by orderId, their weigh
+   *  notifications by "test-notif-" id, the test customers 901-903
+   *  only when no remaining real order belongs to them, and the test
+   *  feeds load added (tracked testFeedNumbers) only when no
+   *  remaining open order uses them. Real orders, sales, customers,
+   *  and feeds are never touched. Clearing with nothing test present
+   *  is a harmless no-op: "No test orders to clear." */
+  clearTestOrders: () => string;
 }
 
 const Ctx = createContext<Store | null>(null);
@@ -152,6 +178,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [lastDone, setLastDone] = useState<Order | null>(null);
   const [lastDoneStatus, setLastDoneStatus] = useState<Order["status"] | null>(null);
   const [notifications, setNotifications] = useState<WeighNotification[]>([]);
+  // Test mode (§114): the feed numbers load added (7, 8, 9, only when
+  // the Settings feed list was empty), so clear knows exactly which
+  // list entries are test feeds and can remove them again. Persisted
+  // in the shared payload like the other fields — no new LS key.
+  const [testFeedNumbers, setTestFeedNumbers] = useState<number[]>([]);
+  const testFeedNumbersRef = useRef<number[]>(testFeedNumbers);
   // Epoch ms the Weigh-ins tab was last opened. A notification is unread
   // while receivedAt is after this. Default 0: notifications saved before
   // this field existed count as unread until the tab is opened once.
@@ -188,6 +220,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   // memoised and must read the current lists, not the closure's.
   const customersRef = useRef<Customer[]>(customers);
   const salesRef = useRef<SaleRecord[]>(sales);
+  // Latest notifications / scheduled, same stale-closure class as
+  // ordersRef: clearTestOrders (§114) reads them from a memoised
+  // handler and must see the current lists, not the closure's.
+  const notificationsRef = useRef<WeighNotification[]>(notifications);
+  const scheduledRef = useRef<ScheduledOrder[]>(scheduled);
   const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
@@ -241,6 +278,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         }
         if (s.notifications) setNotifications(pruneNotifications(s.notifications));
         if (typeof s.lastWeighInsReadAt === "number") setLastWeighInsReadAt(s.lastWeighInsReadAt);
+        if (Array.isArray((s as { testFeedNumbers?: unknown }).testFeedNumbers)) setTestFeedNumbers((s as { testFeedNumbers: number[] }).testFeedNumbers);
       }
     } catch {
       /* corrupted saved state: fall back to the empty starting state, never invented data */
@@ -264,7 +302,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       // board state matches, so the same-payload skip terminates the
       // echo after one round-trip instead of looping forever.
       const { role, ...settingsWithoutRole } = settings;
-      const json = JSON.stringify({ orders, scheduled, settings: settingsWithoutRole, feeds, customers, sales, lastDone, lastDoneStatus, notifications, lastWeighInsReadAt });
+      const json = JSON.stringify({ orders, scheduled, settings: settingsWithoutRole, feeds, customers, sales, lastDone, lastDoneStatus, notifications, lastWeighInsReadAt, testFeedNumbers });
       lastPersistedJsonRef.current = json;
       localStorage.setItem(LS_KEY, json);
       localStorage.setItem(ROLE_KEY, role);
@@ -275,7 +313,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     } catch {
       /* storage full/blocked: in-memory state still works */
     }
-  }, [orders, scheduled, settings, feeds, customers, sales, lastDone, lastDoneStatus, notifications, lastWeighInsReadAt, hydrated]);
+  }, [orders, scheduled, settings, feeds, customers, sales, lastDone, lastDoneStatus, notifications, lastWeighInsReadAt, testFeedNumbers, hydrated]);
 
   // Cross-tab sync (Pass 39, §54): the three screens share one LS key.
   // Before this, a tab only learned about another tab's writes by
@@ -337,6 +375,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         lastDoneStatus?: Order["status"] | null;
         notifications?: WeighNotification[];
         lastWeighInsReadAt?: number;
+        testFeedNumbers?: number[];
       };
       try {
         s = JSON.parse(raw);
@@ -370,6 +409,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       }
       if (s.notifications) setNotifications(pruneNotifications(s.notifications));
       if (typeof s.lastWeighInsReadAt === "number") setLastWeighInsReadAt(s.lastWeighInsReadAt);
+      if (Array.isArray(s.testFeedNumbers)) setTestFeedNumbers(s.testFeedNumbers);
     };
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
@@ -805,6 +845,144 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       // from this list, so dismissing also cleared the badge.
       dismissNotification: (id) =>
         setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, dismissed: true } : n))),
+      // Test mode (§114): load the three practice orders. Every write
+      // goes through the same paths a real order takes — setOrders
+      // plus upsertCustomer with orderDelta 1, the feed list via the
+      // feeds ref — so a test order behaves exactly like a real one
+      // once it is on the board (mark done rings it up, the TV
+      // flashes it, the phone can mark it done). Test orders append
+      // at the end, not the front: they arrive as the oldest on the
+      // board, so 901 is NEXT UP and the board reads 901, 902, 903.
+      loadTestOrders: () => {
+        const now = Date.now();
+        const existingIds = new Set(ordersRef.current.map((o) => o.id));
+        const newOrders = buildTestOrders(now, feedsRef.current, existingIds);
+        // Feeds: only when the list is empty. The numbers added are
+        // tracked (testFeedNumbers) so clear can remove exactly them.
+        const feedsToAdd = testFeedsToAdd(feedsRef.current);
+        if (feedsToAdd.length > 0) {
+          const next = [...feedsRef.current, ...feedsToAdd];
+          feedsRef.current = next;
+          setFeeds(next);
+          const added = feedsToAdd.map((f) => f.feedNumber);
+          const tracked = [...testFeedNumbersRef.current, ...added];
+          testFeedNumbersRef.current = tracked;
+          setTestFeedNumbers(tracked);
+          for (const feed of feedsToAdd) {
+            enqueueSync("feeds", feedSyncRow(feed), { dedupeKey: `feed-${feed.feedNumber}` });
+          }
+          void flushSync();
+        }
+        if (newOrders.length > 0) {
+          const next = [...ordersRef.current, ...newOrders];
+          ordersRef.current = next;
+          setOrders(next);
+          for (const order of newOrders) {
+            upsertCustomer({
+              customerNumber: order.customerNumber,
+              name: order.customerName,
+              phone: order.customerPhone,
+              address: order.customerAddress,
+              orderDelta: 1,
+            });
+          }
+          // The already-weighed order (903) brings its weigh
+          // notification, so the front banner path is exercised. Only
+          // when 903 itself is new: a second load adds no order and
+          // must not duplicate the notification either.
+          if (newOrders.some((o) => o.id === testOrderId(903))) {
+            const note = buildTestNotification(now);
+            const nextNotes = [...notificationsRef.current, note];
+            notificationsRef.current = nextNotes;
+            setNotifications(pruneNotifications(nextNotes));
+          }
+        }
+        return newOrders.length === 0
+          ? "Test orders are already loaded."
+          : `${newOrders.length} test order${newOrders.length === 1 ? "" : "s"} loaded.`;
+      },
+      // Test mode (§114): remove ONLY test data, by id prefix — never
+      // by customer number, never by name. A test customer survives
+      // when a real order still belongs to them (e.g. a "Fill a test
+      // order" form that was actually sent: a real order for customer
+      // 901). A test feed survives when a remaining open order still
+      // uses it. The sale for a test order marked done goes with the
+      // order (sales are matched by orderId). lastDone pointing at a
+      // test order is cleared so the Undo button never resurrects one.
+      clearTestOrders: () => {
+        const hasTestOrders = ordersRef.current.some((o) => isTestOrderId(o.id));
+        const hasTestScheduled = scheduledRef.current.some((s) => isTestOrderId(s.id));
+        const hasTestSales = salesRef.current.some((s) => isTestOrderId(s.orderId));
+        const hasTestNotifications = notificationsRef.current.some((n) => isTestNotificationId(n.id));
+        const hasTestFeeds = testFeedNumbersRef.current.length > 0;
+        if (!hasTestOrders && !hasTestScheduled && !hasTestSales && !hasTestNotifications && !hasTestFeeds) {
+          return "No test orders to clear.";
+        }
+        const remainingOrders = ordersRef.current.filter((o) => !isTestOrderId(o.id));
+        ordersRef.current = remainingOrders;
+        setOrders(remainingOrders);
+        if (hasTestScheduled) {
+          const remainingScheduled = scheduledRef.current.filter((s) => !isTestOrderId(s.id));
+          scheduledRef.current = remainingScheduled;
+          setScheduled(remainingScheduled);
+        }
+        if (hasTestSales) {
+          const remainingSales = salesRef.current.filter((s) => !isTestOrderId(s.orderId));
+          salesRef.current = remainingSales;
+          setSales(remainingSales);
+        }
+        // Test customers go only when no remaining order — real or
+        // test — belongs to them. A customer record with no orders
+        // left is test residue; one with a real order is a real
+        // customer who happens to share the number.
+        const remainingCustomers = customersRef.current.filter(
+          (c) =>
+            !TEST_CUSTOMER_NUMBERS.includes(c.customerNumber as 901 | 902 | 903) ||
+            remainingOrders.some((o) => o.customerNumber === c.customerNumber)
+        );
+        customersRef.current = remainingCustomers;
+        setCustomers(remainingCustomers);
+        if (hasTestNotifications) {
+          const remainingNotes = notificationsRef.current.filter((n) => !isTestNotificationId(n.id));
+          notificationsRef.current = remainingNotes;
+          setNotifications(remainingNotes);
+        }
+        // Tracked test feeds go only when no remaining OPEN order
+        // uses them — the same rule as removeFeed. A feed still in
+        // use stays on the list AND stays tracked, so a later clear
+        // (once the order is done) still removes it.
+        if (testFeedNumbersRef.current.length > 0) {
+          const stillTracked: number[] = [];
+          let nextFeeds = feedsRef.current;
+          for (const feedNumber of testFeedNumbersRef.current) {
+            const inUse = remainingOrders.some(
+              (o) => o.status !== "done" && o.lines.some((l) => l.feedNumber === feedNumber)
+            );
+            if (inUse) {
+              stillTracked.push(feedNumber);
+              continue;
+            }
+            nextFeeds = nextFeeds.filter((f) => f.feedNumber !== feedNumber);
+            enqueueSync(
+              "feeds",
+              { feed_number: feedNumber },
+              { op: "delete", deleteKey: { column: "feed_number", value: feedNumber } }
+            );
+          }
+          feedsRef.current = nextFeeds;
+          setFeeds(nextFeeds);
+          testFeedNumbersRef.current = stillTracked;
+          setTestFeedNumbers(stillTracked);
+          void flushSync();
+        }
+        if (lastDoneRef.current && isTestOrderId(lastDoneRef.current.id)) {
+          lastDoneRef.current = null;
+          lastDoneStatusRef.current = null;
+          setLastDone(null);
+          setLastDoneStatus(null);
+        }
+        return "Test orders cleared.";
+      },
     }),
     [orders, scheduled, settings, hydrated, feeds, customers, sales, lastDone, lastDoneStatus, notifications, lastWeighInsReadAt, roleNotice, setRoleNotice, upsertCustomer, recordSale, removeSaleForOrder]
   );
@@ -829,6 +1007,18 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     salesRef.current = sales;
   }, [sales]);
+
+  useEffect(() => {
+    notificationsRef.current = notifications;
+  }, [notifications]);
+
+  useEffect(() => {
+    scheduledRef.current = scheduled;
+  }, [scheduled]);
+
+  useEffect(() => {
+    testFeedNumbersRef.current = testFeedNumbers;
+  }, [testFeedNumbers]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 

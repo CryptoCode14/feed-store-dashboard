@@ -5,16 +5,9 @@ import { AnimatePresence, motion } from 'motion/react'
 import { useStore } from '../lib/store'
 import { cardEnter, fadeSlide } from '../lib/motion'
 import { TabPill } from './SlidingPill'
-import {
-  Order,
-  orderCost,
-  money,
-  isMissed,
-  boardStatus,
-  perFeedAmounts,
-  aggregateByFeed,
-  displayLines
-} from '../lib/data'
+import { Order, orderCost, money, isMissed, boardStatus, perFeedAmounts, aggregateByFeed, displayLines } from '../lib/data'
+import { isTestOrderId } from '../lib/testMode'
+import { TestBadge } from './TestBadge'
 import {
   CheckCircle2,
   Undo2,
@@ -186,6 +179,7 @@ export default function PhoneRemote() {
                   <div>
                     <span className="text-[18px] font-bold text-ink">{orderDisplayName(order)}</span>
                   </div>
+                  {isTestOrderId(order.id) && <TestBadge />}
                 </div>
                 {/* §26: per-feed pounds and dollars, never a summed
                     poundage. Only the dollars total. */}
@@ -281,7 +275,10 @@ export default function PhoneRemote() {
               <motion.article key={order.id} {...cardEnter} className="phone-ticket mb-2">
                 <div className="flex justify-between items-start mb-2">
                   <span className="text-[18px] font-bold text-ink">{orderDisplayName(order)}</span>
-                  <PackageCheck className="w-4 h-4 text-success" />
+                  <span className="flex items-center gap-2">
+                    {isTestOrderId(order.id) && <TestBadge />}
+                    <PackageCheck className="w-4 h-4 text-success" />
+                  </span>
                 </div>
                 {/* §26: per-feed pounds and dollars, never a summed
                     poundage. Only the dollars total. */}

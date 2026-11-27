@@ -28,6 +28,20 @@ log = logging.getLogger("feedstore_bot")
 
 KNOWN_FEEDS = (7, 8, 9, 10, 11)
 
+# Test mode (§114): fixed test customers and fixed test weights.
+# These are explicit constants, not scale readings. /test never calls
+# read_scale(). Test captures live in the Pi SQLite DB only. They show
+# in /board, NOT on the TV board, until the Supabase sync is connected
+# (it is not yet). The web Test mode (Settings, Load test orders) is
+# what puts test orders on the TV.
+TEST_CUSTOMERS = (901, 902, 903)
+# (customer, feed, tare lb, full lb, delivery). Net is full minus tare.
+TEST_CAPTURES = (
+    (901, 7, 100, 230, 0),  # net 130
+    (902, 7, 100, 180, 1),  # net 80, delivery
+    (903, 8, 100, 250, 0),  # net 150
+)
+
 
 def read_scale() -> float:
     """Read live scale weight. Replace this function with the Pi serial reader.
@@ -140,6 +154,8 @@ async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "/start - welcome\n"
         "/help - this list\n"
         "/board - today's captures\n"
+        "/test - add test captures for customers 901-903\n"
+        "/testclear - clear test captures for customers 901-903\n"
         "/capture - usage hint\n"
         "/cancel - drop the order in progress\n"
         "/done <customer> - mark an order done\n"
@@ -182,6 +198,8 @@ async def board(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         line = (
             f"Customer {row['customer_number']} — Feed {row['feed_number']} Net {row['net']} lb"
         )
+        if row["customer_number"] in TEST_CUSTOMERS:
+            line = "TEST " + line
         if row["delivery"]:
             line += " — DELIVERY"
         parts.append(line)
@@ -190,6 +208,85 @@ async def board(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text(
         f"Today's captures: {summary} Open the board on the TV for the live queue."
     )
+
+
+async def test_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not allowed(update.effective_chat.id, context.bot_data.get("allowed_ids")):
+        log.info("Ignoring update from unauthorized chat %s", update.effective_chat.id)
+        return
+    # Fixed test values from TEST_CAPTURES only. No scale read happens
+    # here: read_scale() is never called, so no live weight is invented.
+    # Delete-then-insert for 901-903 makes a second /test a refresh,
+    # not a duplicate.
+    try:
+        with sqlite3.connect(get_db_path()) as conn:
+            created_at = datetime.now().isoformat()
+            for customer, feed, tare, full_weight, delivery in TEST_CAPTURES:
+                conn.execute(
+                    "DELETE FROM captures WHERE customer_number = ? AND feed_number = ?",
+                    (customer, feed),
+                )
+                conn.execute(
+                    "DELETE FROM last_weight WHERE customer_number = ?",
+                    (customer,),
+                )
+                conn.execute(
+                    "INSERT INTO captures (customer_number, feed_number, full_weight, net, tare, created_at, delivery) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (customer, feed, full_weight, full_weight - tare, tare, created_at, delivery),
+                )
+                conn.execute(
+                    "INSERT OR REPLACE INTO last_weight (customer_number, last_weight) VALUES (?, ?)",
+                    (customer, full_weight),
+                )
+            conn.commit()
+    except Exception:
+        log.exception("Failed to save test captures")
+        await update.message.reply_text(
+            "Something went wrong saving the test captures. Try again in a bit."
+        )
+        return
+    parts: list[str] = []
+    for customer, feed, tare, full_weight, delivery in TEST_CAPTURES:
+        piece = f"{customer} Feed {feed}"
+        if delivery:
+            piece += " (delivery)"
+        piece += f" net {full_weight - tare:g} lb"
+        parts.append(piece)
+    await update.message.reply_text(
+        "TEST captures added: " + ", ".join(parts) + ". "
+        "These are test values, not scale readings."
+    )
+
+
+async def testclear_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not allowed(update.effective_chat.id, context.bot_data.get("allowed_ids")):
+        log.info("Ignoring update from unauthorized chat %s", update.effective_chat.id)
+        return
+    # Only test customers 901-903. Real captures are never touched.
+    try:
+        with sqlite3.connect(get_db_path()) as conn:
+            placeholders = ",".join("?" for _ in TEST_CUSTOMERS)
+            cur = conn.execute(
+                f"DELETE FROM captures WHERE customer_number IN ({placeholders})",
+                TEST_CUSTOMERS,
+            )
+            cleared = cur.rowcount
+            conn.execute(
+                f"DELETE FROM last_weight WHERE customer_number IN ({placeholders})",
+                TEST_CUSTOMERS,
+            )
+            conn.commit()
+    except Exception:
+        log.exception("Failed to clear test captures")
+        await update.message.reply_text(
+            "Something went wrong clearing the test captures. Try again in a bit."
+        )
+        return
+    if cleared:
+        await update.message.reply_text(f"Cleared {cleared} test captures.")
+    else:
+        await update.message.reply_text("No test captures to clear.")
 
 
 async def capture_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -785,6 +882,8 @@ async def main() -> None:
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("help", help_cmd))
     app.add_handler(CommandHandler("board", board))
+    app.add_handler(CommandHandler("test", test_cmd))
+    app.add_handler(CommandHandler("testclear", testclear_cmd))
     app.add_handler(CommandHandler("capture", capture_cmd))
     app.add_handler(CommandHandler("cancel", cancel_cmd))
     app.add_handler(CommandHandler("done", done_cmd))

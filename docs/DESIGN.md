@@ -5029,3 +5029,55 @@ One pill per tab set, all three sets: front nav `front-tab-pill` (`components/Fr
 - **SessionStorage test leak** (§113.7 finding 1) — noted, not fixed.
 - **LazyMotion** (bundle trim from 205 kB) — noted as a future optimization, not done.
 - **No other scope.** Density lock, empty states, per-feed ring-up, no-claim model, ordered-then-weighed all untouched and green.
+
+## 114. Test mode: practice the full flow, then wipe it clean (2026-11-27, new job, not a pass)
+
+Westin asked by voice note 2026-11-27: a test thing so he can put a few test orders up, see them on the TV board, talk an order into the front counter, mark it done, and practice the flow. This is new work he explicitly ordered; the old "loop stopped, no Pass 97" rule does not block it.
+
+### 114.1 Web app test mode (this is what puts test orders on the TV)
+
+- **Settings "Test orders" section** (`components/SettingsPanel.tsx`, after the feeds section): plain line "Practice the full flow: load three test orders, try them on the TV, front, and phone, then clear them. Nothing here touches real orders." Two real buttons, "Load test orders" and "Clear test orders", plus a confirmation line ("3 test orders loaded." / "Test orders cleared." / "No test orders to clear."). Load/clear return the message string; Settings keeps it in local state, which paints fine because the panel stays mounted on tap (unlike the role notice, which had to live in the store).
+- **Load** (`lib/testMode.ts` pure builders + `loadTestOrders()` / `clearTestOrders()` on the Store in `lib/store.tsx`): creates exactly 3 orders, ids `test-901` / `test-902` / `test-903`, customers 901/902/903, names prefixed "TEST - ", all acknowledged, ageMin 0, createdAtMs now, scheduled false. Nothing seeds on load; the live app still starts empty. Load is idempotent (skips existing test ids).
+  - 901 TEST - Patel: multi-feed incoming order, Cracked Corn 130 lb at $0.32 + Barley 145 lb at $0.28, ordered only. Per-feed ring-up $41.60 + $40.60 = $82.20.
+  - 902 TEST - Garcia: DELIVERY order, Cracked Corn 200 lb at $0.32 ($64.00), delivery true.
+  - 903 TEST - Thompson: arrives already weighed. Ordered Layer Pellets 125 lb at $0.41, capturedLines Layer Pellets 110 lb at $0.41, status weighing, tare 100 / full 210 / net 110, ring-up follows the captured amount: $45.10. Plus notification `test-notif-903` so the front weigh-in banner fires.
+- **Feed handling:** prices and names come from `tests/fixtures.ts` TEST_FEEDS values (7 Cracked Corn $0.32, 8 Barley $0.28, 9 Layer Pellets $0.41), spelled out in `lib/testMode.ts` rather than imported from the test tree, so shipped code never imports from tests; a test locks the two lists to identical values. If the Settings feed list is empty, load adds feeds 7, 8, 9 and tracks them in persisted `testFeedNumbers` in the same LS payload (no new key); if feeds already exist, their names/prices win and nothing is duplicated. Clear removes tracked test feeds only if no remaining open order uses them.
+- **Clear** removes ONLY test data: `test-` orders/scheduled, their sales by orderId (including a sale from a test order marked done first, which is the whole point: practice the full flow, then wipe it clean), `test-notif-*` notifications, test customers 901-903 only when they have no remaining real order, and tracked test feeds per above. It also clears lastDone/lastDoneStatus when it points at a test order. Real orders, sales, customers, and feeds are never touched; clearing with nothing test present is a harmless no-op. Known edge, documented in `lib/testMode.ts`: a weigh notification that arrives LIVE for a test customer during practice (random uuid from `receiveWeighResult`) survives a clear, because clear only removes `test-notif-*` ids. That matches how a real order's weigh record survives its ticket going away.
+- **TEST badge** (`components/TestBadge.tsx`, shared): small uppercase pill, thin ink-soft border, no fill, no left border, no maroon outline (bone variant only on the maroon NEXT UP ticket). On TV tickets, the front "On the board" rail, and phone waiting + ready cards. Real orders show no badge. Customer names are also prefixed "TEST - ", so the Done strip, Weigh-ins Sales section, and Past tab identify test rows by name as well.
+- **"Fill a test order"** (`components/FrontApp.tsx`, top of the New order form, quiet secondary button): pre-fills customer 901, "TEST - Patel", phone 555-0101, Feed 7 / 130 lb, but only if Feed 7 exists in the feed list; with an empty feed list it fills the customer fields and leaves the feed line blank, never inventing a feed. It only fills the form; it does not send. Note after filling: "Test order filled in. Check the fields, then press Send order." Westin can talk or type into the front, check the fields, press Send, and watch it land on the TV.
+
+### 114.2 Telegram bot test mode (Pi scale flow practice)
+
+- **`/test`** (`telegram/bot.py`): inserts test captures into the Pi SQLite DB (`init_db` tables as they exist) for test customers 901-903, with FIXED test weights as explicit constants (`TEST_CUSTOMERS`, `TEST_CAPTURES`): tare 100 lb each; 901 Feed 7 full 230, net 130; 902 Feed 7 full 180, net 80, delivery; 903 Feed 8 full 250, net 150. Feeds 7 and 8 are in the existing `KNOWN_FEEDS`. One capture row per customer, same column set as the real capture insert, plus `last_weight` rows mirroring the real full-weight flow. It NEVER calls `read_scale()` and never invents a live weight. Idempotent via delete-then-insert. Reply: "TEST captures added: 901 Feed 7 net 130 lb, 902 Feed 7 (delivery) net 80 lb, 903 Feed 8 net 150 lb. These are test values, not scale readings."
+- **`/testclear`**: deletes only `captures` and `last_weight` rows for 901-903. Replies "Cleared 3 test captures." or "No test captures to clear."
+- **Gate:** both commands reuse the exact existing `allowed()` check and `context.bot_data.get("allowed_ids")` pattern from `/board`. Disallowed chats get no reply and no DB writes.
+- **`/board`** labels test customers' rows `TEST` ("TEST Customer 901 — Feed 7 Net 130.0 lb"), delivery tag still appended after. All other `/board` formatting unchanged. **`/help`** lists both commands.
+- **`telegram/README.md`**: new "Test mode" section with usage, the fixed weights, and the honest limit (§114.3).
+
+### 114.3 HONEST LIMIT (stated in code comments, README, here, and the report to Westin)
+
+Telegram test captures live in the Pi SQLite DB only. They show in `/board`, NOT on the TV board, until the Supabase sync is connected. It is not yet; the Supabase project is still blocked on Westin's scoped PAT. The web Test mode (Settings, Load test orders) is what puts test orders on the TV. Do not claim Telegram test orders appear on TV.
+
+### 114.4 Tests
+
+- Vitest: `lib/testMode.test.tsx` (23 tests): pure builder shapes + per-feed ring-up (Patel $82.20, Thompson captured $45.10), idempotency, store load/clear including real-data survival (real order, sale, customer, feed all survive), feed handling both ways, done-then-clear sale removal, badge presence/absence on all three screens, TV density lock, fill prefill with and without Feed 7, Settings button flow.
+- Playwright: `e2e/testmode114.spec.ts` (2 specs): empty board, load, TV shows 3 TEST tickets in the locked grid, phone marks Patel done (TV: 2 open, 1 done, $82.20 rung up), clear, board empty again; plus clear-no-op and load-idempotent spec.
+- Python: `tests/test_bot_testmode.py` (10 tests, same fakes/fixtures pattern as `test_bot_handlers.py`): exact fixed weights in the DB with a seeded real capture (customer 16) surviving untouched; reply text labels TEST with all three nets and no em dash; `/test` twice does not duplicate (3 capture rows, 3 last_weight rows); `/test` never calls `read_scale` (mock patched to raise, asserted not called); `/testclear` removes only test rows (real capture and real last_weight survive); `/testclear` with nothing is a harmless no-op; disallowed chat gets nothing and writes nothing for both commands; `/board` labels all three TEST rows and does not label the real row; `/help` lists both commands.
+- Runner note: the repo's documented Python runner is `.venv/bin/python` (see `tests/test_bot_flow.py` header). System `python3 -m unittest discover -s tests` fails with import errors because system python lacks `python-telegram-bot`; verified via `git stash` that this is pre-existing (11 errors on the clean tree, before this change).
+
+### 114.5 Gates + screenshots
+
+- `npx tsc --noEmit`: exit 0.
+- Vitest: **279/279, 12 files** (baseline 256/256; +23 new §114 tests).
+- `.venv/bin/python -m unittest discover -s tests`: **149/149** (baseline 139/139; +10 new test-mode tests).
+- `npm run build`: pass.
+- Playwright: **56/56** (baseline 54/54 in the §114 run count; +2 new §114 specs). Final run clean.
+- Screenshots (stamp 202611270054 UTC, read by eye at real sizes, `shots/`): `front-settings-test-202611270054.png` (Test orders section, buttons, "3 test orders loaded.", test feeds 7-9 in the list); `front-testmode-202611270054.png` (weigh banner Thompson 110 lbs ring up $45.10, rail with 3 TEST badges, Fill a test order button); `tv-testmode-202611270054.png` (3 TEST tickets, 4 columns / 250px rows intact, Garcia DELIVERY, Thompson captured 110 lbs ON THE SCALE); `phone-testmode-202611270054.png` (test cards with TEST badges, per-feed dollars $41.60/$40.60, $82.20 total, Garcia $64.00, Delivery tag); `tv-testmode-cleared-202611270054.png` (board empty again, 0 orders). Read by the parent agent as well as the web agent: nothing cheap-looking, no fixes needed. Two pre-existing nits, not introduced: long test names wrap on the TV ticket ("03" line, then the name) and in the front rail, same as real long names do today; the full-page Settings screenshot shows the sticky tab row overlapping the Tuesday panel mid-page, a fullPage stitching artifact, same as the pre-existing `front-settings-feeds` shots, not a live UI bug.
+- Work commits: `67015bc` "§114: Telegram test mode (/test, /testclear, TEST labels on /board)" (3 files, +362) and `1995e1e` "§114: test mode for web app (load/clear, TEST badge, fill-a-test-order)" (10 files, +1159/-19). No Vercel deploy.
+
+### 114.6 Open items + what was NOT done
+
+- **Live Vercel + Supabase still not created** (§112.9) — same blockers, nothing changed. The live site does NOT serve §114 until a redeploy is approved and verified separately.
+- **Real feed list still needed (Westin)** (§112.9). Test mode uses fixture feed values 7-9 only when the real list is empty; it never invents real prices.
+- **SessionStorage test leak** (§113.7 finding 1) — noted, not fixed.
+- **No other scope.** Density lock, empty states, per-feed ring-up, no-claim model, ordered-then-weighed all untouched and green.

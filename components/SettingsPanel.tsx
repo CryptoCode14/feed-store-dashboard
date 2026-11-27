@@ -27,6 +27,8 @@ export default function SettingsPanel() {
     addFeed,
     renameFeed,
     removeFeed,
+    loadTestOrders,
+    clearTestOrders,
     // The role-switch notice lives in the store, not here: switching
     // the role unmounts this panel in the same commit, so a local
     // saved message could never paint (Pass 27, §42). The role router
@@ -72,6 +74,11 @@ export default function SettingsPanel() {
   // Bulk import: one feed per line, "number,name,price".
   const [importText, setImportText] = useState("");
   const [importResult, setImportResult] = useState<string | null>(null);
+  // Test mode (§114): the confirmation from the last load or clear.
+  // Local state, not the store: unlike the role notice this panel
+  // stays mounted when the buttons are tapped, so a local message
+  // paints fine here.
+  const [testMessage, setTestMessage] = useState<string | null>(null);
 
   const saveRename = (feedNumber: number) => {
     const name = renameDraft.trim();
@@ -583,7 +590,30 @@ export default function SettingsPanel() {
         </div>
       </div>
 
-      {/* 4. Alerts */}
+      {/* 4. Test orders (§114) */}
+      <div style={{ background: "var(--color-paper)", border: "2px solid var(--color-line)", borderRadius: 8, padding: 16, marginBottom: 12 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16 }}>
+          <h3 style={{ fontSize: 18, fontWeight: 700, margin: 0, color: "var(--color-ink)" }}>Test orders</h3>
+        </div>
+        <p style={{ fontSize: 14, color: "var(--color-ink)", margin: "0 0 16px" }}>
+          Practice the full flow: load three test orders, try them on the TV, front, and phone, then clear them. Nothing here touches real orders.
+        </p>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          <button className="btn btn-secondary" type="button" style={{ height: 48 }} onClick={() => setTestMessage(loadTestOrders())}>
+            Load test orders
+          </button>
+          <button className="btn btn-secondary" type="button" style={{ height: 48 }} onClick={() => setTestMessage(clearTestOrders())}>
+            Clear test orders
+          </button>
+        </div>
+        {testMessage && (
+          <div role="status" style={{ fontSize: 14, color: "var(--color-ink)", marginTop: 12 }}>
+            {testMessage}
+          </div>
+        )}
+      </div>
+
+      {/* 5. Alerts */}
       <div style={{ background: "var(--color-paper)", border: "2px solid var(--color-line)", borderRadius: 8, padding: 16, marginBottom: 12 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16 }}>
           <Bell className="w-5 h-5 text-ink-soft" />
@@ -601,7 +631,7 @@ export default function SettingsPanel() {
         </div>
       </div>
 
-      {/* 5. Voice service */}
+      {/* 6. Voice service */}
       <div style={{ background: "var(--color-paper)", border: "2px solid var(--color-line)", borderRadius: 8, padding: 16, marginBottom: 12 }}>
         <div style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: 8, marginBottom: 16 }}>
           <Mic className="w-5 h-5 text-ink-soft" />
@@ -617,7 +647,7 @@ export default function SettingsPanel() {
         </p>
       </div>
 
-      {/* 6. About */}
+      {/* 7. About */}
       <div style={{ background: "var(--color-paper)", border: "2px solid var(--color-line)", borderRadius: 8, padding: 16 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16 }}>
           <Info className="w-5 h-5 text-ink-soft" />

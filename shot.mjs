@@ -320,5 +320,48 @@ const driveWeigh = ([customerNumber, lines]) => {
   await page.screenshot({ path: shot("tv-stagger-mid") });
   await page.close();
 }
+// §114 test mode shots: load via the real Settings buttons (the UI
+// path, not a seed — a fresh context starts empty, exactly like the
+// live app), then front / TV / phone with the test orders up, then
+// clear and the empty board again. One shared context: localStorage
+// is per-context, so the loaded state carries across the viewports.
+{
+  const ctx = await browser.newContext();
+  const page = await ctx.newPage();
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await page.goto("http://localhost:4173/?role=front&section=settings", { waitUntil: "networkidle" });
+  await page.waitForTimeout(500);
+  await page.getByRole("button", { name: "Load test orders" }).click();
+  await page.getByText("3 test orders loaded.").waitFor();
+  await page.waitForTimeout(300);
+  // Full page: the Test orders section sits below the (now 3-row)
+  // feed table, past one 820px viewport.
+  await page.screenshot({ path: shot("front-settings-test"), fullPage: true });
+  // Front with the test orders on the board: weigh banner + rail.
+  await page.getByRole("button", { name: "New order" }).click();
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: shot("front-testmode") });
+  // TV with the three TEST tickets.
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto("http://localhost:4173/?role=tv", { waitUntil: "networkidle" });
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: shot("tv-testmode") });
+  // Phone with the test cards.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("http://localhost:4173/?role=phone", { waitUntil: "networkidle" });
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: shot("phone-testmode") });
+  // Clear from Settings, then the TV board empty again.
+  await page.setViewportSize({ width: 1180, height: 820 });
+  await page.goto("http://localhost:4173/?role=front&section=settings", { waitUntil: "networkidle" });
+  await page.waitForTimeout(500);
+  await page.getByRole("button", { name: "Clear test orders" }).click();
+  await page.getByText("Test orders cleared.").waitFor();
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.goto("http://localhost:4173/?role=tv", { waitUntil: "networkidle" });
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: shot("tv-testmode-cleared") });
+  await ctx.close();
+}
 await browser.close();
 console.log(`done, stamp ${stamp}`);
