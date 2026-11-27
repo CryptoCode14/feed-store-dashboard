@@ -46,9 +46,15 @@ test("test mode: load shows 3 TEST tickets on the TV, mark one done on the phone
   await expect(page.getByText("3 test orders loaded.")).toBeVisible();
 
   // The front banner rings the 903 weigh-in (captured 110 lbs Layer Pellets).
+  // Scoped to the banner (§114.7): a bare getByText("WEIGH-IN READY") is
+  // a strict-mode violation, because getByText matches case-insensitively
+  // and the rail's "Weigh-in ready" panel matches the same string.
   await page.getByRole("button", { name: "New order" }).click();
-  await expect(page.getByText("WEIGH-IN READY")).toBeVisible();
-  await expect(page.getByText("TEST - Thompson #903")).toBeVisible();
+  await expect(page.locator(".weigh-arrive").getByText("WEIGH-IN READY")).toBeVisible();
+  // Same scoping as the tag above: the name also renders in the rail's
+  // "On the board" row and its "Weigh-in ready" panel, so the bare
+  // text matches three elements.
+  await expect(page.locator(".weigh-arrive").getByText("TEST - Thompson #903")).toBeVisible();
 
   // TV: 3 TEST tickets in the density-locked grid, 4 columns, 250px rows.
   await page.goto("/?role=tv");

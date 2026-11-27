@@ -14,8 +14,9 @@ export const LS_KEY = "feedstore-v2-state-v1";
 export async function seedState(page: Page, state: unknown) {
   // Relative URL on purpose: localStorage is origin-scoped, and the
   // specs that use this helper navigate with relative URLs to the
-  // suite baseURL (127.0.0.1:3000). Seeding on :4173 (the dev server)
-  // would write to a different origin and the test would never see it.
+  // suite baseURL (http://localhost:4173, §114.7) — the same origin
+  // the hardcoded http://localhost:4173 navigations use, so the seed
+  // is visible to every spec.
   await page.goto("/?role=front");
   await expect
     .poll(() => page.evaluate((key: string) => localStorage.getItem(key), LS_KEY))
