@@ -1367,12 +1367,28 @@ describe("Pass 90 (§104): a plain typed order sentence lands as an order, not t
     approvalAsOrder(1, "Feed 7 · Cracked Corn");
   });
 
-  it("an order with no customer still asks Which customer, order-shaped", () => {
+  it("an order with no customer approves as an order — it never asks Which customer (§115.8)", () => {
     renderApp();
     typeOrder("200 pounds of cracked corn");
-    expect(screen.getByText("Which customer?", { exact: true })).toBeInTheDocument();
-    expect(screen.queryByText("Tare or full weight?", { exact: true })).toBeNull();
-    expect(screen.queryByText("Order", { exact: true })).toBeNull();
+    approvalAsOrder(1, "Feed 7 · Cracked Corn", "200 lbs");
+    expect(screen.queryByText("Which customer?", { exact: true })).toBeNull();
+  });
+
+  it("a bare '7' to 'Which feed?' on an order fills the feed, not a customer (§115.8)", () => {
+    renderApp();
+    typeOrder("130 pounds");
+    expect(screen.getByText("Which feed?", { exact: true })).toBeInTheDocument();
+    typeOrder("7");
+    approvalAsOrder(1, "Feed 7 · Cracked Corn", "130 lbs");
+    expect(screen.queryByText("Which customer?", { exact: true })).toBeNull();
+  });
+
+  it("an ambiguous spoken number on an order is ignored, never resolved with tap choices (§115.8)", () => {
+    renderApp();
+    typeOrder("sixteen feed 7");
+    expect(screen.queryByText("Did you say 16 or 60? Tap one:")).toBeNull();
+    approvalAsOrder(1, "Feed 7 · Cracked Corn");
+    expect(screen.queryByText("Which customer?", { exact: true })).toBeNull();
   });
 
   it("the weigh words still approve as weigh captures, not orders", () => {
@@ -1587,24 +1603,23 @@ describe("Pass 92 (§106): 'Which pellets?' is a tap-choice — Layer or Alfalfa
     expect(voice.getByText("Order", { exact: true })).toBeInTheDocument();
   });
 
-  it("no customer asks for the customer first, then the pellets question surfaces", () => {
+  it("pellets with no customer asks which pellets first, never for a customer (§115.8)", () => {
     renderApp();
     typeOrder("pellets 200 pounds");
-    expect(screen.getByText("Which customer?", { exact: true })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Layer Pellets" })).toBeNull();
-    typeOrder("customer 16");
+    expect(screen.queryByText("Which customer?", { exact: true })).toBeNull();
     expect(screen.getByText("Which pellets: Layer or Alfalfa?", { exact: true })).toBeInTheDocument();
     tapChoice("Alfalfa Pellets");
     const voice = within(voiceSection());
+    // §115: the order approval shows the next auto number, not a spoken one.
+    expect(voice.getByText("Customer 1", { exact: true })).toBeInTheDocument();
     expect(voice.getByText("Feed 11 · Alfalfa Pellets")).toBeInTheDocument();
     expect(voice.getByText("Order", { exact: true })).toBeInTheDocument();
   });
 
-  it("an ambiguous number plus pellets settles the number first, then asks which pellets", () => {
+  it("an ambiguous number plus pellets goes straight to which pellets, never 16-or-60 (§115.8)", () => {
     renderApp();
     typeOrder("customer sixteen pellets 200 pounds");
-    expect(screen.getByText("Did you say 16 or 60? Tap one:", { exact: true })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "16" }));
+    expect(screen.queryByText("Did you say 16 or 60? Tap one:")).toBeNull();
     expect(screen.getByText("Which pellets: Layer or Alfalfa?", { exact: true })).toBeInTheDocument();
     tapChoice("Layer Pellets");
     const voice = within(voiceSection());

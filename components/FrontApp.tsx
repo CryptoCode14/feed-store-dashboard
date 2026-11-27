@@ -272,8 +272,9 @@ export default function FrontApp() {
   // number stays, exactly as before. Without an action it is an
   // order, and the spoken number is ignored for numbering: the
   // override is cleared and Send auto-assigns the next number of
-  // the day. (The parser still asks "Which customer?" — it cannot
-  // know yet whether the sentence is an order or a capture.)
+  // the day. (§115.8: this panel never asks an order for its
+  // customer at all — the parser still asks "Which customer?" for
+  // captures, because the Telegram bot's weigh flow depends on it.)
   const handleVoiceReady = (draft: { customerNumber: number; feedNumber?: number; quantityLb?: number; delivery: boolean; action?: "tare" | "full" }) => {
     setForm((prev) => ({
       ...prev,
@@ -283,8 +284,13 @@ export default function FrontApp() {
         : prev.lines,
       delivery: draft.delivery,
     }));
-    setSentCard("Filled in from what you said — check it, then send it.");
-    setTimeout(() => setSentCard(null), 4000);
+    const filledMsg = "Filled in from what you said — check it, then send it.";
+    setSentCard(filledMsg);
+    // §115.8: the 4s clear used to wipe whatever the card showed — so
+    // a clerk who filled from voice and hit Send inside 4 seconds saw
+    // the "Order sent" confirmation vanish. Only clear when the card
+    // still says what this fill wrote.
+    setTimeout(() => setSentCard((cur) => (cur === filledMsg ? null : cur)), 4000);
   };
 
   const moveScheduled = (id: string) => store.moveScheduledToBoard(id);
