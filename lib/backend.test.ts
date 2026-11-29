@@ -118,7 +118,7 @@ describe("row mappers", () => {
     });
     expect(
       customerSyncRow({ customerNumber: 16, name: "Customer 16", phone: "555", address: "1 Main St", lastSeenAtMs: 0, orderCount: 1, totalSpent: 0 })
-    ).toEqual({ customer_number: 16, name: "Customer 16", phone: "555", address: "1 Main St" });
+    ).toEqual({ customer_number: 16, name: "Customer 16", phone: "555", address: "1 Main St", last_seen_at: new Date(0).toISOString() });
   });
 
   it("saleSyncRows carries the sale uuid into every line", () => {
@@ -149,6 +149,11 @@ describe("row mappers", () => {
 });
 
 describe("outbox + flushSync (no network in tests: stub fetch)", () => {
+  // §116: writes run as the authenticated role, so every flush test
+  // passes a stub session token. The no-session case is its own test
+  // below: the flush is a no-op and fetch is never called.
+  const sessionToken = async () => "session-token";
+
   it("enqueueSync stores the entry and loadOutbox reads it back", () => {
     const entry = enqueueSync("feeds", { feed_number: 7 }, { dedupeKey: "feed-7" });
     expect(entry).not.toBeNull();
@@ -161,28 +166,42 @@ describe("outbox + flushSync (no network in tests: stub fetch)", () => {
     delete process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
     enqueueSync("feeds", { feed_number: 7 });
     const fetchStub = vi.fn(async () => ({ ok: true, status: 200 }));
-    const result = await flushSync(fetchStub);
+    const result = await flushSync(fetchStub, sessionToken);
     expect(fetchStub).not.toHaveBeenCalled();
     expect(result).toEqual({ flushed: 0, remaining: 1 });
     expect(loadOutbox()).toHaveLength(1);
   });
 
-  it("flushSync sends entries in order and empties the outbox on success", async () => {
+  it("flushSync is a no-op with no session and never calls fetch", async () => {
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "anon-key";
+    enqueueSync("feeds", { feed_number: 7 });
+    const fetchStub = vi.fn(async () => ({ ok: true, status: 200 }));
+    const result = await flushSync(fetchStub, async () => null);
+    expect(fetchStub).not.toHaveBeenCalled();
+    expect(result).toEqual({ flushed: 0, remaining: 1 });
+    expect(loadOutbox()).toHaveLength(1);
+  });
+
+  it("flushSync sends entries in order, with the session token, and empties the outbox on success", async () => {
     process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "anon-key";
     enqueueSync("feeds", { feed_number: 7 }, { dedupeKey: "feed-7" });
     enqueueSync("customers", { customer_number: 16 }, { dedupeKey: "cust-16" });
     const seen: string[] = [];
-    const fetchStub = vi.fn(async (url: string) => {
+    const authHeaders: string[] = [];
+    const fetchStub = vi.fn(async (url: string, init?: { headers?: Record<string, string> }) => {
       seen.push(url);
+      authHeaders.push(init?.headers?.Authorization ?? "");
       return { ok: true, status: 201 };
     });
-    const result = await flushSync(fetchStub);
+    const result = await flushSync(fetchStub, sessionToken);
     expect(result).toEqual({ flushed: 2, remaining: 0 });
     expect(seen).toEqual([
       "https://example.supabase.co/rest/v1/feeds",
       "https://example.supabase.co/rest/v1/customers",
     ]);
+    expect(authHeaders).toEqual(["Bearer session-token", "Bearer session-token"]);
     expect(loadOutbox()).toEqual([]);
   });
 
@@ -196,7 +215,7 @@ describe("outbox + flushSync (no network in tests: stub fetch)", () => {
     );
     // Both entries POST to /rest/v1/feeds, so the first fails and the
     // flush stops: nothing is flushed, both stay queued.
-    const result = await flushSync(fetchStub);
+    const result = await flushSync(fetchStub, sessionToken);
     expect(result).toEqual({ flushed: 0, remaining: 2 });
     expect(fetchStub).toHaveBeenCalledTimes(1);
   });
@@ -208,7 +227,7 @@ describe("outbox + flushSync (no network in tests: stub fetch)", () => {
     const fetchStub = vi.fn(async () => {
       throw new Error("offline");
     });
-    await expect(flushSync(fetchStub)).resolves.toEqual({ flushed: 0, remaining: 1 });
+    await expect(flushSync(fetchStub, sessionToken)).resolves.toEqual({ flushed: 0, remaining: 1 });
     expect(loadOutbox()).toHaveLength(1);
   });
 

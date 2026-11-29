@@ -98,15 +98,23 @@ export function queueRemove(queue: SyncEntry[], id: string): SyncEntry[] {
 /** Pure request builder: the exact fetch a flush would make for one
  *  entry, or null when the entry cannot be sent (a delete with no
  *  key). Upserts POST with merge-duplicates so a re-sent row updates
- *  instead of conflicting. */
+ *  instead of conflicting. `accessToken` is the session token when
+ *  one exists (the authenticated role — anon can only read feeds, so
+ *  anon-key writes fail RLS); it defaults to the anon key, which is
+ *  what the unit tests assert and what an unauthenticated read-only
+ *  caller would send. */
 export interface SyncRequest {
   url: string;
   method: string;
   headers: Record<string, string>;
   body?: string;
 }
-export function buildSyncRequest(config: BackendConfig, entry: SyncEntry): SyncRequest | null {
-  const auth = { apikey: config.anonKey, Authorization: `Bearer ${config.anonKey}` };
+export function buildSyncRequest(
+  config: BackendConfig,
+  entry: SyncEntry,
+  accessToken: string = config.anonKey
+): SyncRequest | null {
+  const auth = { apikey: config.anonKey, Authorization: `Bearer ${accessToken}` };
   if (entry.op === "delete") {
     if (!entry.deleteKey) return null;
     return {
@@ -127,7 +135,14 @@ export function buildSyncRequest(config: BackendConfig, entry: SyncEntry): SyncR
  *  carries the store-minted uuid id, so its lines can reference it
  *  without waiting on an insert response. */
 export function feedSyncRow(feed: FeedItem): Record<string, unknown> {
-  return { feed_number: feed.feedNumber, feed_name: feed.feedName, price_per_lb: feed.pricePerLb };
+  return {
+    feed_number: feed.feedNumber,
+    feed_name: feed.feedName,
+    price_per_lb: feed.pricePerLb,
+    // Last-writer-wins stamp (§116): present only when the store
+    // stamped the mutation; without it the DB default (now()) applies.
+    ...(feed.updatedAtMs != null ? { updated_at: new Date(feed.updatedAtMs).toISOString() } : {}),
+  };
 }
 
 export function customerSyncRow(customer: Customer): Record<string, unknown> {
@@ -136,17 +151,27 @@ export function customerSyncRow(customer: Customer): Record<string, unknown> {
     name: customer.name,
     phone: customer.phone,
     address: customer.address,
+    // The merge compares last_seen_at, so the row must carry the
+    // store's stamp instead of letting the DB default it to now():
+    // a re-sent older record must not look newer than it is.
+    last_seen_at: new Date(customer.lastSeenAtMs).toISOString(),
   };
 }
 
-export function saleSyncRows(sale: SaleRecord): {
+export function saleSyncRows(
+  sale: SaleRecord,
+  remoteOrderId?: string
+): {
   sale: Record<string, unknown>;
   lines: Record<string, unknown>[];
 } {
   return {
     sale: {
       id: sale.id,
-      order_id: sale.orderId,
+      // sales.order_id is a uuid FK to orders(id): the caller passes
+      // the order's REMOTE uuid when it has one; the local id is only
+      // the fallback for the un-synced (test-only) path.
+      order_id: remoteOrderId ?? sale.orderId,
       customer_number: sale.customerNumber,
       customer_name: sale.customerName,
       customer_phone: sale.phone,
@@ -217,18 +242,34 @@ export type SyncFetch = (
 /** Best-effort flush, oldest first. Sends entries in order until one
  *  fails (or the fetch itself throws), then stops and leaves the rest
  *  queued. Never throws. When no backend is configured it is a no-op
- *  that reports the queue untouched. */
+ *  that reports the queue untouched. Writes run as the AUTHENTICATED
+ *  role (§116): the access token comes from the Supabase session (see
+ *  lib/supabaseClient.ts); with no session the flush is a no-op and
+ *  the queue waits for sign-in — anon can only read feeds, so an
+ *  anon-key write would fail RLS anyway. `getAccessToken` is an
+ *  injectable seam for tests; production passes nothing and the
+ *  default resolves the live session (dynamic import, so this module
+ *  never statically imports the client). */
 export async function flushSync(
-  fetchImpl: SyncFetch = fetch as unknown as SyncFetch
+  fetchImpl: SyncFetch = fetch as unknown as SyncFetch,
+  getAccessToken: () => Promise<string | null> = async () =>
+    (await import("./supabaseClient")).getSyncAccessToken()
 ): Promise<{ flushed: number; remaining: number }> {
   const config = getBackendConfig();
   let queue = loadOutbox();
   if (!config) return { flushed: 0, remaining: queue.length };
+  let accessToken: string | null;
+  try {
+    accessToken = await getAccessToken();
+  } catch {
+    return { flushed: 0, remaining: queue.length };
+  }
+  if (!accessToken) return { flushed: 0, remaining: queue.length };
   let flushed = 0;
   try {
     while (queue.length > 0) {
       const entry = queue[0];
-      const req = buildSyncRequest(config, entry);
+      const req = buildSyncRequest(config, entry, accessToken);
       if (!req) {
         queue = queue.slice(1);
         continue;

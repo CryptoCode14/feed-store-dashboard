@@ -1,6 +1,6 @@
 # West Slope Farm & Ranch Delta — Order Board + Scale Capture (v2)
 
-> **Current-state note (2026-11-26, §112 backend + database):** this README was re-audited against the shipped code; the Pass 47 note below is preserved in git history. What changed since §111: the backend + database job landed (customers, sales, feed rename/remove, bulk import, Supabase sync outbox) — see `docs/DESIGN.md` §112. The live app still starts EMPTY — no orders, no feed list, no prices, no customers, no sales — until the store fills the feed list in Settings (test seed data lives only in `tests/fixtures.ts`, never shipped); `RoleRouter` lives in `app/page.tsx`, not in `components/` (only its test file is colocated there — the Pass 57 component-list fix said otherwise). Everything else in the Pass 57 note still holds: the TV is a light board, not dark; Done is a column, not a strip; `npm start` serves `out/` on :4173 (Pass 48); the Pi voice endpoint exists in code but is untested on hardware; the sync story now includes cross-tab storage sync, the per-tab role key, and the first-visit cache warm-up; the shipped palette is maroon `#7A1F2B` on paper `#FFFFFF`, cream dead. See `docs/DESIGN.md` §92, §111, and §112.
+> **Current-state note (2026-11-29, §116 live-board sync):** the live-board sync layer landed on `dashboard-v2` (see `docs/DESIGN.md` §116): orders/statuses/weigh-ins now sync across devices through Supabase Realtime + a pull merge, against the real project "West Slope Delta Order Dashboard" (ref `scgeebcjrcjklzeipqix`, migrations 001+002+003 applied). Sync runs only when signed in; the auth UI is a separate job still to come, so until it lands the app stays local-only. The live app still starts EMPTY — no orders, no feed list, no prices, no customers, no sales — until the store fills the feed list in Settings (test seed data lives only in `tests/fixtures.ts`, never shipped); `RoleRouter` lives in `app/page.tsx`, not in `components/` (only its test file is colocated there — the Pass 57 component-list fix said otherwise). Everything else in the Pass 57 note still holds: the TV is a light board, not dark; Done is a column, not a strip; `npm start` serves `out/` on :4173 (Pass 48); the Pi voice endpoint exists in code but is untested on hardware; the sync story now includes cross-device sync (when signed in) on top of cross-tab storage sync, the per-tab role key, and the first-visit cache warm-up; the shipped palette is maroon `#7A1F2B` on paper `#FFFFFF`, cream dead. See `docs/DESIGN.md` §92, §111, §112, and §116.
 
 KDS-style order board + barrel-scale weight capture for the family feed
 store in Delta, CO. **v2 is a full redo of v1 as a Next.js app** — no
@@ -10,20 +10,27 @@ single-file build, no top tabs. Three device roles, one codebase.
 
 - **Next.js 15 App Router + React 19**, TypeScript, Tailwind v4
 - **Hosted on Vercel — Westin approved a live deploy 2026-11-25 22:41 MST, NOT deployed yet.** No Vercel account is connected; the parent agent is asking him to connect it now. Do NOT deploy until the account is connected. Deploy steps are in "Deploy on Vercel" below; no `vercel.json` is needed (the Next.js preset auto-detects the static export).
-- **Supabase as sync/backend — Westin approved a live project 2026-11-25 22:41 MST, NO project exists yet.** There is no Supabase connector here, so the project goes through the browser dashboard once the account is connected; the agent does NOT create it. The board starts empty and is the seam: `lib/data.ts` holds the pure ring-up rules,
-  `lib/store.tsx` the in-memory store, and `lib/backend.ts` the sync path
-  (plain `fetch` to the Supabase REST API, no new dependency): customers
+- **Supabase as sync/backend — live project exists (created 2026-11-29, "West Slope Delta Order Dashboard", ref `scgeebcjrcjklzeipqix`, us-west-2; migrations 001+002+003 applied).** The board starts empty and is the seam: `lib/data.ts` holds the pure ring-up rules,
+  `lib/store.tsx` the in-memory store, `lib/backend.ts` the sync path
+  (plain `fetch` outbox for writes, no rewrite: customers
   and sales persist in localStorage with the board, and every sale,
   customer, and feed write is queued in a local outbox
   (`feedstore-v2-sync-outbox-v1`) and flushed best-effort whenever
-  `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` are set.
-  Without them the app stays local-only and says so in Settings. Schema
-  in `supabase/migrations/001_init.sql` (initial) and
+  `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` are set),
+  and `lib/sync.ts` the live-board layer (§116: orders/statuses/weigh-ins
+  across devices via `@supabase/supabase-js` Realtime subscribe + pull
+  merge, last-writer-wins by `updated_at`). Without the env vars, or
+  without a signed-in session (the auth UI is still to come), the app
+  stays local-only and says so in Settings. Schema
+  in `supabase/migrations/001_init.sql` (initial),
   `002_sales_customers.sql` (customers, sales + sale_lines, weigh-in
   history, contact fields on orders; 002 also deletes 001's placeholder
-  feed rows where they still match the placeholder values).
+  feed rows where they still match the placeholder values), and
+  `003_realtime_sync.sql` (Realtime publication + `updated_at` on orders,
+  order_lines, captures).
   On one device today, tabs stay in sync through localStorage +
-  `storage` events (Pass 39, `lib/store.tsx`); the role is per-tab in
+  `storage` events (Pass 39, `lib/store.tsx`); when signed in, devices
+  stay in sync through Supabase (§116, `lib/sync.ts`). The role is per-tab in
   sessionStorage (`TAB_ROLE_KEY`, Pass 55, `lib/store.tsx`), so a new tab
   never inherits another tab's role — the old shared `ROLE_KEY` survives
   only as a legacy fallback for a reload of a tab that pre-dates the
@@ -134,21 +141,23 @@ static export and serves `out/`).
 5. Deploy. First deploy lands on the empty board by design; Westin fills the feed list in Settings on the front tablet.
 6. Kiosk links: TV `https://<project>.vercel.app/?role=tv`, front `?role=front`, phone `?role=phone`. HTTPS is included, so the PWA installs and the mic works (plain-`http://` LAN cannot install or record).
 
-What is NOT in the deploy: `telegram/` and `pi/` (Pi services, separate), `supabase/` (migrations only, no project exists). The Pi fallback copy (`out/` → `/opt/feedstore/board`) still works unchanged if the internet dies.
+What is NOT in the deploy: `telegram/` and `pi/` (Pi services, separate), `supabase/` (migrations only; the live project already exists). The Pi fallback copy (`out/` → `/opt/feedstore/board`) still works unchanged if the internet dies.
 
-## Supabase project steps (Westin approved a live project 2026-11-25 22:41 MST — no project exists yet; create it once the account is connected, via the browser dashboard)
+## Supabase project steps (project exists since 2026-11-29 — "West Slope Delta Order Dashboard", ref `scgeebcjrcjklzeipqix`; migrations 001+002+003 already applied via the API)
 
-The app is ready for Supabase; the project itself is Westin's to create.
-Nothing below is done by the agent — it needs his Supabase account.
+The project is live; what is left is the auth UI (a separate job) and the Vercel env vars below. The original creation steps are kept for the record:
 
 1. Supabase → New project (pick a name, a database password, the nearest
-   region). Wait for it to provision.
+   region). Wait for it to provision. — DONE 2026-11-29.
 2. SQL Editor → run `supabase/migrations/001_init.sql`, then
-   `supabase/migrations/002_sales_customers.sql`, in that order. (Or the
+   `supabase/migrations/002_sales_customers.sql`, then
+   `supabase/migrations/003_realtime_sync.sql`, in that order. (Or the
    Supabase CLI: `supabase link` + `supabase db push` from the repo root.)
    002 creates customers, sales + sale_lines, weigh-in history, adds the
    contact fields to orders, and deletes 001's placeholder feed rows
-   where they still match the placeholder values.
+   where they still match the placeholder values. 003 adds the
+   `supabase_realtime` publication entries and `updated_at` on orders,
+   order_lines, captures. — DONE 2026-11-29 (applied via the Management API query endpoint).
 3. Project Settings → API: copy the Project URL and the `anon` `public`
    key.
 4. Vercel → the dashboard project → Settings → Environment Variables:

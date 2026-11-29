@@ -1,0 +1,326 @@
+// §116 cross-device sync, locked against the REAL Supabase project.
+// TWO separate browser contexts (two profiles, NOT two tabs in one
+// context): two tabs in one context only proves localStorage, which is
+// the old behaviour. Each context gets the same signed-in session
+// injected into localStorage before load (the auth UI does not exist
+// yet — this is the seam it will use: sign in through the same client,
+// the session lands in sb-<ref>-auth-token, the sync layer picks it up).
+//
+// Flow: front adds feed 7 + sends a real order (130 lbs) -> the order
+// row must land in Supabase -> the TV (fresh profile) shows it ->
+// the front drives a weigh (net 100 lbs) -> the capture rows land ->
+// the TV shows the weighed amount, and a second front (fresh profile)
+// banners the remote weigh-in -> the phone marks it done -> the TV
+// shows it in Done and the front's Weigh-ins Sales shows the $32.00
+// ring-up. Then every test row + the throwaway auth user is deleted.
+//
+// The live project must be EMPTY when this runs (guard below): the
+// cleanup deletes by customer number, so a pre-existing real order
+// would be at risk. Never falls back to a mock: no .env.local, no
+// session, or an unreachable project fails loudly instead.
+
+import { test, expect, type BrowserContext } from "@playwright/test";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { weighIn, waitHydrated } from "./seed";
+
+const execFileAsync = promisify(execFile);
+const SUPABASE_PY = "/home/hatch/workspace/custom-connectors/custom.supabase/bin/supabase.py";
+const PROJECT_REF = "scgeebcjrcjklzeipqix";
+
+function loadEnvLocal(): { url: string; anonKey: string } {
+  let raw: string;
+  try {
+    raw = readFileSync(join(process.cwd(), ".env.local"), "utf8");
+  } catch {
+    throw new Error(
+      "cross-device-sync: .env.local is missing — the live project URL + anon key are required. This spec never falls back to a mock."
+    );
+  }
+  const env: Record<string, string> = {};
+  for (const line of raw.split("\n")) {
+    const m = line.match(/^([A-Z_]+)=(.*)$/);
+    if (m) env[m[1]] = m[2].trim();
+  }
+  const url = env.NEXT_PUBLIC_SUPABASE_URL;
+  const anonKey = env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  if (!url || !anonKey) {
+    throw new Error(
+      "cross-device-sync: .env.local must set NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY. No live project, no test."
+    );
+  }
+  return { url, anonKey };
+}
+
+async function sql(ref: string, query: string): Promise<void> {
+  await execFileAsync("python3", [SUPABASE_PY, "query", ref, "/dev/stdin"], {
+    input: query,
+  } as never);
+}
+
+interface TestSession {
+  email: string;
+  sessionJson: string;
+  accessToken: string;
+}
+
+/** Throwaway auth user: signup -> confirm via SQL (email_confirmed_at
+ *  only; confirmed_at is not a column) -> password sign-in. The
+ *  confirmation email goes to a unique address on the store's own
+ *  domain and bounces; nothing real is ever contacted. */
+async function createTestSession(url: string, anonKey: string): Promise<TestSession> {
+  const stamp = Date.now();
+  const email = `sync-test-${stamp}@westslopedeltaelevator.com`;
+  const password = `T-${stamp}-x9QwErTy`;
+  const headers = { "Content-Type": "application/json", apikey: anonKey };
+  const signup = await fetch(`${url}/auth/v1/signup`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ email, password }),
+  });
+  if (!signup.ok) {
+    throw new Error(`cross-device-sync: signup failed (${signup.status}): ${await signup.text()}`);
+  }
+  await sql(PROJECT_REF, `update auth.users set email_confirmed_at = now() where email = '${email}';`);
+  const signin = await fetch(`${url}/auth/v1/token?grant_type=password`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ email, password }),
+  });
+  if (!signin.ok) {
+    throw new Error(`cross-device-sync: sign-in failed (${signin.status}): ${await signin.text()}`);
+  }
+  const body = (await signin.json()) as {
+    access_token: string;
+    refresh_token: string;
+    expires_in: number;
+    user: unknown;
+  };
+  const session = {
+    access_token: body.access_token,
+    refresh_token: body.refresh_token,
+    expires_at: Math.floor(Date.now() / 1000) + body.expires_in,
+    expires_in: body.expires_in,
+    token_type: "bearer",
+    user: body.user,
+  };
+  return { email, sessionJson: JSON.stringify(session), accessToken: body.access_token };
+}
+
+async function rest(
+  url: string,
+  anonKey: string,
+  token: string,
+  path: string
+): Promise<{ status: number; json: unknown }> {
+  const res = await fetch(`${url}${path}`, {
+    headers: { apikey: anonKey, Authorization: `Bearer ${token}` },
+  });
+  const text = await res.text();
+  return { status: res.status, json: text ? JSON.parse(text) : null };
+}
+
+/** Poll a REST read until `check` passes or the timeout hits. Returns
+ *  the last value. Throws with the label on timeout. */
+async function pollFor<T>(
+  label: string,
+  fn: () => Promise<T | null>,
+  timeoutMs = 20000
+): Promise<T> {
+  const start = Date.now();
+  let last: T | null = null;
+  while (Date.now() - start < timeoutMs) {
+    last = await fn();
+    if (last !== null) return last;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error(`cross-device-sync: timed out waiting for ${label} (last: ${JSON.stringify(last)})`);
+}
+
+test("cross-device sync: front order -> TV, weigh -> TV + second front banner, phone done -> TV + front sale (§116)", async ({
+  browser,
+}) => {
+  const { url, anonKey } = loadEnvLocal();
+  const auth = await createTestSession(url, anonKey);
+  const storageKey = `sb-${PROJECT_REF}-auth-token`;
+
+  // The live project must be empty: cleanup deletes by customer
+  // number, so a pre-existing order would be at risk.
+  const preOrders = (await rest(url, anonKey, auth.accessToken, "/rest/v1/orders?select=id")) as {
+    status: number;
+    json: unknown[];
+  };
+  if (preOrders.status !== 200) {
+    throw new Error(`cross-device-sync: live project unreachable (orders read ${preOrders.status})`);
+  }
+  if (preOrders.json.length > 0) {
+    throw new Error(
+      `cross-device-sync: live project is NOT empty (${preOrders.json.length} orders) — refusing to run, cleanup deletes by customer number.`
+    );
+  }
+
+  const front = await browser.newContext({ viewport: { width: 1180, height: 820 } });
+  const tv = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const front2 = await browser.newContext({ viewport: { width: 1180, height: 820 } });
+  const contexts: BrowserContext[] = [front, tv, phone, front2];
+  for (const ctx of contexts) {
+    await ctx.addInitScript(
+      ([key, value]: [string, string]) => localStorage.setItem(key, value),
+      [storageKey, auth.sessionJson]
+    );
+  }
+
+  const timings: Record<string, number> = {};
+  let customerNumber = -1;
+  try {
+    const frontPage = await front.newPage();
+    const tvPage = await tv.newPage();
+    const phonePage = await phone.newPage();
+
+    // --- Front: add feed 7 through the real Settings UI.
+    await frontPage.goto("/?role=front");
+    await waitHydrated(frontPage);
+    await frontPage.getByRole("button", { name: "Settings" }).click();
+    await frontPage.getByLabel("Feed number").fill("7");
+    await frontPage.getByLabel("Feed name").fill("Cracked Corn");
+    await frontPage.getByLabel("Price per lb").fill("0.32");
+    await frontPage.getByRole("button", { name: "Add feed" }).click();
+    await expect(frontPage.getByText("Feed 7 · Cracked Corn")).toBeVisible();
+    const feedRow = await pollFor("feed 7 in Supabase", async () => {
+      const res = await rest(url, anonKey, auth.accessToken, "/rest/v1/feeds?feed_number=eq.7&select=feed_number");
+      return res.status === 200 && Array.isArray(res.json) && res.json.length === 1 ? res.json : null;
+    });
+    expect(feedRow).toHaveLength(1);
+
+    // --- Front: send a real order, 130 lbs of feed 7.
+    await frontPage.getByRole("button", { name: "New order" }).click();
+    await frontPage
+      .locator("label", { hasText: /^Customer name$/ })
+      .locator("xpath=following-sibling::input")
+      .fill("Sync Test");
+    await frontPage.locator("select").first().selectOption("7");
+    await frontPage.getByPlaceholder("lbs").fill("130");
+    await frontPage.getByRole("button", { name: "Send order" }).click();
+    await expect(frontPage.getByText(/Order sent — Customer \d+/)).toBeVisible();
+    const sentText = (await frontPage.getByText(/Order sent — Customer \d+/).textContent()) ?? "";
+    customerNumber = Number(sentText.match(/Customer (\d+)/)?.[1]);
+    expect(customerNumber).toBeGreaterThan(0);
+
+    // --- The order row must land in Supabase (local -> remote).
+    const tCreate = Date.now();
+    const orderRow = await pollFor("order row in Supabase", async () => {
+      const res = await rest(
+        url,
+        anonKey,
+        auth.accessToken,
+        `/rest/v1/orders?customer_number=eq.${customerNumber}&select=id,customer_number,status`
+      );
+      return res.status === 200 && Array.isArray(res.json) && res.json.length === 1
+        ? (res.json[0] as { id: string; customer_number: number; status: string })
+        : null;
+    });
+    timings.orderToSupabaseMs = Date.now() - tCreate;
+    expect(orderRow.status).toBe("incoming");
+
+    // --- TV (fresh profile) shows the order.
+    const tTv = Date.now();
+    await tvPage.goto("/?role=tv");
+    await expect(tvPage.getByText("Sync Test")).toBeVisible({ timeout: 15000 });
+    timings.frontToTvMs = Date.now() - tTv;
+    await expect(tvPage.getByText("130 lbs")).toBeVisible();
+
+    // --- Front drives a weigh: net 100 lbs (ordered 130, so the
+    // weighed amount is visibly different from the ordered amount).
+    await weighIn(frontPage, customerNumber, [{ feedNumber: 7, fullWeightLb: 230, netLb: 100 }]);
+    const tWeigh = Date.now();
+    await pollFor("capture row in Supabase", async () => {
+      const res = await rest(
+        url,
+        anonKey,
+        auth.accessToken,
+        `/rest/v1/captures?customer_number=eq.${customerNumber}&select=id,net_lb`
+      );
+      return res.status === 200 && Array.isArray(res.json) && res.json.length === 1 ? res.json : null;
+    });
+    timings.weighToSupabaseMs = Date.now() - tWeigh;
+
+    // --- TV shows the weighed amount, not the ordered amount.
+    const tTvWeigh = Date.now();
+    await expect(tvPage.getByText("100 lbs")).toBeVisible({ timeout: 15000 });
+    timings.weighToTvMs = Date.now() - tTvWeigh;
+
+    // --- A second front (fresh profile, loaded AFTER the weigh)
+    // banners the remote weigh-in exactly like a local one.
+    const front2Page = await front2.newPage();
+    const tBanner = Date.now();
+    await front2Page.goto("/?role=front");
+    await expect(front2Page.locator(".weigh-arrive").getByText("WEIGH-IN READY")).toBeVisible({
+      timeout: 15000,
+    });
+    timings.weighToFront2BannerMs = Date.now() - tBanner;
+    await expect(front2Page.locator(".weigh-arrive").getByText(`Sync Test #${customerNumber}`)).toBeVisible();
+
+    // --- Phone (fresh profile) marks it done.
+    await phonePage.goto("/?role=phone");
+    await expect(phonePage.getByText("Sync Test")).toBeVisible({ timeout: 15000 });
+    await phonePage
+      .locator("article", { hasText: "Sync Test" })
+      .getByRole("button", { name: "Mark done" })
+      .click();
+    const tDone = Date.now();
+    await pollFor("order done in Supabase", async () => {
+      const res = await rest(
+        url,
+        anonKey,
+        auth.accessToken,
+        `/rest/v1/orders?customer_number=eq.${customerNumber}&select=status`
+      );
+      return res.status === 200 &&
+        Array.isArray(res.json) &&
+        res.json.length === 1 &&
+        (res.json[0] as { status: string }).status === "done"
+        ? res.json
+        : null;
+    });
+    timings.doneToSupabaseMs = Date.now() - tDone;
+
+    // --- TV shows it in Done; the front's Weigh-ins Sales shows the
+    // $32.00 ring-up (100 lbs x $0.32, created on the phone).
+    const tTvDone = Date.now();
+    await expect(tvPage.locator('[aria-label="Done orders"]').getByText("Sync Test")).toBeVisible({
+      timeout: 15000,
+    });
+    timings.doneToTvMs = Date.now() - tTvDone;
+    await frontPage.getByRole("button", { name: "Weigh-ins" }).click();
+    await expect(frontPage.getByText("Sync Test").first()).toBeVisible({ timeout: 15000 });
+    await expect(frontPage.getByText("$32.00").first()).toBeVisible({ timeout: 15000 });
+
+    console.log(`cross-device-sync timings (ms): ${JSON.stringify(timings)}`);
+  } finally {
+    // Delete every test row (FK order: lines first, parents last),
+    // then the throwaway auth user. Failures here must not mask the
+    // test result, but they must not pass silently either.
+    try {
+      if (customerNumber > 0) {
+        await sql(PROJECT_REF, `delete from sale_lines where sale_id in (select id from sales where customer_number = ${customerNumber});`);
+        await sql(PROJECT_REF, `delete from sales where customer_number = ${customerNumber};`);
+        await sql(PROJECT_REF, `delete from weigh_in_lines where weigh_in_id in (select id from weigh_ins where customer_number = ${customerNumber});`);
+        await sql(PROJECT_REF, `delete from weigh_ins where customer_number = ${customerNumber};`);
+        await sql(PROJECT_REF, `delete from captures where customer_number = ${customerNumber};`);
+        await sql(PROJECT_REF, `delete from order_lines where order_id in (select id from orders where customer_number = ${customerNumber});`);
+        await sql(PROJECT_REF, `delete from orders where customer_number = ${customerNumber};`);
+        await sql(PROJECT_REF, `delete from customers where customer_number = ${customerNumber};`);
+        await sql(PROJECT_REF, `delete from feeds where feed_number = 7;`);
+      }
+      await sql(PROJECT_REF, `delete from auth.users where email = '${auth.email}';`);
+    } catch (err) {
+      console.log(`cross-device-sync cleanup FAILED (test rows may linger): ${String(err)}`);
+      throw err;
+    } finally {
+      for (const ctx of contexts) await ctx.close().catch(() => undefined);
+    }
+  }
+});
