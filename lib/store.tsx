@@ -35,6 +35,13 @@ import {
   type SyncHost,
   type WeighNotification,
 } from "./sync";
+import { getSupabaseClient } from "./supabaseClient";
+import {
+  signInWithPassword,
+  signOutStore,
+  type AuthStatus,
+  type SignInResult,
+} from "./auth";
 import {
   TEST_CUSTOMER_NUMBERS,
   buildTestNotification,
@@ -128,6 +135,20 @@ export interface Store {
    *  the order validates, so a refused send never burns a number. */
   peekNextCustomerNumber: () => number;
   assignCustomerNumber: () => number;
+  /** Shared store login (§116.14): "unknown" until the first session
+   * check resolves. The sign-in screen shows only when a backend is
+   * configured AND this is "signed-out"; with no backend the app is
+   * local-only exactly as before and this stays "signed-out". */
+  authStatus: AuthStatus;
+  /** Email of the signed-in store account, null when signed out. */
+  authEmail: string | null;
+  /** Sign in through the shared store account. On success the sync
+   * engine starts (initial pull + subscribe) via the authStatus
+   * effect below; on failure the message is clerk-facing copy. */
+  signIn: (email: string, password: string) => Promise<SignInResult>;
+  /** Sign out of the live board. Local board data is untouched and
+   * the board keeps working locally; sync stops. */
+  signOut: () => Promise<void>;
   /** Test mode (§114): remove ONLY test data — orders (and scheduled)
    *  with a "test-" id, their sales by orderId, their weigh
    *  notifications by "test-notif-" id, the test customers 901-903
@@ -257,6 +278,68 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const notificationsRef = useRef<WeighNotification[]>(notifications);
   const scheduledRef = useRef<ScheduledOrder[]>(scheduled);
   const [hydrated, setHydrated] = useState(false);
+
+  // Shared store login (§116.14): one session per browser profile,
+  // persisted by the Supabase client in localStorage. Resolves once
+  // on mount, then follows onAuthStateChange so a sign-in on this
+  // tab (or a sign-out from Settings) re-renders the gate and the
+  // sync engine below. No client (no backend configured) means
+  // local-only: "signed-out" with no sign-in screen, exactly as
+  // before §116.14.
+  const [authStatus, setAuthStatus] = useState<AuthStatus>("unknown");
+  const [authEmail, setAuthEmail] = useState<string | null>(null);
+  useEffect(() => {
+    const client = getSupabaseClient();
+    if (!client) {
+      setAuthStatus("signed-out");
+      return;
+    }
+    let cancelled = false;
+    client.auth
+      .getSession()
+      .then(({ data }) => {
+        if (cancelled) return;
+        if (data.session) {
+          setAuthEmail(data.session.user.email ?? null);
+          setAuthStatus("signed-in");
+        } else {
+          setAuthStatus("signed-out");
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setAuthStatus("signed-out");
+      });
+    const { data: listener } = client.auth.onAuthStateChange((_event, session) => {
+      if (session) {
+        setAuthEmail(session.user.email ?? null);
+        setAuthStatus("signed-in");
+      } else {
+        setAuthEmail(null);
+        setAuthStatus("signed-out");
+      }
+    });
+    return () => {
+      cancelled = true;
+      listener.subscription.unsubscribe();
+    };
+  }, []);
+
+  const signIn = useCallback(async (email: string, password: string): Promise<SignInResult> => {
+    const result = await signInWithPassword(email, password);
+    if (result.ok) {
+      // onAuthStateChange fires too; setting directly is the same
+      // value, so a slow listener cannot leave the gate up.
+      setAuthEmail(result.email);
+      setAuthStatus("signed-in");
+    }
+    return result;
+  }, []);
+
+  const signOut = useCallback(async (): Promise<void> => {
+    await signOutStore();
+    setAuthEmail(null);
+    setAuthStatus("signed-out");
+  }, []);
 
   useEffect(() => {
     try {
@@ -465,7 +548,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   // after hydration, and only when a backend is configured AND the
   // Supabase client holds a session (startBoardSync returns null
   // otherwise — the board then behaves exactly as today: local-only,
-  // outbox waits, zero UI change). The host reads state from the refs,
+  // outbox waits, zero UI change). The effect also depends on
+  // authStatus (§116.14): a sign-in after load starts the engine
+  // (initial pull + subscribe), and a sign-out stops it via the
+  // cleanup below — the board then keeps working locally. The host reads state from the refs,
   // never a stale closure, and applies pulls by replacing state
   // through the same setters local mutations use — so a weigh-in
   // arriving from another device pings the front (banner/chime)
@@ -533,7 +619,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       stopEngine?.();
       syncEngineRef.current = null;
     };
-  }, [hydrated]);
+  }, [hydrated, authStatus]);
 
   useEffect(() => {
     syncMountedRef.current = true;
@@ -694,6 +780,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       scheduled,
       settings,
       hydrated,
+      authStatus,
+      authEmail,
+      signIn,
+      signOut,
       feeds,
       customers,
       sales,
@@ -1341,7 +1431,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         return "Test orders cleared.";
       },
     }),
-    [orders, scheduled, settings, hydrated, feeds, customers, sales, lastDone, lastDoneStatus, notifications, lastWeighInsReadAt, roleNotice, setRoleNotice, upsertCustomer, recordSale, removeSaleForOrder, peekNextCustomerNumber, assignCustomerNumber]
+    [orders, scheduled, settings, hydrated, authStatus, authEmail, signIn, signOut, feeds, customers, sales, lastDone, lastDoneStatus, notifications, lastWeighInsReadAt, roleNotice, setRoleNotice, upsertCustomer, recordSale, removeSaleForOrder, peekNextCustomerNumber, assignCustomerNumber]
   );
 
   useEffect(() => {

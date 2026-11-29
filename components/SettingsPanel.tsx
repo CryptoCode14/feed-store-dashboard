@@ -29,6 +29,9 @@ export default function SettingsPanel() {
     removeFeed,
     loadTestOrders,
     clearTestOrders,
+    authStatus,
+    authEmail,
+    signOut,
     // The role-switch notice lives in the store, not here: switching
     // the role unmounts this panel in the same commit, so a local
     // saved message could never paint (Pass 27, §42). The role router
@@ -62,6 +65,15 @@ export default function SettingsPanel() {
   const [renamingFeed, setRenamingFeed] = useState<number | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [renameError, setRenameError] = useState<string | null>(null);
+  // Sign-out is two-tap, like the role switch and remove: signing a
+  // kiosk out by accident drops it off the live board until someone
+  // signs in again. An armed sign-out expires after 10s.
+  const [confirmSignOut, setConfirmSignOut] = useState(false);
+  useEffect(() => {
+    if (!confirmSignOut) return;
+    const t = setTimeout(() => setConfirmSignOut(false), 10000);
+    return () => clearTimeout(t);
+  }, [confirmSignOut]);
   // Remove is two-tap, like the role switch: the first tap arms the
   // button, the second confirms. An armed remove expires after 10s.
   const [confirmRemove, setConfirmRemove] = useState<number | null>(null);
@@ -661,6 +673,42 @@ export default function SettingsPanel() {
         )}
         <p style={{ marginTop: 4, fontSize: 14, color: "var(--color-ink)" }}>The board keeps working if the internet drops: it shows the last board it loaded.</p>
       </div>
+
+      {/* 8. Store sign-in (§116.14) — only when a live board is
+          configured. With no backend there is nothing to sign out of.
+          Sign-out drops this device off the live board; the board
+          keeps working locally from what it already has, and nothing
+          on it is wiped. */}
+      {isBackendConfigured() && (
+        <div style={{ background: "var(--color-paper)", border: "2px solid var(--color-line)", borderRadius: 8, padding: 16, marginTop: 12 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 16 }}>
+            <h3 style={{ fontSize: 18, fontWeight: 700, margin: 0, color: "var(--color-ink)" }}>Store sign-in</h3>
+          </div>
+          <p style={{ fontSize: 14, color: "var(--color-ink)", margin: "0 0 16px" }}>
+            {authStatus === "signed-in"
+              ? `Signed in as ${authEmail ?? "the store login"} — this screen shares the live board with the TV and the phone.`
+              : "Not signed in — this screen is working from its own copy of the board only."}
+          </p>
+          {authStatus === "signed-in" && (
+            <button
+              className="btn btn-secondary"
+              type="button"
+              style={{ height: 48 }}
+              data-testid="signout-button"
+              onClick={() => {
+                if (!confirmSignOut) {
+                  setConfirmSignOut(true);
+                  return;
+                }
+                setConfirmSignOut(false);
+                void signOut();
+              }}
+            >
+              {confirmSignOut ? "Tap again to sign out" : "Sign out"}
+            </button>
+          )}
+        </div>
+      )}
     </>
   );
 }
