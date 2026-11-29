@@ -2,9 +2,11 @@
 // TWO separate browser contexts (two profiles, NOT two tabs in one
 // context): two tabs in one context only proves localStorage, which is
 // the old behaviour. Each context gets the same signed-in session
-// injected into localStorage before load (the auth UI does not exist
-// yet — this is the seam it will use: sign in through the same client,
-// the session lands in sb-<ref>-auth-token, the sync layer picks it up).
+// injected into localStorage before load — the session of the ONE
+// store user (§116.14), via a password grant. No user is ever created
+// here: public signup is DISABLED on the live project, so the old
+// throwaway-signup path is gone; the password comes from
+// STORE_TEST_PASSWORD in the environment, never the repo.
 //
 // Flow: front adds feed 7 + sends a real order (130 lbs) -> the order
 // row must land in Supabase -> the TV (fresh profile) shows it ->
@@ -12,7 +14,7 @@
 // the TV shows the weighed amount, and a second front (fresh profile)
 // banners the remote weigh-in -> the phone marks it done -> the TV
 // shows it in Done and the front's Weigh-ins Sales shows the $32.00
-// ring-up. Then every test row + the throwaway auth user is deleted.
+// ring-up. Then every test row is deleted; the store user stays.
 //
 // The live project must be EMPTY when this runs (guard below): the
 // cleanup deletes by customer number, so a pre-existing real order
@@ -124,24 +126,18 @@ interface TestSession {
   accessToken: string;
 }
 
-/** Throwaway auth user: signup -> confirm via SQL (email_confirmed_at
- *  only; confirmed_at is not a column) -> password sign-in. The
- *  confirmation email goes to a unique address on the store's own
- *  domain and bounces; nothing real is ever contacted. */
+/** The ONE store user (§116.14): password grant only, no signup —
+ * public signup is disabled on the live project. The password comes
+ * from STORE_TEST_PASSWORD in the environment, never the repo. */
 async function createTestSession(url: string, anonKey: string): Promise<TestSession> {
-  const stamp = Date.now();
-  const email = `sync-test-${stamp}@westslopedeltaelevator.com`;
-  const password = `T-${stamp}-x9QwErTy`;
-  const headers = { "Content-Type": "application/json", apikey: anonKey };
-  const signup = await fetch(`${url}/auth/v1/signup`, {
-    method: "POST",
-    headers,
-    body: JSON.stringify({ email, password }),
-  });
-  if (!signup.ok) {
-    throw new Error(`cross-device-sync: signup failed (${signup.status}): ${await signup.text()}`);
+  const email = "dexthedeveloper22@gmail.com";
+  const password = process.env.STORE_TEST_PASSWORD;
+  if (!password) {
+    throw new Error(
+      "cross-device-sync: STORE_TEST_PASSWORD is not set — the store user's password must come from the environment, never the repo."
+    );
   }
-  await sql(PROJECT_REF, `update auth.users set email_confirmed_at = now() where email = '${email}';`);
+  const headers = { "Content-Type": "application/json", apikey: anonKey };
   const signin = await fetch(`${url}/auth/v1/token?grant_type=password`, {
     method: "POST",
     headers,
@@ -211,19 +207,28 @@ test("cross-device sync: front order -> TV, weigh -> TV + second front banner, p
   const storageKey = `sb-${PROJECT_REF}-auth-token`;
 
   // The live project must be empty: cleanup deletes by customer
-  // number, so a pre-existing order would be at risk.
-  const preOrders = (await rest(url, anonKey, auth.accessToken, "/rest/v1/orders?select=id")) as {
-    status: number;
-    json: unknown[];
-  };
-  if (preOrders.status !== 200) {
-    throw new Error(`cross-device-sync: live project unreachable (orders read ${preOrders.status})`);
-  }
-  if (preOrders.json.length > 0) {
+  // number, so a pre-existing real order would be at risk. The wait
+  // (not an instant fail) tolerates the auth spec's transient rows —
+  // the other live spec, which cleans up in finally. Real data
+  // survives the wait and still fails loudly here.
+  await pollFor(
+    "empty project",
+    async () => {
+      const preOrders = (await rest(url, anonKey, auth.accessToken, "/rest/v1/orders?select=id")) as {
+        status: number;
+        json: unknown[];
+      };
+      if (preOrders.status !== 200) {
+        throw new Error(`cross-device-sync: live project unreachable (orders read ${preOrders.status})`);
+      }
+      return preOrders.json.length === 0 ? true : null;
+    },
+    120000
+  ).catch(() => {
     throw new Error(
-      `cross-device-sync: live project is NOT empty (${preOrders.json.length} orders) — refusing to run, cleanup deletes by customer number.`
+      "cross-device-sync: live project is NOT empty after a 120s wait — refusing to run, cleanup deletes by customer number."
     );
-  }
+  });
 
   const front = await browser.newContext(contextOptions({ width: 1180, height: 820 }));
   const tv = await browser.newContext(contextOptions({ width: 1920, height: 1080 }));
@@ -369,9 +374,10 @@ test("cross-device sync: front order -> TV, weigh -> TV + second front banner, p
     // resurrected ~1s before the run ended). With every context
     // closed, no device can write while cleanup deletes.
     for (const ctx of contexts) await ctx.close().catch(() => undefined);
-    // Delete every test row (FK order: lines first, parents last),
-    // then the throwaway auth user. Failures here must not mask the
-    // test result, but they must not pass silently either.
+    // Delete every test row (FK order: lines first, parents last).
+    // The store user stays: it is the one shared login, not a
+    // throwaway. Failures here must not mask the test result, but
+    // they must not pass silently either.
     try {
       if (customerNumber > 0) {
         await sql(PROJECT_REF, `delete from sale_lines where sale_id in (select id from sales where customer_number = ${customerNumber});`);
@@ -387,7 +393,6 @@ test("cross-device sync: front order -> TV, weigh -> TV + second front banner, p
       // sit inside the customerNumber guard: a failure before Send
       // (customerNumber still -1) used to leave it behind.
       await sql(PROJECT_REF, `delete from feeds where feed_number = 7;`);
-      await sql(PROJECT_REF, `delete from auth.users where email = '${auth.email}';`);
     } catch (err) {
       console.log(`cross-device-sync cleanup FAILED (test rows may linger): ${String(err)}`);
       throw err;
