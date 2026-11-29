@@ -239,6 +239,62 @@ export type SyncFetch = (
   init?: { method?: string; headers?: Record<string, string>; body?: string }
 ) => Promise<{ ok: boolean; status: number }>;
 
+// ---- flush retry: a single failed POST must not strand the outbox ----
+//
+// flushSync stops at the first failure and leaves the rest queued, and
+// the store only flushes on mutation — so one failed POST (a proxy
+// blip, a dropped socket) used to strand a write until the next
+// mutation, which for a mark-done could be never inside a 20 s
+// window. When a flush ends with entries still queued because a send
+// failed, schedule one retry flush with backoff; the timer re-arms
+// while the queue is non-empty and resets when it drains. The retry
+// reuses the fetch + token the failing call used, so tests can stub
+// both. No retry is scheduled when there is no backend or no session:
+// the queue waits for sign-in, which flushes. A head entry that has
+// failed 10 times stops re-arming the timer (a poisoned row must not
+// retry forever); a later mutation-triggered flush still tries it.
+
+const FLUSH_RETRY_DELAYS_MS = [2000, 4000, 8000, 16000, 30000];
+const FLUSH_RETRY_MAX_ATTEMPTS = 10;
+
+let flushRetryTimer: ReturnType<typeof setTimeout> | null = null;
+let flushRetryDelayIndex = 0;
+let flushRetryFetch: SyncFetch | null = null;
+let flushRetryGetToken: (() => Promise<string | null>) | null = null;
+
+/** Cancel any pending retry flush and forget the stored impls.
+ *  Tests call this in afterEach; production never needs it (a retry
+ *  without a session is a no-op). */
+export function cancelFlushRetry(): void {
+  if (flushRetryTimer !== null) {
+    clearTimeout(flushRetryTimer);
+    flushRetryTimer = null;
+  }
+  flushRetryFetch = null;
+  flushRetryGetToken = null;
+  flushRetryDelayIndex = 0;
+}
+
+function scheduleFlushRetry(
+  fetchImpl: SyncFetch,
+  getAccessToken: () => Promise<string | null>
+): void {
+  if (flushRetryTimer !== null) return;
+  flushRetryFetch = fetchImpl;
+  flushRetryGetToken = getAccessToken;
+  const delay =
+    FLUSH_RETRY_DELAYS_MS[Math.min(flushRetryDelayIndex, FLUSH_RETRY_DELAYS_MS.length - 1)];
+  flushRetryDelayIndex = Math.min(flushRetryDelayIndex + 1, FLUSH_RETRY_DELAYS_MS.length - 1);
+  flushRetryTimer = setTimeout(() => {
+    flushRetryTimer = null;
+    const impl = flushRetryFetch;
+    const token = flushRetryGetToken;
+    flushRetryFetch = null;
+    flushRetryGetToken = null;
+    if (impl && token) void flushSync(impl, token);
+  }, delay);
+}
+
 /** Best-effort flush, oldest first. Sends entries in order until one
  *  fails (or the fetch itself throws), then stops and leaves the rest
  *  queued. Never throws. When no backend is configured it is a no-op
@@ -266,6 +322,7 @@ export async function flushSync(
   }
   if (!accessToken) return { flushed: 0, remaining: queue.length };
   let flushed = 0;
+  let failed = false;
   try {
     while (queue.length > 0) {
       const entry = queue[0];
@@ -278,15 +335,27 @@ export async function flushSync(
       try {
         res = await fetchImpl(req.url, { method: req.method, headers: req.headers, body: req.body });
       } catch {
+        failed = true;
+        queue[0] = { ...queue[0], attempts: queue[0].attempts + 1 };
         break;
       }
-      if (!res.ok) break;
+      if (!res.ok) {
+        failed = true;
+        queue[0] = { ...queue[0], attempts: queue[0].attempts + 1 };
+        break;
+      }
       queue = queue.slice(1);
       flushed++;
     }
   } catch {
     /* never throw: the queue stays for the next attempt */
+    failed = true;
   }
   saveOutbox(queue);
+  if (queue.length === 0) {
+    flushRetryDelayIndex = 0;
+  } else if (failed && queue[0].attempts < FLUSH_RETRY_MAX_ATTEMPTS) {
+    scheduleFlushRetry(fetchImpl, getAccessToken);
+  }
   return { flushed, remaining: queue.length };
 }
