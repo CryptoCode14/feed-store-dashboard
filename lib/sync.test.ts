@@ -656,7 +656,7 @@ describe("pullBoard (fake client, no network)", () => {
     });
     const pulled = await pullBoard(
       client,
-      { orders: [], feeds: [], customers: [], sales: [], notifications: [] },
+      () => ({ orders: [], feeds: [], customers: [], sales: [], notifications: [] }),
       lookup
     );
     expect(pulled).not.toBeNull();
@@ -674,9 +674,37 @@ describe("pullBoard (fake client, no network)", () => {
     });
     const pulled = await pullBoard(
       client,
-      { orders: [testOrder()], feeds: [], customers: [], sales: [], notifications: [] },
+      () => ({ orders: [testOrder()], feeds: [], customers: [], sales: [], notifications: [] }),
       lookup
     );
     expect(pulled).toBeNull();
+  });
+
+  it("keeps a local feed added DURING the fetch (snapshot is taken after the SELECTs, not at call time)", async () => {
+    // Regression test for the cross-device flake: the nine sequential
+    // SELECTs take seconds, and a feed added in Settings during that
+    // round trip used to be dropped by the merge (snapshot taken at
+    // call time), so Send refused with "has no price yet" until the
+    // next event-triggered pull restored it. The fake client's first
+    // SELECT flips the holder mid-fetch, simulating that local add.
+    const holder: { snap: { orders: never[]; feeds: { feedNumber: number; feedName: string; pricePerLb: number }[]; customers: never[]; sales: never[]; notifications: never[] } } = {
+      snap: { orders: [], feeds: [], customers: [], sales: [], notifications: [] },
+    };
+    const client = fakeClient((table) => {
+      if (table === "orders") {
+        holder.snap = {
+          orders: [],
+          feeds: [{ feedNumber: 7, feedName: "Cracked Corn", pricePerLb: 0.32 }],
+          customers: [],
+          sales: [],
+          notifications: [],
+        };
+      }
+      return [];
+    });
+    const pulled = await pullBoard(client, () => holder.snap, lookup);
+    expect(pulled).not.toBeNull();
+    expect(pulled!.feeds).toHaveLength(1);
+    expect(pulled!.feeds[0]).toMatchObject({ feedNumber: 7, feedName: "Cracked Corn", pricePerLb: 0.32 });
   });
 });

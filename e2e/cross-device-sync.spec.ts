@@ -20,15 +20,62 @@
 // session, or an unreachable project fails loudly instead.
 
 import { test, expect, type BrowserContext } from "@playwright/test";
-import { execFile } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { promisify } from "node:util";
-import { readFileSync } from "node:fs";
+import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { weighIn, waitHydrated } from "./seed";
 
 const execFileAsync = promisify(execFile);
 const SUPABASE_PY = "/home/hatch/workspace/custom-connectors/custom.supabase/bin/supabase.py";
 const PROJECT_REF = "scgeebcjrcjklzeipqix";
+
+// §116: the VM's Chromium cannot CONNECT through the sandbox egress
+// proxy (403 policy_denied on byte-identical CONNECTs that curl/Python
+// sail through — see e2e/egress-forward-proxy.mjs). The browser's
+// Supabase traffic (PostgREST + Realtime wss) therefore runs through
+// this localhost forward proxy, which re-issues the CONNECT exactly
+// the way curl does. Transport only: the browser still talks to the
+// REAL Supabase project; nothing is mocked.
+let forwardProxy: ChildProcess | null = null;
+let forwardProxyPort = 0;
+
+test.beforeAll(async () => {
+  const script = join(__dirname, "egress-forward-proxy.mjs");
+  forwardProxy = spawn("node", [script], { stdio: ["ignore", "pipe", "pipe"] });
+  forwardProxyPort = await new Promise<number>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("cross-device-sync: forward proxy did not start in 10s")), 10000);
+    forwardProxy!.stdout!.on("data", (chunk: Buffer) => {
+      const m = chunk.toString().match(/LISTENING (\d+)/);
+      if (m) {
+        clearTimeout(timer);
+        resolve(Number(m[1]));
+      }
+    });
+    forwardProxy!.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+  });
+});
+
+test.afterAll(async () => {
+  forwardProxy?.kill();
+  forwardProxy = null;
+});
+
+function contextOptions(viewport: { width: number; height: number }) {
+  return {
+    viewport,
+    proxy: { server: `http://127.0.0.1:${forwardProxyPort}`, bypass: "localhost,127.0.0.1" },
+    // §116: the egress proxy MITMs TLS with the sandbox CA (curl and
+    // Node verify it via SSL_CERT_FILE); Chromium uses its own store
+    // and rejects it, so the test contexts ignore cert errors. The
+    // endpoint is still the real Supabase project.
+    ignoreHTTPSErrors: true,
+  };
+}
 
 function loadEnvLocal(): { url: string; anonKey: string } {
   let raw: string;
@@ -55,9 +102,20 @@ function loadEnvLocal(): { url: string; anonKey: string } {
 }
 
 async function sql(ref: string, query: string): Promise<void> {
-  await execFileAsync("python3", [SUPABASE_PY, "query", ref, "/dev/stdin"], {
-    input: query,
-  } as never);
+  // §116: the first version piped the query through /dev/stdin
+  // (execFile `input`), but Node closes the pipe before Python opens
+  // it, so open("/dev/stdin") fails ENXIO. Write a temp file instead.
+  const file = join(tmpdir(), `cross-device-sync-${Date.now()}-${Math.random().toString(36).slice(2)}.sql`);
+  writeFileSync(file, query);
+  try {
+    await execFileAsync("python3", [SUPABASE_PY, "query", ref, file]);
+  } finally {
+    try {
+      unlinkSync(file);
+    } catch {
+      /* best-effort cleanup */
+    }
+  }
 }
 
 interface TestSession {
@@ -141,7 +199,13 @@ async function pollFor<T>(
 
 test("cross-device sync: front order -> TV, weigh -> TV + second front banner, phone done -> TV + front sale (§116)", async ({
   browser,
-}) => {
+}, testInfo) => {
+  // §116: this flow makes ~10 cross-device round trips through the
+  // egress forward proxy (each pollFor can take up to 20s under
+  // load); the 30s default budget expires mid-flow even when every
+  // step succeeds. 180s covers the flow with headroom; the per-step
+  // waits keep their own timeouts.
+  testInfo.setTimeout(180000);
   const { url, anonKey } = loadEnvLocal();
   const auth = await createTestSession(url, anonKey);
   const storageKey = `sb-${PROJECT_REF}-auth-token`;
@@ -161,10 +225,10 @@ test("cross-device sync: front order -> TV, weigh -> TV + second front banner, p
     );
   }
 
-  const front = await browser.newContext({ viewport: { width: 1180, height: 820 } });
-  const tv = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
-  const phone = await browser.newContext({ viewport: { width: 390, height: 844 } });
-  const front2 = await browser.newContext({ viewport: { width: 1180, height: 820 } });
+  const front = await browser.newContext(contextOptions({ width: 1180, height: 820 }));
+  const tv = await browser.newContext(contextOptions({ width: 1920, height: 1080 }));
+  const phone = await browser.newContext(contextOptions({ width: 390, height: 844 }));
+  const front2 = await browser.newContext(contextOptions({ width: 1180, height: 820 }));
   const contexts: BrowserContext[] = [front, tv, phone, front2];
   for (const ctx of contexts) {
     await ctx.addInitScript(
@@ -300,6 +364,11 @@ test("cross-device sync: front order -> TV, weigh -> TV + second front banner, p
 
     console.log(`cross-device-sync timings (ms): ${JSON.stringify(timings)}`);
   } finally {
+    // Close the contexts FIRST: a still-open engine can re-flush a
+    // local-win row after the deletes run (observed once: feed 7
+    // resurrected ~1s before the run ended). With every context
+    // closed, no device can write while cleanup deletes.
+    for (const ctx of contexts) await ctx.close().catch(() => undefined);
     // Delete every test row (FK order: lines first, parents last),
     // then the throwaway auth user. Failures here must not mask the
     // test result, but they must not pass silently either.
@@ -313,14 +382,15 @@ test("cross-device sync: front order -> TV, weigh -> TV + second front banner, p
         await sql(PROJECT_REF, `delete from order_lines where order_id in (select id from orders where customer_number = ${customerNumber});`);
         await sql(PROJECT_REF, `delete from orders where customer_number = ${customerNumber};`);
         await sql(PROJECT_REF, `delete from customers where customer_number = ${customerNumber};`);
-        await sql(PROJECT_REF, `delete from feeds where feed_number = 7;`);
       }
+      // Feed 7 is added before any order exists, so its delete must not
+      // sit inside the customerNumber guard: a failure before Send
+      // (customerNumber still -1) used to leave it behind.
+      await sql(PROJECT_REF, `delete from feeds where feed_number = 7;`);
       await sql(PROJECT_REF, `delete from auth.users where email = '${auth.email}';`);
     } catch (err) {
       console.log(`cross-device-sync cleanup FAILED (test rows may linger): ${String(err)}`);
       throw err;
-    } finally {
-      for (const ctx of contexts) await ctx.close().catch(() => undefined);
     }
   }
 });

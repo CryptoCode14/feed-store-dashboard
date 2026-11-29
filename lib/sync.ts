@@ -1036,9 +1036,27 @@ async function selectAllRows<T>(client: SupabaseClient, table: string): Promise<
  * state untouched". Tombstones are consulted inside mergeOrders/mergeFeeds via
  * isTombstoned(); the id map is loaded here and re-saved after adoptions.
  */
+/**
+ * Pulls the whole board from Supabase and merges it against LOCAL state.
+ *
+ * The local snapshot is taken LAZILY, after every SELECT has returned,
+ * not at call time: the nine sequential SELECTs take seconds through a
+ * slow proxy, and a feed/order added locally during that round trip
+ * must survive the pull. A snapshot taken at call time would be stale
+ * by merge time, and applyPulled replaces the live lists with the
+ * merged result — so a stale snapshot silently DROPS the just-added
+ * local record (seen live: a feed added in Settings vanished before
+ * Send, so the order refused with "has no price yet", and the price
+ * only came back on the next event-triggered pull; same shape as the
+ * TV staying on 130 lbs after a weigh). Taking the snapshot after the
+ * fetch means the merge sees every local mutation that landed during
+ * the round trip, and last-writer-wins protects it. The merge and the
+ * apply run synchronously after the last await, so nothing can
+ * interleave between the snapshot and the apply.
+ */
 export async function pullBoard(
   client: SupabaseClient,
-  local: SyncSnapshot,
+  getLocal: () => SyncSnapshot,
   priceLookup: PriceLookup,
 ): Promise<PulledState | null> {
   try {
@@ -1071,6 +1089,11 @@ export async function pullBoard(
 
     const idMap = loadIdMap() ?? {};
     const tombstones = loadTombstones();
+
+    // Snapshot local state HERE, after the fetch — see the doc comment
+    // above. Anything added locally during the round trip is in this
+    // snapshot and survives the merge.
+    const local = getLocal();
 
     // Feeds merge first: the order merge resolves feed names/prices
     // through the MERGED feed list, so an order adopted in the same
@@ -1174,15 +1197,11 @@ export async function startBoardSync(host: SyncHost): Promise<SyncEngine | null>
   const doPull = async (): Promise<void> => {
     if (stopped || !host.isActive()) return;
 
-    let snapshot: SyncSnapshot;
-    try {
-      snapshot = host.getSnapshot();
-    } catch (err) {
-      console.warn("board sync: getSnapshot threw", err);
-      return;
-    }
-
-    const pulled = await pullBoard(client, snapshot, host.priceLookup);
+    // The snapshot is taken inside pullBoard, AFTER the SELECTs return
+    // (see pullBoard's doc comment): snapshotting here, before a
+    // seconds-long round trip, would let the merge drop local records
+    // added during the fetch.
+    const pulled = await pullBoard(client, () => host.getSnapshot(), host.priceLookup);
     if (!pulled) return;
 
     // The tab may have gone inactive, or the engine been stopped, while the
