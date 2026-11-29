@@ -88,8 +88,13 @@ export function driveWeigh([customerNumber, lines]: [
     if (!f || seen.has(f)) continue;
     seen.add(f);
     let h = f.memoizedState as { memoizedState: unknown; next: unknown } | null;
+    // §116.14: the Store-value useMemo sits at hook index 44 (measured
+    // live: 54 hooks on the provider), so the old guard of 40 never
+    // reached it — every waitHydrated/driveWeigh call failed. 80 leaves
+    // headroom for future provider hooks; the walk still stops at the
+    // first match, so a larger guard costs nothing when it hits early.
     let guard = 0;
-    while (h && guard++ < 40) {
+    while (h && guard++ < 80) {
       const v = h.memoizedState;
       const val = Array.isArray(v) ? v[0] : v;
       if (val && typeof val === "object" && "addOrder" in val && "receiveWeighResult" in val) {
@@ -119,8 +124,10 @@ function hydratedNow() {
     if (!f || seen.has(f)) continue;
     seen.add(f);
     let h = f.memoizedState as { memoizedState: unknown; next: unknown } | null;
+    // §116.14: same guard as driveWeigh above — the Store-value useMemo
+    // is at hook index 44 (measured live), past the old guard of 40.
     let guard = 0;
-    while (h && guard++ < 40) {
+    while (h && guard++ < 80) {
       const v = h.memoizedState;
       const val = Array.isArray(v) ? v[0] : v;
       if (val && typeof val === "object" && "addOrder" in val && "receiveWeighResult" in val) {

@@ -290,7 +290,10 @@ test("sign-in loads the board, sync engages, sign-out keeps local data (§116.14
       return res.status === 200 && Array.isArray(res.json) && res.json.length === 1 ? res.json : null;
     });
     await expect(tvPage.getByText("Auth Test")).toBeVisible({ timeout: 15000 });
-    await expect(tvPage.getByText("130 lbs")).toBeVisible();
+    // The order row and its lines flush separately (row first, then
+    // line inserts), so the ticket can show the name a beat before the
+    // lines land — same 15 s budget as the name.
+    await expect(tvPage.getByText("130 lbs")).toBeVisible({ timeout: 15000 });
 
     // Sign out from Settings (two taps): the sign-in screen returns…
     await frontPage.getByRole("button", { name: "Settings" }).click();

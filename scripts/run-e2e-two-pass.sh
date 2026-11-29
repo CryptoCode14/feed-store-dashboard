@@ -13,7 +13,11 @@
 #     is off, the board is local-only exactly as the specs were
 #     written, nothing can reach the live project.
 #   Pass 2 — the 4 live tests (auth.spec.ts + cross-device-sync.spec.ts),
-#     normal build, store-user session via STORE_TEST_PASSWORD.
+#     normal build, store-user session via STORE_TEST_PASSWORD. The two
+#     files run as SEPARATE invocations, not in parallel: both fronts
+#     auto-assign customer #1 on a fresh profile and customers has
+#     customer_number as its primary key, so parallel runs would fight
+#     over the same customer row and each other's cleanup-by-number.
 # Both passes must be green; the exit code is non-zero if either fails.
 # .env.local is always restored, even on failure (trap).
 set -u
@@ -46,7 +50,8 @@ if [ -z "${STORE_TEST_PASSWORD:-}" ]; then
   echo "STORE_TEST_PASSWORD is not set — the live specs need the store user's password from the environment."
   exit 1
 fi
-npx playwright test e2e/auth.spec.ts e2e/cross-device-sync.spec.ts || PASS2_RC=$?
+npx playwright test e2e/auth.spec.ts || PASS2_RC=$?
+npx playwright test e2e/cross-device-sync.spec.ts || PASS2_RC=$?
 
 echo "=== pass 1 (board, local-only) rc=$PASS1_RC | pass 2 (live) rc=$PASS2_RC ==="
 if [ "$PASS1_RC" -ne 0 ] || [ "$PASS2_RC" -ne 0 ]; then exit 1; fi
