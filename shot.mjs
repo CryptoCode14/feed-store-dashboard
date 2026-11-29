@@ -278,7 +278,9 @@ const driveWeigh = ([customerNumber, lines]) => {
     seen.add(f);
     let h = f.memoizedState;
     let guard = 0;
-    while (h && guard++ < 40) {
+    // §116.14: same walker as e2e/seed.ts — the Store-value useMemo is
+    // at hook index 44 (54 hooks on the provider), past the old 40.
+    while (h && guard++ < 80) {
       const v = h.memoizedState;
       const val = Array.isArray(v) ? v[0] : v;
       if (val && typeof val === "object" && "addOrder" in val && "receiveWeighResult" in val) {
