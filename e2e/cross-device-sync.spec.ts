@@ -169,7 +169,7 @@ test("cross-device sync: front order -> TV, weigh -> TV + second front banner, p
   for (const ctx of contexts) {
     await ctx.addInitScript(
       ([key, value]: [string, string]) => localStorage.setItem(key, value),
-      [storageKey, auth.sessionJson]
+      [storageKey, auth.sessionJson] as [string, string]
     );
   }
 

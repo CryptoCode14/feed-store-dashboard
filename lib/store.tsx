@@ -8,6 +8,7 @@ import {
   localDay,
   saleRecordForOrder,
   Customer,
+  FeedItem,
   Order,
   SaleRecord,
   ScheduledOrder,
@@ -93,7 +94,7 @@ export interface Store {
    * and sales reference it, since sales freeze their own names and
    * prices. Returns null on success, the blocking reason otherwise. */
   removeFeed: (feedNumber: number) => string | null;
-  feeds: { feedNumber: number; feedName: string; pricePerLb: number }[];
+  feeds: FeedItem[];
   /** Customers built up from the front form (§112), newest-seen last.
    * Starts empty; never seeded. */
   customers: Customer[];
@@ -836,7 +837,26 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         });
       },
       cancelScheduled: (id) => setScheduled((prev) => prev.filter((x) => x.id !== id)),
-      updateSettings: (patch) => setSettings((prev) => ({ ...prev, ...patch })),
+      // §116 seed race: RoleRouter applies ?role= on every load via
+      // updateSettings({ role: q }) — even when the role is already q.
+      // The old unconditional spread minted a new settings object,
+      // which re-ran the persistence effect and re-wrote the
+      // pre-seed empty state over a seed the test had just written
+      // (the second empty persist, 250–870 ms after the first flush).
+      // A no-change patch now returns the same object, so the effect
+      // never fires for it: no pointless write, re-render, or
+      // cross-tab storage event on load, and no clobber window.
+      updateSettings: (patch) =>
+        setSettings((prev) => {
+          let changed = false;
+          for (const k of Object.keys(patch) as (keyof Settings)[]) {
+            if (prev[k] !== patch[k]) {
+              changed = true;
+              break;
+            }
+          }
+          return changed ? { ...prev, ...patch } : prev;
+        }),
       updateFeedPrice: (feedNumber, pricePerLb) => {
         // Set the ref synchronously, like setStatus does for
         // lastDoneRef: a receiveWeighResult in the same tick as the
