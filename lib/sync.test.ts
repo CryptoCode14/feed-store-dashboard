@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   SYNC_ID_MAP_KEY,
   SYNC_TOMBSTONE_KEY,
@@ -30,7 +30,10 @@ import {
   mergeSales,
   mergeNotifications,
   pullBoard,
+  startBoardSync,
   type PriceLookup,
+  type PulledState,
+  type SyncHost,
   type RemoteOrderRow,
   type RemoteOrderLineRow,
   type RemoteCaptureRow,
@@ -44,6 +47,16 @@ import {
 import { loadOutbox } from "./backend";
 import type { Order, FeedLine, Customer, SaleRecord } from "./data";
 import type { SupabaseClient } from "@supabase/supabase-js";
+
+// The sync engine reads its client through ./supabaseClient; the holder
+// below lets each watchdog test inject its own stub channel. vi.hoisted
+// (not a plain `let`) because the mock factory runs before the file body.
+const { stubClientHolder } = vi.hoisted(() => ({
+  stubClientHolder: { current: null as unknown },
+}));
+vi.mock("./supabaseClient", () => ({
+  getSupabaseClient: () => stubClientHolder.current as SupabaseClient,
+}));
 
 const STAMP = "2026-11-29T12:00:00.000Z";
 const OLDER = "2026-11-29T11:00:00.000Z";
@@ -706,5 +719,130 @@ describe("pullBoard (fake client, no network)", () => {
     expect(pulled).not.toBeNull();
     expect(pulled!.feeds).toHaveLength(1);
     expect(pulled!.feeds[0]).toMatchObject({ feedNumber: 7, feedName: "Cracked Corn", pricePerLb: 0.32 });
+  });
+});
+
+describe("startBoardSync subscribe watchdog (stub channel, fake timers)", () => {
+  // Regression test for the §116 cross-device flake (coordinator runs
+  // 2026-11-29): the TV showed the order but never the weighed amount,
+  // even though the capture row had landed in Supabase. The engine had
+  // NO path out of a channel that never reports a status: SUBSCRIBED
+  // triggers a pull, CLOSED / TIMED_OUT / CHANNEL_ERROR schedule a
+  // resubscribe, but a socket stuck connecting (or a join never acked)
+  // fires NEITHER callback, so the tab stays deaf past the spec's 15 s
+  // window. The watchdog (5 s, lib/sync.ts) tears such a channel down,
+  // resubscribes, and pulls.
+  function fakeRealtimeClient(autoStatus: string | null) {
+    const calls = { channel: 0, subscribe: 0, removeChannel: 0, pulls: 0 };
+    const callbacks: Array<(status: string) => void> = [];
+    const channelStub = {
+      on: () => channelStub,
+      subscribe: (cb: (status: string) => void) => {
+        calls.subscribe += 1;
+        callbacks.push(cb);
+        if (autoStatus) cb(autoStatus);
+        return channelStub;
+      },
+    };
+    const client = {
+      auth: {
+        getSession: async () => ({ data: { session: {} }, error: null }),
+      },
+      channel: () => {
+        calls.channel += 1;
+        return channelStub;
+      },
+      removeChannel: async () => {
+        calls.removeChannel += 1;
+        return {};
+      },
+      from: () => ({
+        select: async () => {
+          calls.pulls += 1;
+          return { data: [], error: null };
+        },
+      }),
+    } as unknown as SupabaseClient;
+    return { client, calls, callbacks };
+  }
+
+  function testHost() {
+    const applied: PulledState[] = [];
+    const host: SyncHost = {
+      getSnapshot: () => ({ orders: [], feeds: [], customers: [], sales: [], notifications: [] }),
+      priceLookup: lookup,
+      applyPulled: (pulled: PulledState) => {
+        applied.push(pulled);
+      },
+      isActive: () => true,
+    };
+    return { host, applied };
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    stubClientHolder.current = null;
+    vi.useRealTimers();
+  });
+
+  it("resubscribes and pulls when the channel never reports a status", async () => {
+    const { client, calls } = fakeRealtimeClient(null);
+    stubClientHolder.current = client;
+    const { host, applied } = testHost();
+
+    const engine = await startBoardSync(host);
+    expect(engine).not.toBeNull();
+    expect(applied).toHaveLength(1); // initial pull only
+    expect(calls.channel).toBe(1);
+
+    // Just short of the 5 s window: still limbo, still nothing.
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(calls.channel).toBe(1);
+    expect(applied).toHaveLength(1);
+
+    // Past the window the watchdog fires: teardown + resubscribe + pull.
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(calls.removeChannel).toBe(1);
+    expect(calls.channel).toBe(2);
+    expect(applied).toHaveLength(2);
+    engine!.stop();
+  });
+
+  it("does not resubscribe when the channel reports SUBSCRIBED", async () => {
+    const { client, calls } = fakeRealtimeClient("SUBSCRIBED");
+    stubClientHolder.current = client;
+    const { host, applied } = testHost();
+
+    const engine = await startBoardSync(host);
+    expect(engine).not.toBeNull();
+    // The SUBSCRIBED-triggered pull is fire-and-forget: flush it.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(applied).toHaveLength(2); // initial pull + SUBSCRIBED pull
+    expect(calls.channel).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(calls.channel).toBe(1);
+    expect(calls.removeChannel).toBe(0);
+    expect(applied).toHaveLength(2);
+    engine!.stop();
+  });
+
+  it("an error status still resubscribes on the existing 2 s path", async () => {
+    const { client, calls, callbacks } = fakeRealtimeClient(null);
+    stubClientHolder.current = client;
+    const { host, applied } = testHost();
+
+    const engine = await startBoardSync(host);
+    expect(engine).not.toBeNull();
+    expect(applied).toHaveLength(1);
+
+    callbacks[0]("CHANNEL_ERROR");
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(calls.channel).toBe(2);
+    expect(applied).toHaveLength(2);
+    engine!.stop();
   });
 });

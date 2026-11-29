@@ -1156,7 +1156,11 @@ export async function pullBoard(
  * localFeedWins so the STORE - not this engine - re-enqueues them.
  *
  * There is deliberately no interval polling anywhere: freshness comes from
- * realtime events, re-subscription and tab visibility.
+ * realtime events, re-subscription and tab visibility. The one exception
+ * is the subscribe watchdog below: a channel that reports NO status at
+ * all within 5 s of subscribing (socket stuck connecting, join never
+ * acked) would otherwise stay deaf forever, with no error to trigger a
+ * resubscribe — so the watchdog tears it down, resubscribes, and pulls.
  */
 export async function startBoardSync(host: SyncHost): Promise<SyncEngine | null> {
   const client = getSupabaseClient();
@@ -1174,6 +1178,14 @@ export async function startBoardSync(host: SyncHost): Promise<SyncEngine | null>
 
   const DEBOUNCE_MS = 400;
   const RESUBSCRIBE_MS = 2000;
+  // Subscribe watchdog: a channel that never reports a status (SUBSCRIBED
+  // or an error) within this window is stuck in limbo — the socket never
+  // connected or the join was never acked — and no event will ever arrive
+  // and no resubscribe will ever fire. 5 s is well past a healthy join
+  // through the VM proxy (SUBSCRIBED lands in ~1 s in the green runs)
+  // and well inside the spec's 15 s per-step window, so a stalled tab
+  // recovers with headroom to spare.
+  const SUBSCRIBE_WATCHDOG_MS = 5000;
   const CHANNEL_NAME = "board-sync-v1";
   const TABLES = [
     "orders",
@@ -1192,6 +1204,9 @@ export async function startBoardSync(host: SyncHost): Promise<SyncEngine | null>
   let pullQueued = false;
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   let resubscribeTimer: ReturnType<typeof setTimeout> | null = null;
+  let watchdogTimer: ReturnType<typeof setTimeout> | null = null;
+  let subscribeGeneration = 0;
+  let settledGeneration: number | null = null;
   let channel: BoardChannel | null = null;
 
   const doPull = async (): Promise<void> => {
@@ -1201,7 +1216,10 @@ export async function startBoardSync(host: SyncHost): Promise<SyncEngine | null>
     // (see pullBoard's doc comment): snapshotting here, before a
     // seconds-long round trip, would let the merge drop local records
     // added during the fetch.
+    const pullStartedAt = Date.now();
+    console.debug("board sync: pull start");
     const pulled = await pullBoard(client, () => host.getSnapshot(), host.priceLookup);
+    console.debug(`board sync: pull finish in ${Date.now() - pullStartedAt}ms (${pulled ? "applied" : "null"})`);
     if (!pulled) return;
 
     // The tab may have gone inactive, or the engine been stopped, while the
@@ -1247,41 +1265,89 @@ export async function startBoardSync(host: SyncHost): Promise<SyncEngine | null>
     }, DEBOUNCE_MS);
   };
 
+  const clearWatchdog = (): void => {
+    if (watchdogTimer !== null) {
+      clearTimeout(watchdogTimer);
+      watchdogTimer = null;
+    }
+  };
+
+  // Tear the current channel down, subscribe fresh, and pull: the pull
+  // recovers any rows that changed while this tab was deaf. Shared by
+  // the delayed resubscribe path and the watchdog, so both recover the
+  // same way.
+  const resubscribeNow = (): void => {
+    if (stopped || !host.isActive()) return;
+    clearWatchdog();
+
+    const stale = channel;
+    channel = null;
+    if (stale) {
+      try {
+        void Promise.resolve(client.removeChannel(stale)).catch(() => undefined);
+      } catch (err) {
+        console.warn("board sync: removeChannel failed", err);
+      }
+    }
+
+    subscribe();
+    void pullNow();
+  };
+
+  // If no status callback arrived within the window, the channel is in
+  // limbo: no event will ever arrive and no error will ever schedule a
+  // resubscribe. Tear it down and try again; the pull recovers anything
+  // missed while the tab was deaf.
+  const armWatchdog = (): void => {
+    if (settledGeneration === subscribeGeneration) return;
+    clearWatchdog();
+    const generation = subscribeGeneration;
+    watchdogTimer = setTimeout(() => {
+      watchdogTimer = null;
+      if (stopped || !host.isActive()) return;
+      if (settledGeneration === generation) return;
+      if (generation !== subscribeGeneration) return;
+      console.debug(
+        "board sync: subscribe watchdog fired — channel never reached SUBSCRIBED, resubscribing",
+      );
+      resubscribeNow();
+    }, SUBSCRIBE_WATCHDOG_MS);
+  };
+
   const scheduleResubscribe = (): void => {
     if (stopped || !host.isActive()) return;
     if (resubscribeTimer !== null) return;
     resubscribeTimer = setTimeout(() => {
       resubscribeTimer = null;
-      if (stopped || !host.isActive()) return;
-
-      const stale = channel;
-      channel = null;
-      if (stale) {
-        try {
-          void Promise.resolve(client.removeChannel(stale)).catch(() => undefined);
-        } catch (err) {
-          console.warn("board sync: removeChannel failed", err);
-        }
-      }
-
-      subscribe();
-      void pullNow();
+      resubscribeNow();
     }, RESUBSCRIBE_MS);
   };
 
   const subscribe = (): void => {
     if (stopped || !host.isActive()) return;
     try {
+      subscribeGeneration += 1;
+      const generation = subscribeGeneration;
       let next = client.channel(CHANNEL_NAME);
       for (const table of TABLES) {
         next = next.on(
           "postgres_changes",
           { event: "*", schema: "public", table },
-          () => schedulePull(),
+          () => {
+            console.debug(`board sync: realtime event on ${table}`);
+            schedulePull();
+          },
         );
       }
 
       channel = next.subscribe((status: string) => {
+        console.debug(`board sync: channel status ${status}`);
+        // Any status at all proves THIS channel is not in limbo: record
+        // the generation it settled and stand the watchdog down. The
+        // generation is captured, so a stale channel's late callback
+        // can never mark a newer channel settled.
+        settledGeneration = generation;
+        clearWatchdog();
         if (stopped || !host.isActive()) return;
         if (status === "SUBSCRIBED") {
           void pullNow();
@@ -1291,6 +1357,7 @@ export async function startBoardSync(host: SyncHost): Promise<SyncEngine | null>
           scheduleResubscribe();
         }
       });
+      armWatchdog();
     } catch (err) {
       console.warn("board sync: realtime subscribe failed", err);
       scheduleResubscribe();
@@ -1315,6 +1382,7 @@ export async function startBoardSync(host: SyncHost): Promise<SyncEngine | null>
       clearTimeout(resubscribeTimer);
       resubscribeTimer = null;
     }
+    clearWatchdog();
 
     if (typeof document !== "undefined") {
       document.removeEventListener("visibilitychange", onVisibilityChange);
