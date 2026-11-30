@@ -48,6 +48,7 @@ export interface SyncEntry {
   row: Record<string, unknown>;
   dedupeKey?: string;
   deleteKey?: { column: string; value: string | number };
+  onConflict?: "merge" | "ignore";
   enqueuedAt: number;
   attempts: number;
 }
@@ -55,7 +56,7 @@ export interface SyncEntry {
 export function createSyncEntry(
   table: string,
   row: Record<string, unknown>,
-  opts: { op?: SyncOp; dedupeKey?: string; deleteKey?: { column: string; value: string | number }; id?: string; enqueuedAt?: number } = {}
+  opts: { op?: SyncOp; dedupeKey?: string; deleteKey?: { column: string; value: string | number }; id?: string; enqueuedAt?: number; onConflict?: "merge" | "ignore" } = {}
 ): SyncEntry {
   return {
     id:
@@ -68,6 +69,7 @@ export function createSyncEntry(
     row,
     dedupeKey: opts.dedupeKey,
     deleteKey: opts.deleteKey,
+    ...(opts.onConflict ? { onConflict: opts.onConflict } : {}),
     enqueuedAt: opts.enqueuedAt ?? Date.now(),
     attempts: 0,
   };
@@ -76,7 +78,51 @@ export function createSyncEntry(
 /** Pure queue helpers (no storage, no network — the unit-tested part).
  *  queueAdd replaces an existing upsert for the same table +
  *  dedupeKey instead of appending a second one; a delete never
- *  coalesces with an upsert. */
+ *  coalesces with an upsert.
+ *
+ *  §117.1 delete-before-lines invariant: for one order, a
+ *  delete-lines entry must always precede that order's line upserts
+ *  in the queue. Without it, a re-enqueue landing mid-flush-pass
+ *  inverts the pair — the line's dedupe-replace lands in the OLD
+ *  line's slot while the new delete is APPENDED after it — and the
+ *  next pass sends the line first and the delete second, deleting
+ *  the line it just sent (transient zero, and a front closed
+ *  mid-churn strands the order lineless). Every queueAdd therefore
+ *  normalizes: any line upsert for an order that sits BEFORE that
+ *  order's pending delete is moved to just after the delete, in
+ *  relative order. Lines for other orders are never moved. */
+function isOrderLinesDelete(entry: SyncEntry): boolean {
+  return (
+    entry.table === "order_lines" &&
+    entry.op === "delete" &&
+    entry.deleteKey?.column === "order_id"
+  );
+}
+
+function isOrderLineUpsertFor(entry: SyncEntry, orderRemoteId: string | number): boolean {
+  return (
+    entry.table === "order_lines" &&
+    entry.op === "upsert" &&
+    (entry.row as Record<string, unknown>).order_id === orderRemoteId
+  );
+}
+
+function enforceDeleteBeforeLines(queue: SyncEntry[]): SyncEntry[] {
+  let next = [...queue];
+  for (const del of next.filter(isOrderLinesDelete)) {
+    const value = del.deleteKey?.value;
+    if (value === undefined) continue;
+    const delIdx = next.findIndex((e) => e.id === del.id);
+    if (delIdx < 0) continue;
+    const before = next.filter((e, i) => i < delIdx && isOrderLineUpsertFor(e, value));
+    if (before.length === 0) continue;
+    const rest = next.filter((e) => !before.some((b) => b.id === e.id));
+    const newDelIdx = rest.findIndex((e) => e.id === del.id);
+    next = [...rest.slice(0, newDelIdx + 1), ...before, ...rest.slice(newDelIdx + 1)];
+  }
+  return next;
+}
+
 export function queueAdd(queue: SyncEntry[], entry: SyncEntry): SyncEntry[] {
   if (entry.dedupeKey) {
     const idx = queue.findIndex(
@@ -85,14 +131,32 @@ export function queueAdd(queue: SyncEntry[], entry: SyncEntry): SyncEntry[] {
     if (idx >= 0) {
       const next = [...queue];
       next[idx] = { ...entry, id: queue[idx].id, enqueuedAt: queue[idx].enqueuedAt };
-      return next;
+      return enforceDeleteBeforeLines(next);
     }
   }
-  return [...queue, entry];
+  return enforceDeleteBeforeLines([...queue, entry]);
 }
 
 export function queueRemove(queue: SyncEntry[], id: string): SyncEntry[] {
   return queue.filter((e) => e.id !== id);
+}
+
+/**
+ * Remove every outbox entry the predicate matches and persist the
+ * rest. Returns the number removed. §117.1 test clear: the clear's
+ * direct deletes supersede the queued upserts for test data, so a
+ * stale test upsert left in the queue must not resurrect a row the
+ * clear just deleted — and a poisoned head that IS a test upsert
+ * must not keep blocking the queue after the clear. Delete entries
+ * are never purged by the clear's predicate (they are the fallback
+ * that re-deletes if a direct delete failed); upserts are.
+ */
+export function purgeOutboxEntries(predicate: (entry: SyncEntry) => boolean): number {
+  const queue = loadOutbox();
+  const kept = queue.filter((entry) => !predicate(entry));
+  const removed = queue.length - kept.length;
+  if (removed > 0) saveOutbox(kept);
+  return removed;
 }
 
 /** Pure request builder: the exact fetch a flush would make for one
@@ -126,7 +190,14 @@ export function buildSyncRequest(
   return {
     url: `${config.url}/rest/v1/${entry.table}`,
     method: "POST",
-    headers: { ...auth, "Content-Type": "application/json", Prefer: "resolution=merge-duplicates,return=minimal" },
+    headers: {
+      ...auth,
+      "Content-Type": "application/json",
+      Prefer:
+        entry.onConflict === "ignore"
+          ? "resolution=ignore-duplicates,return=minimal"
+          : "resolution=merge-duplicates,return=minimal",
+    },
     body: JSON.stringify(entry.row),
   };
 }
@@ -223,7 +294,7 @@ export function saveOutbox(queue: SyncEntry[]): void {
 export function enqueueSync(
   table: string,
   row: Record<string, unknown>,
-  opts: { op?: SyncOp; dedupeKey?: string; deleteKey?: { column: string; value: string | number } } = {}
+  opts: { op?: SyncOp; dedupeKey?: string; deleteKey?: { column: string; value: string | number }; onConflict?: "merge" | "ignore" } = {}
 ): SyncEntry | null {
   try {
     const entry = createSyncEntry(table, row, opts);
@@ -241,10 +312,10 @@ export type SyncFetch = (
 
 // ---- flush retry: a single failed POST must not strand the outbox ----
 //
-// flushSync stops at the first failure and leaves the rest queued, and
-// the store only flushes on mutation — so one failed POST (a proxy
-// blip, a dropped socket) used to strand a write until the next
-// mutation, which for a mark-done could be never inside a 20 s
+// flushSync stops at the first retryable failure and leaves the rest
+// queued, and the store only flushes on mutation — so one failed POST
+// (a proxy blip, a dropped socket) used to strand a write until the
+// next mutation, which for a mark-done could be never inside a 20 s
 // window. When a flush ends with entries still queued because a send
 // failed, schedule one retry flush with backoff; the timer re-arms
 // while the queue is non-empty and resets when it drains. The retry
@@ -253,6 +324,26 @@ export type SyncFetch = (
 // the queue waits for sign-in, which flushes. A head entry that has
 // failed 10 times stops re-arming the timer (a poisoned row must not
 // retry forever); a later mutation-triggered flush still tries it.
+//
+// §117: the flush loop itself now does four more things.
+//   1. Single-flight: concurrent flushSync calls are serialized on a
+//      module-level promise chain, and every queued caller re-loads a
+//      FRESH queue once it gets its turn — two flushes can no longer
+//      race the same outbox and double-send a row.
+//   2. Dead-letter: a permanent 4xx (RLS rejection, malformed row —
+//      anything but 408/429) is never going to succeed on retry, so
+//      the entry is moved to a separate capped dead-letter list
+//      instead of blocking the head of the queue forever.
+//   3. Merge-aware save: the outbox is not written back from the
+//      in-memory pass copy. After each pass the CURRENT stored queue
+//      is re-read and only the entries this pass actually sent or
+//      dropped are removed, and only while the stored row JSON still
+//      matches the row JSON that was sent. A queueAdd that replaced an
+//      entry mid-pass keeps its id but carries a newer row, and that
+//      newer row must survive.
+//   4. Multi-pass pickup: every pass re-loads the queue, so entries
+//      enqueued while a flush is running get sent by the same call
+//      rather than waiting for the next mutation.
 
 const FLUSH_RETRY_DELAYS_MS = [2000, 4000, 8000, 16000, 30000];
 const FLUSH_RETRY_MAX_ATTEMPTS = 10;
@@ -295,6 +386,84 @@ function scheduleFlushRetry(
   }, delay);
 }
 
+// ---- dead-letter: permanent rejections leave the live queue ----
+//
+// A 4xx that is not 408/429 will fail identically on every retry, so
+// keeping it at the head of the outbox blocks every write behind it.
+// It is moved here instead: kept for inspection / a future replay UI,
+// capped so storage cannot grow without bound (oldest dropped first).
+
+export const SYNC_DEAD_LETTER_KEY = "feedstore-v2-sync-dead-letter-v1";
+
+const SYNC_DEAD_LETTER_MAX = 100;
+
+export interface DeadLetterEntry {
+  entry: SyncEntry;
+  status: number;
+  deadAtMs: number;
+}
+
+export function loadDeadLetter(): DeadLetterEntry[] {
+  try {
+    if (typeof localStorage === "undefined") return [];
+    const raw = localStorage.getItem(SYNC_DEAD_LETTER_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is DeadLetterEntry => {
+      if (!item || typeof item !== "object") return false;
+      const candidate = item as { entry?: unknown; status?: unknown; deadAtMs?: unknown };
+      if (typeof candidate.status !== "number") return false;
+      if (typeof candidate.deadAtMs !== "number") return false;
+      const entry = candidate.entry;
+      if (!entry || typeof entry !== "object") return false;
+      return typeof (entry as { id?: unknown }).id === "string";
+    });
+  } catch {
+    return [];
+  }
+}
+
+export function saveDeadLetter(list: DeadLetterEntry[]): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    localStorage.setItem(SYNC_DEAD_LETTER_KEY, JSON.stringify(list));
+  } catch {
+    /* storage unavailable: the dead-letter list is advisory only */
+  }
+}
+
+function appendDeadLetter(item: DeadLetterEntry): void {
+  const list = loadDeadLetter();
+  list.push(item);
+  while (list.length > SYNC_DEAD_LETTER_MAX) list.shift();
+  saveDeadLetter(list);
+}
+
+/** True for 4xx responses that retrying cannot fix. 408 (timeout) and
+ *  429 (rate limit) are 4xx but explicitly retryable. */
+export function isPermanentFailure(status: number): boolean {
+  return status >= 400 && status < 500 && status !== 408 && status !== 429;
+}
+
+// ---- single-flight serialization ----
+//
+// Every flushSync call chains onto the previous one. The stored chain
+// promise is normalized so a rejection anywhere can never break it,
+// and the caller gets the real result (or a safe fallback) of its own
+// turn only.
+
+let flushChain: Promise<void> = Promise.resolve();
+
+function runSerialized<T>(task: () => Promise<T>): Promise<T> {
+  const run = flushChain.then(task, task);
+  flushChain = run.then(
+    () => undefined,
+    () => undefined
+  );
+  return run;
+}
+
 /** Best-effort flush, oldest first. Sends entries in order until one
  *  fails (or the fetch itself throws), then stops and leaves the rest
  *  queued. Never throws. When no backend is configured it is a no-op
@@ -305,57 +474,155 @@ function scheduleFlushRetry(
  *  anon-key write would fail RLS anyway. `getAccessToken` is an
  *  injectable seam for tests; production passes nothing and the
  *  default resolves the live session (dynamic import, so this module
- *  never statically imports the client). */
+ *  never statically imports the client).
+ *
+ *  Concurrent callers are serialized (§117): a call made while another
+ *  flush is in flight waits for it, then loads a fresh queue and runs,
+ *  so two flushes never send the same row twice. */
 export async function flushSync(
   fetchImpl: SyncFetch = fetch as unknown as SyncFetch,
   getAccessToken: () => Promise<string | null> = async () =>
     (await import("./supabaseClient")).getSyncAccessToken()
-): Promise<{ flushed: number; remaining: number }> {
+): Promise<{ flushed: number; remaining: number; deadLettered?: number }> {
+  return runSerialized(() => flushSyncInner(fetchImpl, getAccessToken));
+}
+
+async function flushSyncInner(
+  fetchImpl: SyncFetch,
+  getAccessToken: () => Promise<string | null>
+): Promise<{ flushed: number; remaining: number; deadLettered?: number }> {
+  try {
+    return await flushSyncPasses(fetchImpl, getAccessToken);
+  } catch {
+    /* never throw: the queue stays for the next attempt */
+    return { flushed: 0, remaining: loadOutbox().length };
+  }
+}
+
+async function flushSyncPasses(
+  fetchImpl: SyncFetch,
+  getAccessToken: () => Promise<string | null>
+): Promise<{ flushed: number; remaining: number; deadLettered?: number }> {
   const config = getBackendConfig();
-  let queue = loadOutbox();
-  if (!config) return { flushed: 0, remaining: queue.length };
+  if (!config) return { flushed: 0, remaining: loadOutbox().length };
+
   let accessToken: string | null;
   try {
     accessToken = await getAccessToken();
   } catch {
-    return { flushed: 0, remaining: queue.length };
+    return { flushed: 0, remaining: loadOutbox().length };
   }
-  if (!accessToken) return { flushed: 0, remaining: queue.length };
+  if (!accessToken) return { flushed: 0, remaining: loadOutbox().length };
+
   let flushed = 0;
+  let deadLettered = 0;
   let failed = false;
-  try {
-    while (queue.length > 0) {
-      const entry = queue[0];
+
+  // Multi-pass: each pass re-loads the queue so entries enqueued mid-
+  // flush are picked up by this same call.
+  while (true) {
+    const passQueue = loadOutbox();
+    if (passQueue.length === 0) break;
+
+    // What this pass actually resolved (sent 2xx, or dropped because
+    // there was nothing to send), with the row JSON as it was at send
+    // time — the merge step matches on it.
+    const settled: { id: string; rowJson: string }[] = [];
+    let passFailed = false;
+    let failedId: string | null = null;
+    let failedRowJson: string | null = null;
+    let failedAttempts = 0;
+
+    for (const entry of passQueue) {
+      const rowJson = JSON.stringify(entry.row);
       const req = buildSyncRequest(config, entry, accessToken);
       if (!req) {
-        queue = queue.slice(1);
+        // A delete of a row that never got a server key: nothing to send.
+        settled.push({ id: entry.id, rowJson });
         continue;
       }
+
       let res: { ok: boolean; status: number };
       try {
-        res = await fetchImpl(req.url, { method: req.method, headers: req.headers, body: req.body });
+        res = await fetchImpl(req.url, {
+          method: req.method,
+          headers: req.headers,
+          body: req.body,
+        });
       } catch {
         failed = true;
-        queue[0] = { ...queue[0], attempts: queue[0].attempts + 1 };
+        passFailed = true;
+        failedId = entry.id;
+        failedRowJson = rowJson;
+        failedAttempts = entry.attempts + 1;
         break;
       }
+
       if (!res.ok) {
+        if (isPermanentFailure(res.status)) {
+          appendDeadLetter({ entry, status: res.status, deadAtMs: Date.now() });
+          console.warn("sync dead-letter", entry.table, entry.op, entry.dedupeKey, res.status);
+          deadLettered++;
+          settled.push({ id: entry.id, rowJson });
+          continue;
+        }
         failed = true;
-        queue[0] = { ...queue[0], attempts: queue[0].attempts + 1 };
+        passFailed = true;
+        failedId = entry.id;
+        failedRowJson = rowJson;
+        failedAttempts = entry.attempts + 1;
         break;
       }
-      queue = queue.slice(1);
+
+      settled.push({ id: entry.id, rowJson });
       flushed++;
     }
-  } catch {
-    /* never throw: the queue stays for the next attempt */
-    failed = true;
+
+    persistPass(settled, failedId, failedRowJson, failedAttempts);
+    if (passFailed) break;
   }
-  saveOutbox(queue);
-  if (queue.length === 0) {
+
+  const remainingQueue = loadOutbox();
+  if (remainingQueue.length === 0) {
     flushRetryDelayIndex = 0;
-  } else if (failed && queue[0].attempts < FLUSH_RETRY_MAX_ATTEMPTS) {
+  } else if (failed && remainingQueue[0].attempts < FLUSH_RETRY_MAX_ATTEMPTS) {
     scheduleFlushRetry(fetchImpl, getAccessToken);
   }
-  return { flushed, remaining: queue.length };
+
+  return {
+    flushed,
+    remaining: remainingQueue.length,
+    ...(deadLettered > 0 ? { deadLettered } : {}),
+  };
+}
+
+/** Merge-aware write-back (§117). Re-reads the stored queue instead of
+ *  saving the pass copy, removes only entries this pass resolved while
+ *  the stored row JSON still matches the row JSON that was sent, and
+ *  bumps attempts on the retryable-failed head under the same guard —
+ *  so a row replaced mid-pass (same id, newer row) survives. */
+function persistPass(
+  settled: { id: string; rowJson: string }[],
+  failedId: string | null,
+  failedRowJson: string | null,
+  failedAttempts: number
+): void {
+  const stored = loadOutbox();
+  const merged: SyncEntry[] = [];
+  for (const storedEntry of stored) {
+    const rowJson = JSON.stringify(storedEntry.row);
+    const resolved = settled.some((s) => s.id === storedEntry.id && s.rowJson === rowJson);
+    if (resolved) continue;
+    if (
+      failedId !== null &&
+      storedEntry.id === failedId &&
+      failedRowJson !== null &&
+      rowJson === failedRowJson
+    ) {
+      merged.push({ ...storedEntry, attempts: failedAttempts });
+      continue;
+    }
+    merged.push(storedEntry);
+  }
+  saveOutbox(merged);
 }

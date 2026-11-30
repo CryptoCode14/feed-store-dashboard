@@ -18,10 +18,13 @@
 
 import type { FeedItem, Order } from "./data";
 
-/** The three test customers. Real customers never have these numbers
- *  in practice, but clear never relies on that: it removes by the
- *  "test-" id prefix, not by customer number (see clear rules in
- *  lib/store.tsx). */
+/** The three test customers. The LOCAL clear removes by the "test-"
+ *  id prefix, not by customer number — but the REMOTE clear keys off
+ *  these numbers (see deleteTestRowsRemote): a test order stranded by
+ *  another device has a remote uuid this device never saw, so the
+ *  customer number is the only way to find it. A real order sharing
+ *  one of these numbers is protected by the keep-set (its remote
+ *  order id), not by the number. */
 export const TEST_CUSTOMER_NUMBERS = [901, 902, 903] as const;
 
 export const TEST_CUSTOMER_NAMES: Record<number, string> = {
@@ -40,16 +43,35 @@ export function isTestOrderId(id: string): boolean {
   return id.startsWith("test-");
 }
 
+/** True for a test order, locally created or adopted. A test order
+ *  created on another device arrives with a bare-uuid id (the remote
+ *  row id), so the test- prefix is gone; the surviving signal is the
+ *  test customer number plus its exact test name. A real order that
+ *  happens to share a test customer number keeps its real customer
+ *  name and is never matched. §117.1: the clear must catch adopted
+ *  test orders, or the adopted row shields itself (local keep +
+ *  remote keep-set) and the clear can never empty the database. */
+export function isTestOrder(order: {
+  id: string;
+  customerNumber: number;
+  customerName: string;
+}): boolean {
+  if (isTestOrderId(order.id)) return true;
+  return (
+    TEST_CUSTOMER_NUMBERS.includes(order.customerNumber as 901 | 902 | 903) &&
+    TEST_CUSTOMER_NAMES[order.customerNumber] === order.customerName
+  );
+}
+
 /** The weigh notification load creates for the already-weighed test
  *  order (customer 903), so the front weigh-in banner path is exercised. */
 export const TEST_NOTIFICATION_ID = "test-notif-903";
 
 /** True for a notification id created by test mode. Clear removes
- *  only these: a weigh notification that arrived live for a test
- *  customer during practice (a random uuid from receiveWeighResult)
- *  is real weigh data, not test data, and survives a clear — the
- *  order it weighed is gone, but the Weigh-ins tab keeps the record,
- *  the same as for a real order whose ticket was removed. */
+ *  these AND any weigh notification for a test customer (901-903):
+ *  Westin asked 2026-11-29 for EVERYTHING test out of the database,
+ *  reversing the old rule under which a live weigh that arrived
+ *  during practice survived a clear. */
 export function isTestNotificationId(id: string): boolean {
   return id.startsWith("test-notif-");
 }

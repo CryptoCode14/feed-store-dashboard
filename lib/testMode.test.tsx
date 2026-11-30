@@ -17,6 +17,8 @@ import {
   testOrderId,
 } from "./testMode";
 import { displayLines, orderCost, perFeedAmounts, type Order, type SaleRecord } from "./data";
+import { loadOutbox } from "./backend";
+import { SYNC_ID_MAP_KEY } from "./sync";
 import { TEST_FEEDS, fixtureState } from "../tests/fixtures";
 import TvBoard from "../components/TvBoard";
 import FrontApp from "../components/FrontApp";
@@ -313,13 +315,15 @@ describe("store clearTestOrders", () => {
     act(() => {
       getStore().loadTestOrders();
     });
-    // A real order for customer 901, sent from the filled test form:
-    // same customer number, but a real (non-test) id.
+    // A real order for customer 901: same customer number, but a
+    // real id AND a real customer name. (The name is the signal now:
+    // an order named "TEST - Patel" for 901 IS a test order, adopted
+    // or not — see the adopted-order test below.)
     act(() =>
       getStore().addOrder({
         id: "ord-real-901",
         customerNumber: 901,
-        customerName: "TEST - Patel",
+        customerName: "R. Real",
         lines: [{ feedNumber: 7, feedName: "Cracked Corn", qtyLb: 50, pricePerLb: 0.32 }],
         status: "incoming",
         delivery: false,
@@ -359,6 +363,191 @@ describe("store clearTestOrders", () => {
     });
     expect(getStore().orders).toHaveLength(3);
     expect(getStore().feeds).toHaveLength(3);
+  });
+
+  it("removes untracked test feeds 7/8/9 (Westin's non-empty-list load tracked nothing)", () => {
+    // Westin's shape: the feed list already had entries when he
+    // loaded, so testFeedsToAdd returned [] and nothing was tracked
+    // — yet feeds 7/8/9 still went remote. Seed the board that way
+    // (test orders + feeds 7-9, tracked list empty) and the clear
+    // must still take the feeds out, locally and from the outbox.
+    renderStore(
+      fixtureState({
+        orders: buildTestOrders(NOW, TEST_FEED_VALUES),
+        scheduled: [],
+        feeds: [...TEST_FEED_VALUES],
+        customers: [901, 902, 903].map((n) => ({
+          customerNumber: n,
+          name: `TEST - ${n}`,
+          phone: "",
+          address: "",
+          lastSeenAtMs: NOW,
+          orderCount: 1,
+          totalSpent: 0,
+        })),
+        sales: [],
+        notifications: [buildTestNotification(NOW)],
+      })
+    );
+    act(() => {
+      expect(getStore().clearTestOrders()).toBe("Test orders cleared.");
+    });
+    const s = getStore();
+    expect(s.orders).toHaveLength(0);
+    expect(s.feeds).toHaveLength(0);
+    expect(s.customers).toHaveLength(0);
+    expect(s.notifications).toHaveLength(0);
+    expect(loadOutbox().filter((e) => e.op === "upsert" && e.table === "feeds")).toHaveLength(0);
+  });
+
+  it("removes weigh notifications for test customers, including a live one (2026-11-29 reversal)", () => {
+    renderStore(
+      fixtureState({
+        orders: buildTestOrders(NOW, TEST_FEED_VALUES),
+        scheduled: [],
+        feeds: [...TEST_FEED_VALUES],
+        customers: [901, 902, 903].map((n) => ({
+          customerNumber: n,
+          name: `TEST - ${n}`,
+          phone: "",
+          address: "",
+          lastSeenAtMs: NOW,
+          orderCount: 1,
+          totalSpent: 0,
+        })),
+        sales: [],
+        notifications: [
+          // receivedAt must be today: the store prunes older
+          // notifications on hydration, so the fixed NOW would
+          // vanish before the clear even runs.
+          buildTestNotification(Date.now()),
+          {
+            id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1",
+            customerNumber: 903,
+            lines: [{ feedNumber: 9, fullWeightLb: 210, netLb: 110 }],
+            receivedAt: Date.now(),
+          },
+          {
+            id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2",
+            customerNumber: 42,
+            lines: [{ feedNumber: 10, fullWeightLb: 200, netLb: 100 }],
+            receivedAt: Date.now(),
+          },
+        ],
+      })
+    );
+    act(() => {
+      expect(getStore().clearTestOrders()).toBe("Test orders cleared.");
+    });
+    // The test-notif AND the live uuid weigh for 903 are gone; the
+    // real customer's weigh stays.
+    expect(getStore().notifications.map((n) => n.customerNumber)).toEqual([42]);
+  });
+
+  it("removes an adopted test order (bare-uuid id) but keeps a real order sharing customer 901", () => {
+    // Live run 5 (2026-11-30): a test order adopted from another
+    // device has a bare-uuid id, so the test- prefix missed it — and
+    // the missed order then protected customer 901 and shielded its
+    // remote row from the direct deletes via the keep-set, so the
+    // clear could never empty the database.
+    const ADOPTED_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
+    const adopted = { ...buildTestOrders(NOW, TEST_FEED_VALUES)[0], id: ADOPTED_ID };
+    const real901: Order = {
+      id: "ord-real-901",
+      customerNumber: 901,
+      customerName: "R. Real",
+      lines: [{ feedNumber: 7, feedName: "Cracked Corn", qtyLb: 50, pricePerLb: 0.32 }],
+      status: "incoming",
+      delivery: false,
+      scheduled: false,
+      ageMin: 0,
+      acknowledged: true,
+      createdAtMs: NOW,
+      updatedAtMs: NOW,
+    };
+    renderStore(
+      fixtureState({
+        orders: [adopted, real901],
+        scheduled: [],
+        feeds: [...TEST_FEED_VALUES],
+        customers: [
+          { customerNumber: 901, name: "TEST - Patel", phone: "", address: "", lastSeenAtMs: NOW, orderCount: 2, totalSpent: 0 },
+          { customerNumber: 902, name: "TEST - Garcia", phone: "", address: "", lastSeenAtMs: NOW, orderCount: 1, totalSpent: 0 },
+          { customerNumber: 903, name: "TEST - Thompson", phone: "", address: "", lastSeenAtMs: NOW, orderCount: 1, totalSpent: 0 },
+        ],
+        sales: [],
+        notifications: [],
+      })
+    );
+    // The adopted order's identity id-map entry (what a pull saves
+    // after adopting it): without it remoteIdFor has nothing to
+    // delete. renderStore clears storage, so seed the map after it.
+    localStorage.setItem(SYNC_ID_MAP_KEY, JSON.stringify({ [ADOPTED_ID]: ADOPTED_ID }));
+    act(() => {
+      expect(getStore().clearTestOrders()).toBe("Test orders cleared.");
+    });
+    const s = getStore();
+    // The adopted test order is gone; the real 901 order stands.
+    expect(s.orders.map((o) => o.id)).toEqual(["ord-real-901"]);
+    // Customer 901 stays (the real order protects it); 902/903 go.
+    expect(s.customers.map((c) => c.customerNumber)).toEqual([901]);
+    // The adopted order's remote delete was enqueued, so the
+    // fallback path removes its row even if a direct delete fails.
+    const deletes = loadOutbox().filter((e) => e.op === "delete" && e.table === "orders");
+    expect(deletes.some((e) => e.deleteKey?.value === ADOPTED_ID)).toBe(true);
+  });
+
+  it("enqueues capture + weigh-in deletes as fallback (direct deletes are fire-and-forget)", () => {
+    // Live runs 7-11: captures and weigh-ins had no outbox fallback,
+    // so when the fire-and-forget direct deletes were cut short (a
+    // reload right after the clear) they survived the clear. The
+    // outbox deletes below survive the reload and flush after it.
+    renderStore(EMPTY_STATE());
+    act(() => {
+      getStore().loadTestOrders();
+    });
+    act(() => {
+      expect(getStore().clearTestOrders()).toBe("Test orders cleared.");
+    });
+    const deletes = loadOutbox().filter((e) => e.op === "delete");
+    for (const table of ["captures", "weigh_ins"] as const) {
+      const byCustomer = deletes
+        .filter((e) => e.table === table)
+        .map((e) => e.deleteKey?.value)
+        .sort();
+      expect(byCustomer).toEqual([901, 902, 903]);
+    }
+  });
+
+  it("a done real order still protects its feed (any-status in-use guard)", () => {
+    const doneReal: Order = {
+      ...REAL_ORDER,
+      id: "ord-42-done",
+      lines: [{ feedNumber: 7, feedName: "Cracked Corn", qtyLb: 50, pricePerLb: 0.32 }],
+      status: "done",
+    };
+    renderStore(
+      fixtureState({
+        orders: [doneReal],
+        scheduled: [],
+        feeds: [{ feedNumber: 7, feedName: "Cracked Corn", pricePerLb: 0.32 }],
+        customers: [
+          { customerNumber: 42, name: "R. Real", phone: "", address: "", lastSeenAtMs: NOW, orderCount: 1, totalSpent: 0 },
+        ],
+        sales: [],
+        notifications: [],
+      })
+    );
+    act(() => {
+      expect(getStore().loadTestOrders()).toBe("3 test orders loaded.");
+      expect(getStore().clearTestOrders()).toBe("Test orders cleared.");
+    });
+    const s = getStore();
+    expect(s.orders.map((o) => o.id)).toEqual(["ord-42-done"]);
+    // Feed 7 stays: the done order's lines still reference it, so a
+    // remote feed delete would fail the FK. Feeds 8/9 were never in
+    // the list, so there is nothing else to remove.
+    expect(s.feeds.map((f) => f.feedNumber)).toEqual([7]);
   });
 });
 
