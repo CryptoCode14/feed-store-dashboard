@@ -11,7 +11,10 @@
 # one shared project, so:
 #   Pass 1 — board specs, backend-less build (no .env.local): the gate
 #     is off, the board is local-only exactly as the specs were
-#     written, nothing can reach the live project.
+#     written, nothing can reach the live project. The grep excludes
+#     the live specs (§116 auth/cross-device AND the §117 empty-feeds
+#     spec, which needs .env.local + STORE_TEST_PASSWORD and throws
+#     in a backend-less run); the §117 spec runs separately, live.
 #   Pass 2 — the 4 live tests (auth.spec.ts + cross-device-sync.spec.ts),
 #     normal build, store-user session via STORE_TEST_PASSWORD. The two
 #     files run as SEPARATE invocations, not in parallel: both fronts
@@ -39,7 +42,7 @@ echo "=== pass 1: board specs, backend-less build ==="
 mv .env.local .env.local.keep
 rm -rf .next out
 kill_server
-npx playwright test --grep-invert "§116" || PASS1_RC=$?
+npx playwright test --grep-invert "§116|§117" || PASS1_RC=$?
 
 echo "=== pass 2: live specs, normal build ==="
 restore_env
