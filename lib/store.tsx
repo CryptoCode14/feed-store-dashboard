@@ -8,6 +8,7 @@ import {
   localDay,
   saleRecordForOrder,
   Customer,
+  FeedItem,
   Order,
   SaleRecord,
   ScheduledOrder,
@@ -20,6 +21,27 @@ import {
   flushSync,
   saleSyncRows,
 } from "./backend";
+import {
+  enqueueCaptureSync,
+  enqueueFeedDeleteSync,
+  enqueueOrderDelete,
+  enqueueOrderSync,
+  enqueueWeighInSync,
+  iso,
+  recordTombstone,
+  remoteIdFor,
+  startBoardSync,
+  type PulledState,
+  type SyncHost,
+  type WeighNotification,
+} from "./sync";
+import { getSupabaseClient } from "./supabaseClient";
+import {
+  signInWithPassword,
+  signOutStore,
+  type AuthStatus,
+  type SignInResult,
+} from "./auth";
 import {
   TEST_CUSTOMER_NUMBERS,
   buildTestNotification,
@@ -34,18 +56,6 @@ interface WeighCapture {
   feedNumber: number;
   fullWeightLb: number;
   netLb: number;
-}
-
-interface WeighNotification {
-  id: string;
-  customerNumber: number;
-  lines: WeighCapture[];
-  /** Epoch ms the weigh result arrived; set in receiveWeighResult. */
-  receivedAt: number;
-  /** Banner dismissed (Got it): the banner hides, but the record stays
-   * unread until the Weigh-ins tab opens, and the captured lines stay on
-   * the order. Dismiss must never delete the record or clear the badge. */
-  dismissed?: boolean;
 }
 
 export interface Store {
@@ -91,7 +101,7 @@ export interface Store {
    * and sales reference it, since sales freeze their own names and
    * prices. Returns null on success, the blocking reason otherwise. */
   removeFeed: (feedNumber: number) => string | null;
-  feeds: { feedNumber: number; feedName: string; pricePerLb: number }[];
+  feeds: FeedItem[];
   /** Customers built up from the front form (§112), newest-seen last.
    * Starts empty; never seeded. */
   customers: Customer[];
@@ -125,6 +135,20 @@ export interface Store {
    *  the order validates, so a refused send never burns a number. */
   peekNextCustomerNumber: () => number;
   assignCustomerNumber: () => number;
+  /** Shared store login (§116.14): "unknown" until the first session
+   * check resolves. The sign-in screen shows only when a backend is
+   * configured AND this is "signed-out"; with no backend the app is
+   * local-only exactly as before and this stays "signed-out". */
+  authStatus: AuthStatus;
+  /** Email of the signed-in store account, null when signed out. */
+  authEmail: string | null;
+  /** Sign in through the shared store account. On success the sync
+   * engine starts (initial pull + subscribe) via the authStatus
+   * effect below; on failure the message is clerk-facing copy. */
+  signIn: (email: string, password: string) => Promise<SignInResult>;
+  /** Sign out of the live board. Local board data is untouched and
+   * the board keeps working locally; sync stops. */
+  signOut: () => Promise<void>;
   /** Test mode (§114): remove ONLY test data — orders (and scheduled)
    *  with a "test-" id, their sales by orderId, their weigh
    *  notifications by "test-notif-" id, the test customers 901-903
@@ -227,6 +251,13 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   // tab's own hydration read: that read already takes the latest LS
   // value, so an early event would only race it.
   const hydratedRef = useRef(false);
+  // Live-board sync (§116): the running engine, if one started (only
+  // when a backend is configured AND a session exists — otherwise the
+  // board stays local-only and this stays null). Mounted flag for the
+  // engine host's isActive: the engine must not apply a pull after
+  // this provider unmounts.
+  const syncEngineRef = useRef<{ stop: () => void } | null>(null);
+  const syncMountedRef = useRef(true);
   // Latest orders, for handlers captured before a re-render: looking the
   // target up in the memo closure's `orders` can read a stale status and
   // record the wrong prior status for undo.
@@ -247,6 +278,68 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const notificationsRef = useRef<WeighNotification[]>(notifications);
   const scheduledRef = useRef<ScheduledOrder[]>(scheduled);
   const [hydrated, setHydrated] = useState(false);
+
+  // Shared store login (§116.14): one session per browser profile,
+  // persisted by the Supabase client in localStorage. Resolves once
+  // on mount, then follows onAuthStateChange so a sign-in on this
+  // tab (or a sign-out from Settings) re-renders the gate and the
+  // sync engine below. No client (no backend configured) means
+  // local-only: "signed-out" with no sign-in screen, exactly as
+  // before §116.14.
+  const [authStatus, setAuthStatus] = useState<AuthStatus>("unknown");
+  const [authEmail, setAuthEmail] = useState<string | null>(null);
+  useEffect(() => {
+    const client = getSupabaseClient();
+    if (!client) {
+      setAuthStatus("signed-out");
+      return;
+    }
+    let cancelled = false;
+    client.auth
+      .getSession()
+      .then(({ data }) => {
+        if (cancelled) return;
+        if (data.session) {
+          setAuthEmail(data.session.user.email ?? null);
+          setAuthStatus("signed-in");
+        } else {
+          setAuthStatus("signed-out");
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setAuthStatus("signed-out");
+      });
+    const { data: listener } = client.auth.onAuthStateChange((_event, session) => {
+      if (session) {
+        setAuthEmail(session.user.email ?? null);
+        setAuthStatus("signed-in");
+      } else {
+        setAuthEmail(null);
+        setAuthStatus("signed-out");
+      }
+    });
+    return () => {
+      cancelled = true;
+      listener.subscription.unsubscribe();
+    };
+  }, []);
+
+  const signIn = useCallback(async (email: string, password: string): Promise<SignInResult> => {
+    const result = await signInWithPassword(email, password);
+    if (result.ok) {
+      // onAuthStateChange fires too; setting directly is the same
+      // value, so a slow listener cannot leave the gate up.
+      setAuthEmail(result.email);
+      setAuthStatus("signed-in");
+    }
+    return result;
+  }, []);
+
+  const signOut = useCallback(async (): Promise<void> => {
+    await signOutStore();
+    setAuthEmail(null);
+    setAuthStatus("signed-out");
+  }, []);
 
   useEffect(() => {
     try {
@@ -450,6 +543,91 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("storage", onStorage);
   }, []);
 
+  // Live-board sync (§116): cross-DEVICE sync via Supabase Realtime +
+  // pull, on top of the cross-tab storage sync above. Starts once,
+  // after hydration, and only when a backend is configured AND the
+  // Supabase client holds a session (startBoardSync returns null
+  // otherwise — the board then behaves exactly as today: local-only,
+  // outbox waits, zero UI change). The effect also depends on
+  // authStatus (§116.14): a sign-in after load starts the engine
+  // (initial pull + subscribe), and a sign-out stops it via the
+  // cleanup below — the board then keeps working locally. The host reads state from the refs,
+  // never a stale closure, and applies pulls by replacing state
+  // through the same setters local mutations use — so a weigh-in
+  // arriving from another device pings the front (banner/chime)
+  // exactly like a local one: the arrival detectors watch the same
+  // notifications state. Local records that won last-writer-wins are
+  // re-enqueued so the remote copy heals; the engine itself never
+  // writes. No interval poll: freshness comes from Realtime events,
+  // re-subscribe, and tab visibility.
+  useEffect(() => {
+    if (!hydrated) return;
+    syncMountedRef.current = true;
+    let cancelled = false;
+    let stopEngine: (() => void) | undefined;
+    const host: SyncHost = {
+      getSnapshot: () => ({
+        orders: ordersRef.current,
+        feeds: feedsRef.current,
+        customers: customersRef.current,
+        sales: salesRef.current,
+        notifications: notificationsRef.current,
+      }),
+      priceLookup: (feedNumber) => {
+        const feed = feedsRef.current.find((f) => f.feedNumber === feedNumber);
+        return feed ? { feedName: feed.feedName, pricePerLb: feed.pricePerLb } : undefined;
+      },
+      applyPulled: (pulled: PulledState) => {
+        ordersRef.current = pulled.orders;
+        setOrders(pulled.orders);
+        feedsRef.current = pulled.feeds;
+        setFeeds(pulled.feeds);
+        customersRef.current = pulled.customers;
+        setCustomers(pulled.customers);
+        salesRef.current = pulled.sales;
+        setSales(pulled.sales);
+        const notes = pruneNotifications(pulled.notifications);
+        notificationsRef.current = notes;
+        setNotifications(notes);
+        // Heal the remote copy: local rows that won the merge get
+        // re-enqueued with a fresh stamp, so the next flush carries
+        // the newer local values up. A fresh stamp (not the stored
+        // one) is what makes the remote row adopt them.
+        const stamp = iso(Date.now());
+        for (const order of pulled.localOrderWins) enqueueOrderSync(order, stamp);
+        for (const feed of pulled.localFeedWins) {
+          enqueueSync("feeds", feedSyncRow({ ...feed, updatedAtMs: Date.now() }), {
+            dedupeKey: `feed-${feed.feedNumber}`,
+          });
+        }
+        if (pulled.localOrderWins.length > 0 || pulled.localFeedWins.length > 0) void flushSync();
+      },
+      isActive: () => hydratedRef.current && syncMountedRef.current,
+    };
+    void startBoardSync(host).then((engine) => {
+      if (cancelled) {
+        engine?.stop();
+        return;
+      }
+      if (engine) {
+        syncEngineRef.current = engine;
+        stopEngine = () => engine.stop();
+      }
+    });
+    return () => {
+      cancelled = true;
+      stopEngine?.();
+      syncEngineRef.current = null;
+    };
+  }, [hydrated, authStatus]);
+
+  useEffect(() => {
+    syncMountedRef.current = true;
+    return () => {
+      syncMountedRef.current = false;
+    };
+  }, []);
+
   // ---- Customers + sales (§112) ----
   // These run outside the memoised value (stable useCallbacks over
   // the refs, same pattern as feedsRef): the done/undo/add handlers
@@ -549,7 +727,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const list = [...salesRef.current, sale];
       salesRef.current = list;
       setSales(list);
-      const { sale: saleRow, lines } = saleSyncRows(sale);
+      // sales.order_id is a uuid FK to orders(id) (§116): the sale
+      // carries the order's REMOTE uuid. When the order was never
+      // synced, mint the map entry and enqueue the order upsert FIRST
+      // — the outbox flushes oldest-first, so the order row lands
+      // before the sale that references it. A sale queued with the
+      // local "ord-..." id would fail the uuid FK and stall the
+      // whole outbox behind it.
+      const remoteOrderId =
+        remoteIdFor(order.id) ?? enqueueOrderSync(order, iso(rungUpAtMs)) ?? undefined;
+      const { sale: saleRow, lines } = saleSyncRows(sale, remoteOrderId);
       enqueueSync("sales", saleRow, { dedupeKey: `sale-${sale.orderId}` });
       for (const line of lines) {
         enqueueSync("sale_lines", line, {
@@ -580,6 +767,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     const list = salesRef.current.filter((s) => s.orderId !== orderId);
     salesRef.current = list;
     setSales(list);
+    // Tombstone (§116): a pull that lands before this delete flushes
+    // must not re-adopt the sale it just removed.
+    recordTombstone("sales", existing.id);
     enqueueSync("sales", { id: existing.id }, { op: "delete", deleteKey: { column: "id", value: existing.id } });
     void flushSync();
   }, []);
@@ -590,6 +780,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       scheduled,
       settings,
       hydrated,
+      authStatus,
+      authEmail,
+      signIn,
+      signOut,
       feeds,
       customers,
       sales,
@@ -609,9 +803,25 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         setOrders((prev) =>
           prev.map((o) => {
             if (o.id !== id) return o;
-            return { ...o, status, doneMinAgo: status === "done" ? 0 : o.doneMinAgo, ...(status === "done" ? { doneAtMs: now } : {}) };
+            return { ...o, status, updatedAtMs: now, doneMinAgo: status === "done" ? 0 : o.doneMinAgo, ...(status === "done" ? { doneAtMs: now } : {}) };
           })
         );
+        // Sync (§116): every status change upserts the order row (and
+        // its lines) with the same stamp the local record carries, so
+        // the pull's last-writer-wins compares equal for this device's
+        // own echo. The sale for a done is recorded below, after this
+        // upsert is queued, so the order row lands first.
+        if (target) {
+          const next: Order = {
+            ...target,
+            status,
+            updatedAtMs: now,
+            doneMinAgo: status === "done" ? 0 : target.doneMinAgo,
+            ...(status === "done" ? { doneAtMs: now } : {}),
+          };
+          enqueueOrderSync(next, iso(now));
+          void flushSync();
+        }
         // A non-done status change invalidates a pending undo: bringing
         // an order back, then undoing the old done, would resurrect a
         // stale status. It also drops the order's sale: a sale records
@@ -637,14 +847,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           setLastDoneStatus(priorStatus);
           // The sale is recorded exactly once per order: recordSale is
           // idempotent by orderId, so a double done still rings up once.
-          recordSale({ ...target, status: "done", doneAtMs: now }, now);
+          recordSale({ ...target, status: "done", doneAtMs: now, updatedAtMs: now }, now);
         }
       },
       acknowledge: (id) =>
         setOrders((prev) => prev.map((o) => (o.id === id ? { ...o, acknowledged: true } : o))),
       addOrder: (o) => {
-        const order: Order = { ...o, createdAtMs: o.createdAtMs ?? Date.now() };
+        const now = Date.now();
+        const order: Order = { ...o, createdAtMs: o.createdAtMs ?? now, updatedAtMs: now };
         setOrders((prev) => [order, ...prev]);
+        enqueueOrderSync(order, iso(now));
+        void flushSync();
         upsertCustomer({
           customerNumber: order.customerNumber,
           name: order.customerName,
@@ -661,9 +874,19 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         if (!done) return;
         const id = done.id;
         const prior = lastDoneStatusRef.current;
+        const now = Date.now();
         setOrders((prev) =>
-          prev.map((o) => (o.id === id ? { ...o, status: prior ?? "ready", doneMinAgo: undefined } : o))
+          prev.map((o) => (o.id === id ? { ...o, status: prior ?? "ready", updatedAtMs: now, doneMinAgo: undefined } : o))
         );
+        // The undo is a status change, so it syncs like one (§116).
+        // Build the row from the CURRENT order, not the done snapshot:
+        // a weigh that landed after the mark-done must not be
+        // overwritten by the stale snapshot's lines.
+        const current = ordersRef.current.find((o) => o.id === id);
+        if (current) {
+          enqueueOrderSync({ ...current, status: prior ?? "ready", updatedAtMs: now, doneMinAgo: undefined }, iso(now));
+          void flushSync();
+        }
         // The undo also undoes the ring-up: the sale for this order goes,
         // so the Sales section never shows an order that is back on the
         // board. Re-marking it done records a fresh sale.
@@ -684,6 +907,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           customerPhone: s.customerPhone,
           customerAddress: s.customerAddress,
           createdAtMs: Date.now(),
+          updatedAtMs: Date.now(),
           lines: s.lines,
           status: "incoming",
           delivery: true,
@@ -692,6 +916,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           acknowledged: true,
         };
         setOrders((prev) => [order, ...prev]);
+        enqueueOrderSync(order, iso(order.createdAtMs!));
+        void flushSync();
         upsertCustomer({
           customerNumber: order.customerNumber,
           name: order.customerName,
@@ -701,14 +927,34 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         });
       },
       cancelScheduled: (id) => setScheduled((prev) => prev.filter((x) => x.id !== id)),
-      updateSettings: (patch) => setSettings((prev) => ({ ...prev, ...patch })),
+      // §116 seed race: RoleRouter applies ?role= on every load via
+      // updateSettings({ role: q }) — even when the role is already q.
+      // The old unconditional spread minted a new settings object,
+      // which re-ran the persistence effect and re-wrote the
+      // pre-seed empty state over a seed the test had just written
+      // (the second empty persist, 250–870 ms after the first flush).
+      // A no-change patch now returns the same object, so the effect
+      // never fires for it: no pointless write, re-render, or
+      // cross-tab storage event on load, and no clobber window.
+      updateSettings: (patch) =>
+        setSettings((prev) => {
+          let changed = false;
+          for (const k of Object.keys(patch) as (keyof Settings)[]) {
+            if (prev[k] !== patch[k]) {
+              changed = true;
+              break;
+            }
+          }
+          return changed ? { ...prev, ...patch } : prev;
+        }),
       updateFeedPrice: (feedNumber, pricePerLb) => {
         // Set the ref synchronously, like setStatus does for
         // lastDoneRef: a receiveWeighResult in the same tick as the
         // edit (before a re-render flushes the effect below) must
         // still see the new price.
+        const now = Date.now();
         const next = feedsRef.current.map((f) =>
-          f.feedNumber === feedNumber ? { ...f, pricePerLb } : f
+          f.feedNumber === feedNumber ? { ...f, pricePerLb, updatedAtMs: now } : f
         );
         feedsRef.current = next;
         setFeeds(next);
@@ -723,10 +969,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         // is ignored, so a double-tap can never duplicate a feed.
         // Same synchronous-ref rule as updateFeedPrice above.
         if (feedsRef.current.some((f) => f.feedNumber === feed.feedNumber)) return;
-        const next = [...feedsRef.current, feed];
+        const next = [...feedsRef.current, { ...feed, updatedAtMs: Date.now() }];
         feedsRef.current = next;
         setFeeds(next);
-        enqueueSync("feeds", feedSyncRow(feed), { dedupeKey: `feed-${feed.feedNumber}` });
+        enqueueSync("feeds", feedSyncRow(next[next.length - 1]), { dedupeKey: `feed-${feed.feedNumber}` });
         void flushSync();
       },
       renameFeed: (feedNumber, newName) => {
@@ -734,7 +980,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         if (!name) return;
         if (!feedsRef.current.some((f) => f.feedNumber === feedNumber)) return;
         const next = feedsRef.current.map((f) =>
-          f.feedNumber === feedNumber ? { ...f, feedName: name } : f
+          f.feedNumber === feedNumber ? { ...f, feedName: name, updatedAtMs: Date.now() } : f
         );
         feedsRef.current = next;
         setFeeds(next);
@@ -760,11 +1006,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         const next = feedsRef.current.filter((f) => f.feedNumber !== feedNumber);
         feedsRef.current = next;
         setFeeds(next);
-        enqueueSync(
-          "feeds",
-          { feed_number: feedNumber },
-          { op: "delete", deleteKey: { column: "feed_number", value: feedNumber } }
-        );
+        // Tombstone + remote delete (§116): the pull must not re-adopt
+        // a feed this device just removed.
+        enqueueFeedDeleteSync(feedNumber);
         void flushSync();
         return null;
       },
@@ -808,6 +1052,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
        * against stale orders and update the wrong one (caught by the
        * ord-16b test). */
       receiveWeighResult: (customerNumber, lines) => {
+        // One stamp for the whole weigh (§116): the order upsert, its
+        // capture rows, and the weigh-in event all carry it, so the
+        // pull's last-writer-wins compares equal for this device's
+        // own echo.
+        const now = Date.now();
+        const notificationId = crypto.randomUUID();
         const candidates = ordersRef.current.filter(
           (o) => o.customerNumber === customerNumber && o.status !== "done"
         );
@@ -887,17 +1137,81 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
                 tareLb: lines.length > 0 ? lines[0].fullWeightLb - lines[0].netLb : o.tareLb,
                 fullWeightLb: lines.length > 0 ? lines[lines.length - 1].fullWeightLb : o.fullWeightLb,
                 netLb: lines.reduce((s, l) => s + l.netLb, 0),
+                updatedAtMs: lines.length > 0 ? now : o.updatedAtMs,
               };
             })
           );
         }
-        const receivedAt = Date.now();
+        // Sync (§116): the weigh lands remotely as three things — the
+        // order upsert (weighing + captured lines, via the lines
+        // delete-then-reinsert), one capture row per feed (the Pi's
+        // weigh record), and one weigh-in event (the notification the
+        // other devices banner). A capture with no matching order
+        // still syncs its captures + weigh-in with order_id null:
+        // the weigh is never lost, it just attaches to no ticket.
+        if (lines.length > 0) {
+          const stamp = iso(now);
+          if (target && capturedLines) {
+            const updatedTarget: Order = {
+              ...target,
+              status: target.status === "incoming" ? "weighing" : target.status,
+              capturedLines,
+              tareLb: lines[0].fullWeightLb - lines[0].netLb,
+              fullWeightLb: lines[lines.length - 1].fullWeightLb,
+              netLb: lines.reduce((s, l) => s + l.netLb, 0),
+              updatedAtMs: now,
+            };
+            enqueueOrderSync(updatedTarget, stamp);
+          }
+          for (const c of lines) {
+            enqueueCaptureSync({
+              id: crypto.randomUUID(),
+              customerNumber,
+              feedNumber: c.feedNumber,
+              tareLb: c.fullWeightLb - c.netLb,
+              fullWeightLb: c.fullWeightLb,
+              netLb: c.netLb,
+              orderLocalId: target ? target.id : null,
+              createdAtMs: now,
+              updatedAtIso: stamp,
+            });
+          }
+          const pricedLines = (capturedLines ?? lines.map((c) => ({
+            feedNumber: c.feedNumber,
+            feedName:
+              feedsRef.current.find((f) => f.feedNumber === c.feedNumber)?.feedName ??
+              feedName(c.feedNumber),
+            qtyLb: c.netLb,
+            pricePerLb:
+              feedsRef.current.find((f) => f.feedNumber === c.feedNumber)?.pricePerLb ??
+              feedPrice(c.feedNumber),
+          }))).map((l) => ({
+            feedNumber: l.feedNumber,
+            feedName: l.feedName,
+            fullWeightLb: lines.find((c) => c.feedNumber === l.feedNumber)?.fullWeightLb ?? 0,
+            netLb: l.qtyLb,
+            pricePerLb: l.pricePerLb,
+          }));
+          enqueueWeighInSync({
+            id: notificationId,
+            customerNumber,
+            orderLocalId: target ? target.id : null,
+            receivedAtMs: now,
+            tareLb: lines[0].fullWeightLb - lines[0].netLb,
+            lines: pricedLines,
+          });
+          void flushSync();
+        }
+        const receivedAt = now;
         // Prune (today only, last 20) before appending so the list never
         // grows unbounded and a stale banner can never resurface.
+        // The notification id is the weigh-in row's id (§116): the
+        // same uuid syncs as weigh_ins.id, so the other devices adopt
+        // this exact notification instead of minting a second one.
         setNotifications((prev) =>
           pruneNotifications([
             ...prev,
-            { id: crypto.randomUUID(), customerNumber, lines, receivedAt },
+            { id: notificationId, customerNumber, lines, receivedAt },
           ])
         );
       },
@@ -937,10 +1251,43 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           void flushSync();
         }
         if (newOrders.length > 0) {
-          const next = [...ordersRef.current, ...newOrders];
+          // Stamp the orders themselves, not just the sync copy: a
+          // pull after the load compares the local stamp, and an
+          // unstamped test order would lose to its own remote row and
+          // come back with the remote uuid as its local id.
+          const stamped = newOrders.map((o) => ({ ...o, updatedAtMs: now }));
+          const next = [...ordersRef.current, ...stamped];
           ordersRef.current = next;
           setOrders(next);
-          for (const order of newOrders) {
+          for (const order of stamped) {
+            // Test orders sync like real ones (§116): a signed-in
+            // device loads them, the other devices see the TEST
+            // tickets too, and clear removes them remotely as well.
+            enqueueOrderSync(order, iso(now));
+            // The already-weighed order (903) brings its capture:
+            // one line, so the order's total full weight is that
+            // line's full weight. A multi-line test capture could not
+            // be reconstructed per line, so only the single-line case
+            // syncs its capture rows.
+            if (
+              order.capturedLines &&
+              order.capturedLines.length === 1 &&
+              order.tareLb != null &&
+              order.fullWeightLb != null
+            ) {
+              const line = order.capturedLines[0];
+              enqueueCaptureSync({
+                id: crypto.randomUUID(),
+                customerNumber: order.customerNumber,
+                feedNumber: line.feedNumber,
+                tareLb: order.tareLb,
+                fullWeightLb: order.fullWeightLb,
+                netLb: line.qtyLb,
+                orderLocalId: order.id,
+                createdAtMs: now,
+                updatedAtIso: iso(now),
+              });
+            }
             upsertCustomer({
               customerNumber: order.customerNumber,
               name: order.customerName,
@@ -949,6 +1296,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               orderDelta: 1,
             });
           }
+          void flushSync();
           // The already-weighed order (903) brings its weigh
           // notification, so the front banner path is exercised. Only
           // when 903 itself is new: a second load adds no order and
@@ -981,18 +1329,35 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         if (!hasTestOrders && !hasTestScheduled && !hasTestSales && !hasTestNotifications && !hasTestFeeds) {
           return "No test orders to clear.";
         }
+        // Sync (§116): test orders go remotely too — order deletes
+        // (tombstone + map drop inside enqueueOrderDelete), so a pull
+        // cannot resurrect them on this device or re-adopt them on
+        // another. Captures and weigh-ins for test customers are NOT
+        // deleted remotely: a live weigh that arrived during practice
+        // survives a clear locally too, so its remote rows stay as
+        // the weigh record (their order_id goes null when the order
+        // row is deleted).
+        const removedTestOrders = ordersRef.current.filter((o) => isTestOrderId(o.id));
         const remainingOrders = ordersRef.current.filter((o) => !isTestOrderId(o.id));
         ordersRef.current = remainingOrders;
         setOrders(remainingOrders);
+        for (const order of removedTestOrders) {
+          enqueueOrderDelete(order.id);
+        }
         if (hasTestScheduled) {
           const remainingScheduled = scheduledRef.current.filter((s) => !isTestOrderId(s.id));
           scheduledRef.current = remainingScheduled;
           setScheduled(remainingScheduled);
         }
         if (hasTestSales) {
+          const removedTestSales = salesRef.current.filter((s) => isTestOrderId(s.orderId));
           const remainingSales = salesRef.current.filter((s) => !isTestOrderId(s.orderId));
           salesRef.current = remainingSales;
           setSales(remainingSales);
+          for (const sale of removedTestSales) {
+            recordTombstone("sales", sale.id);
+            enqueueSync("sales", { id: sale.id }, { op: "delete", deleteKey: { column: "id", value: sale.id } });
+          }
         }
         // Test customers go only when no remaining order — real or
         // test — belongs to them. A customer record with no orders
@@ -1003,6 +1368,21 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             !TEST_CUSTOMER_NUMBERS.includes(c.customerNumber as 901 | 902 | 903) ||
             remainingOrders.some((o) => o.customerNumber === c.customerNumber)
         );
+        // Sync (§116): removed test customers go remotely too, so a
+        // pull cannot re-adopt them after the clear.
+        const removedTestCustomers = customersRef.current.filter(
+          (c) =>
+            TEST_CUSTOMER_NUMBERS.includes(c.customerNumber as 901 | 902 | 903) &&
+            !remainingOrders.some((o) => o.customerNumber === c.customerNumber)
+        );
+        for (const customer of removedTestCustomers) {
+          recordTombstone("customers", String(customer.customerNumber));
+          enqueueSync(
+            "customers",
+            {},
+            { op: "delete", deleteKey: { column: "customer_number", value: customer.customerNumber } }
+          );
+        }
         customersRef.current = remainingCustomers;
         setCustomers(remainingCustomers);
         if (hasTestNotifications) {
@@ -1044,10 +1424,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           setLastDone(null);
           setLastDoneStatus(null);
         }
+        // One flush for all the deletes above (orders, sales,
+        // customers, feeds) — the feeds block flushes too when it
+        // runs, which is harmless.
+        void flushSync();
         return "Test orders cleared.";
       },
     }),
-    [orders, scheduled, settings, hydrated, feeds, customers, sales, lastDone, lastDoneStatus, notifications, lastWeighInsReadAt, roleNotice, setRoleNotice, upsertCustomer, recordSale, removeSaleForOrder, peekNextCustomerNumber, assignCustomerNumber]
+    [orders, scheduled, settings, hydrated, authStatus, authEmail, signIn, signOut, feeds, customers, sales, lastDone, lastDoneStatus, notifications, lastWeighInsReadAt, roleNotice, setRoleNotice, upsertCustomer, recordSale, removeSaleForOrder, peekNextCustomerNumber, assignCustomerNumber]
   );
 
   useEffect(() => {

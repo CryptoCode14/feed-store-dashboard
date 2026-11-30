@@ -651,7 +651,10 @@ describe("live app starts empty (§111)", () => {
     expect(getStore().feeds).toHaveLength(5);
     act(() => store.addFeed({ feedNumber: 12, feedName: "Test Feed", pricePerLb: 0.35 }));
     expect(getStore().feeds).toHaveLength(6);
-    expect(getStore().feeds[5]).toEqual({ feedNumber: 12, feedName: "Test Feed", pricePerLb: 0.35 });
+    // §116: the store stamps updatedAtMs on the feed (the sync merge
+    // stamp), so this asserts the fields, not the whole object.
+    expect(getStore().feeds[5]).toMatchObject({ feedNumber: 12, feedName: "Test Feed", pricePerLb: 0.35 });
+    expect(typeof getStore().feeds[5].updatedAtMs).toBe("number");
     act(() => store.addFeed({ feedNumber: 12, feedName: "Other", pricePerLb: 0.4 }));
     expect(getStore().feeds).toHaveLength(6);
     expect(getStore().feeds[5].feedName).toBe("Test Feed");

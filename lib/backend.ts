@@ -98,15 +98,23 @@ export function queueRemove(queue: SyncEntry[], id: string): SyncEntry[] {
 /** Pure request builder: the exact fetch a flush would make for one
  *  entry, or null when the entry cannot be sent (a delete with no
  *  key). Upserts POST with merge-duplicates so a re-sent row updates
- *  instead of conflicting. */
+ *  instead of conflicting. `accessToken` is the session token when
+ *  one exists (the authenticated role — anon can only read feeds, so
+ *  anon-key writes fail RLS); it defaults to the anon key, which is
+ *  what the unit tests assert and what an unauthenticated read-only
+ *  caller would send. */
 export interface SyncRequest {
   url: string;
   method: string;
   headers: Record<string, string>;
   body?: string;
 }
-export function buildSyncRequest(config: BackendConfig, entry: SyncEntry): SyncRequest | null {
-  const auth = { apikey: config.anonKey, Authorization: `Bearer ${config.anonKey}` };
+export function buildSyncRequest(
+  config: BackendConfig,
+  entry: SyncEntry,
+  accessToken: string = config.anonKey
+): SyncRequest | null {
+  const auth = { apikey: config.anonKey, Authorization: `Bearer ${accessToken}` };
   if (entry.op === "delete") {
     if (!entry.deleteKey) return null;
     return {
@@ -127,7 +135,14 @@ export function buildSyncRequest(config: BackendConfig, entry: SyncEntry): SyncR
  *  carries the store-minted uuid id, so its lines can reference it
  *  without waiting on an insert response. */
 export function feedSyncRow(feed: FeedItem): Record<string, unknown> {
-  return { feed_number: feed.feedNumber, feed_name: feed.feedName, price_per_lb: feed.pricePerLb };
+  return {
+    feed_number: feed.feedNumber,
+    feed_name: feed.feedName,
+    price_per_lb: feed.pricePerLb,
+    // Last-writer-wins stamp (§116): present only when the store
+    // stamped the mutation; without it the DB default (now()) applies.
+    ...(feed.updatedAtMs != null ? { updated_at: new Date(feed.updatedAtMs).toISOString() } : {}),
+  };
 }
 
 export function customerSyncRow(customer: Customer): Record<string, unknown> {
@@ -136,17 +151,27 @@ export function customerSyncRow(customer: Customer): Record<string, unknown> {
     name: customer.name,
     phone: customer.phone,
     address: customer.address,
+    // The merge compares last_seen_at, so the row must carry the
+    // store's stamp instead of letting the DB default it to now():
+    // a re-sent older record must not look newer than it is.
+    last_seen_at: new Date(customer.lastSeenAtMs).toISOString(),
   };
 }
 
-export function saleSyncRows(sale: SaleRecord): {
+export function saleSyncRows(
+  sale: SaleRecord,
+  remoteOrderId?: string
+): {
   sale: Record<string, unknown>;
   lines: Record<string, unknown>[];
 } {
   return {
     sale: {
       id: sale.id,
-      order_id: sale.orderId,
+      // sales.order_id is a uuid FK to orders(id): the caller passes
+      // the order's REMOTE uuid when it has one; the local id is only
+      // the fallback for the un-synced (test-only) path.
+      order_id: remoteOrderId ?? sale.orderId,
       customer_number: sale.customerNumber,
       customer_name: sale.customerName,
       customer_phone: sale.phone,
@@ -214,21 +239,94 @@ export type SyncFetch = (
   init?: { method?: string; headers?: Record<string, string>; body?: string }
 ) => Promise<{ ok: boolean; status: number }>;
 
+// ---- flush retry: a single failed POST must not strand the outbox ----
+//
+// flushSync stops at the first failure and leaves the rest queued, and
+// the store only flushes on mutation — so one failed POST (a proxy
+// blip, a dropped socket) used to strand a write until the next
+// mutation, which for a mark-done could be never inside a 20 s
+// window. When a flush ends with entries still queued because a send
+// failed, schedule one retry flush with backoff; the timer re-arms
+// while the queue is non-empty and resets when it drains. The retry
+// reuses the fetch + token the failing call used, so tests can stub
+// both. No retry is scheduled when there is no backend or no session:
+// the queue waits for sign-in, which flushes. A head entry that has
+// failed 10 times stops re-arming the timer (a poisoned row must not
+// retry forever); a later mutation-triggered flush still tries it.
+
+const FLUSH_RETRY_DELAYS_MS = [2000, 4000, 8000, 16000, 30000];
+const FLUSH_RETRY_MAX_ATTEMPTS = 10;
+
+let flushRetryTimer: ReturnType<typeof setTimeout> | null = null;
+let flushRetryDelayIndex = 0;
+let flushRetryFetch: SyncFetch | null = null;
+let flushRetryGetToken: (() => Promise<string | null>) | null = null;
+
+/** Cancel any pending retry flush and forget the stored impls.
+ *  Tests call this in afterEach; production never needs it (a retry
+ *  without a session is a no-op). */
+export function cancelFlushRetry(): void {
+  if (flushRetryTimer !== null) {
+    clearTimeout(flushRetryTimer);
+    flushRetryTimer = null;
+  }
+  flushRetryFetch = null;
+  flushRetryGetToken = null;
+  flushRetryDelayIndex = 0;
+}
+
+function scheduleFlushRetry(
+  fetchImpl: SyncFetch,
+  getAccessToken: () => Promise<string | null>
+): void {
+  if (flushRetryTimer !== null) return;
+  flushRetryFetch = fetchImpl;
+  flushRetryGetToken = getAccessToken;
+  const delay =
+    FLUSH_RETRY_DELAYS_MS[Math.min(flushRetryDelayIndex, FLUSH_RETRY_DELAYS_MS.length - 1)];
+  flushRetryDelayIndex = Math.min(flushRetryDelayIndex + 1, FLUSH_RETRY_DELAYS_MS.length - 1);
+  flushRetryTimer = setTimeout(() => {
+    flushRetryTimer = null;
+    const impl = flushRetryFetch;
+    const token = flushRetryGetToken;
+    flushRetryFetch = null;
+    flushRetryGetToken = null;
+    if (impl && token) void flushSync(impl, token);
+  }, delay);
+}
+
 /** Best-effort flush, oldest first. Sends entries in order until one
  *  fails (or the fetch itself throws), then stops and leaves the rest
  *  queued. Never throws. When no backend is configured it is a no-op
- *  that reports the queue untouched. */
+ *  that reports the queue untouched. Writes run as the AUTHENTICATED
+ *  role (§116): the access token comes from the Supabase session (see
+ *  lib/supabaseClient.ts); with no session the flush is a no-op and
+ *  the queue waits for sign-in — anon can only read feeds, so an
+ *  anon-key write would fail RLS anyway. `getAccessToken` is an
+ *  injectable seam for tests; production passes nothing and the
+ *  default resolves the live session (dynamic import, so this module
+ *  never statically imports the client). */
 export async function flushSync(
-  fetchImpl: SyncFetch = fetch as unknown as SyncFetch
+  fetchImpl: SyncFetch = fetch as unknown as SyncFetch,
+  getAccessToken: () => Promise<string | null> = async () =>
+    (await import("./supabaseClient")).getSyncAccessToken()
 ): Promise<{ flushed: number; remaining: number }> {
   const config = getBackendConfig();
   let queue = loadOutbox();
   if (!config) return { flushed: 0, remaining: queue.length };
+  let accessToken: string | null;
+  try {
+    accessToken = await getAccessToken();
+  } catch {
+    return { flushed: 0, remaining: queue.length };
+  }
+  if (!accessToken) return { flushed: 0, remaining: queue.length };
   let flushed = 0;
+  let failed = false;
   try {
     while (queue.length > 0) {
       const entry = queue[0];
-      const req = buildSyncRequest(config, entry);
+      const req = buildSyncRequest(config, entry, accessToken);
       if (!req) {
         queue = queue.slice(1);
         continue;
@@ -237,15 +335,27 @@ export async function flushSync(
       try {
         res = await fetchImpl(req.url, { method: req.method, headers: req.headers, body: req.body });
       } catch {
+        failed = true;
+        queue[0] = { ...queue[0], attempts: queue[0].attempts + 1 };
         break;
       }
-      if (!res.ok) break;
+      if (!res.ok) {
+        failed = true;
+        queue[0] = { ...queue[0], attempts: queue[0].attempts + 1 };
+        break;
+      }
       queue = queue.slice(1);
       flushed++;
     }
   } catch {
     /* never throw: the queue stays for the next attempt */
+    failed = true;
   }
   saveOutbox(queue);
+  if (queue.length === 0) {
+    flushRetryDelayIndex = 0;
+  } else if (failed && queue[0].attempts < FLUSH_RETRY_MAX_ATTEMPTS) {
+    scheduleFlushRetry(fetchImpl, getAccessToken);
+  }
   return { flushed, remaining: queue.length };
 }

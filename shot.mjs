@@ -2,6 +2,21 @@
 //   npm run build && npm start & node shot.mjs
 // Serves out/ over plain HTTP like the Pi (npm start IS python3 http.server on 4173).
 //
+// Two modes (§116.14), via SHOT_MODE:
+//   signin (default build, backend configured): only the three
+//     sign-in screens — an unsigned browser gets the gate, so these
+//     are the honest shots on the normal build.
+//   board: the standard signed-in set (empty board, weigh, weigh-ins,
+//     settings, testmode). REQUIRES a backend-less build: move
+//     .env.local aside, rebuild, shoot, restore it, rebuild again.
+//     Why: on the normal build an unsigned browser gets the sign-in
+//     screen instead of the board, and injecting a real session would
+//     sync the fixture seeds (Customer 16, feeds 7-11, test orders)
+//     up to the LIVE project. The backend-less build renders the same
+//     board components with the gate off — the board shots prove the
+//     board visuals; the Playwright auth spec proves the signed-in
+//     board loads against the real backend.
+//
 // Screenshot rule (Westin, 2026-11-24 22:38 MST): NEVER reuse a base
 // filename. Every run stamps every shot with the run time, so nobody can
 // ever be shown a cached old image and mistake it for the new one.
@@ -153,6 +168,8 @@ const seedSales = async (page) => {
   );
 };
 
+const mode = process.env.SHOT_MODE || "board";
+
 const shots = [
   { name: "front", url: "/?role=front", w: 1180, h: 820 },
   { name: "front-weigh", url: "/?role=front", w: 1180, h: 820, seed: true },
@@ -160,7 +177,26 @@ const shots = [
   { name: "phone", url: "/?role=phone", w: 390, h: 844 },
 ];
 
+// §116.14 sign-in screens: same three sizes, no session, normal build.
+const signinShots = [
+  { name: "tv-signin", url: "/?role=tv", w: 1920, h: 1080 },
+  { name: "front-signin", url: "/?role=front", w: 1180, h: 820 },
+  { name: "phone-signin", url: "/?role=phone", w: 390, h: 844 },
+];
+
 const browser = await chromium.launch();
+if (mode === "signin") {
+  for (const s of signinShots) {
+    const page = await browser.newPage({ viewport: { width: s.w, height: s.h } });
+    await page.goto(`http://localhost:4173${s.url}`, { waitUntil: "networkidle" });
+    await page.waitForTimeout(800);
+    await page.screenshot({ path: shot(s.name) });
+    await page.close();
+  }
+  await browser.close();
+  console.log(`done, stamp ${stamp} (signin mode)`);
+  process.exit(0);
+}
 for (const s of shots) {
   const page = await browser.newPage({ viewport: { width: s.w, height: s.h } });
   if (s.seed) await seedWeigh(page);
@@ -242,7 +278,9 @@ const driveWeigh = ([customerNumber, lines]) => {
     seen.add(f);
     let h = f.memoizedState;
     let guard = 0;
-    while (h && guard++ < 40) {
+    // §116.14: same walker as e2e/seed.ts — the Store-value useMemo is
+    // at hook index 44 (54 hooks on the provider), past the old 40.
+    while (h && guard++ < 80) {
       const v = h.memoizedState;
       const val = Array.isArray(v) ? v[0] : v;
       if (val && typeof val === "object" && "addOrder" in val && "receiveWeighResult" in val) {

@@ -4,9 +4,11 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { Save } from "lucide-react";
 import { useStore } from "../lib/store";
+import { isBackendConfigured } from "../lib/backend";
 import TvBoard from "../components/TvBoard";
 import FrontApp from "../components/FrontApp";
 import PhoneRemote from "../components/PhoneRemote";
+import SignInScreen from "../components/SignInScreen";
 
 type Role = "tv" | "front" | "phone";
 
@@ -26,7 +28,7 @@ function LoadingBoard() {
 
 function RoleRouter() {
   const params = useSearchParams();
-  const { settings, updateSettings, roleNotice, setRoleNotice } = useStore();
+  const { settings, updateSettings, roleNotice, setRoleNotice, authStatus, signIn } = useStore();
   const [role, setRole] = useState<Role | null>(null);
   // Pass 27 (§42): the role-switch notice clears itself after 2s.
   // The timer lives here, at app level — a setTimeout inside the
@@ -68,6 +70,17 @@ function RoleRouter() {
 
   if (role === null) {
     return <LoadingBoard />;
+  }
+  // Shared store login (§116.14): when a backend is configured and
+  // there is no session, the sign-in screen replaces the board on
+  // every view (TV, front, phone) — the board must never be
+  // world-writable. While the first session check is still running,
+  // the loading board holds so a signed-in device never flashes the
+  // sign-in screen. With NO backend configured there is never a
+  // sign-in screen: local-only exactly as before.
+  if (isBackendConfigured() && authStatus !== "signed-in") {
+    if (authStatus === "unknown") return <LoadingBoard />;
+    return <SignInScreen onSignIn={signIn} />;
   }
   // Pass 27 (§42): the role-switch notice is a toast over whichever
   // screen the device just became. It used to live in SettingsPanel,

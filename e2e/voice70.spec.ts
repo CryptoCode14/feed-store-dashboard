@@ -36,8 +36,11 @@ function driveWeigh([customerNumber, lines]: [number, { feedNumber: number; full
     if (!f || seen.has(f)) continue;
     seen.add(f);
     let h = f.memoizedState as { memoizedState: unknown; next: unknown } | null;
+    // §116.14: local copy of the seed.ts walker (see e2e/seed.ts) — the
+    // Store-value useMemo is at hook index 44 (54 hooks on the
+    // provider), past the old guard of 40. Same 80 as the seed copy.
     let guard = 0;
-    while (h && guard++ < 40) {
+    while (h && guard++ < 80) {
       const v = h.memoizedState;
       const val = Array.isArray(v) ? v[0] : v;
       if (val && typeof val === "object" && "addOrder" in val && "receiveWeighResult" in val) {

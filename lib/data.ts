@@ -40,6 +40,11 @@ export interface Order {
    *  saved before §112; the sale record falls back to "now" then. */
   createdAtMs?: number;
   doneAtMs?: number;
+  /** Epoch ms of the last local mutation that syncs (§116): addOrder,
+   *  every status change, weigh attach, undo. The pull compares this
+   *  against the remote row's updated_at for last-writer-wins; a
+   *  missing stamp counts as 0, i.e. the remote row wins. */
+  updatedAtMs?: number;
   lines: FeedLine[];
   status: OrderStatus;
   delivery: boolean;
@@ -84,6 +89,9 @@ export interface FeedItem {
   feedName: string;
   /** price per lb, set in Settings */
   pricePerLb: number;
+  /** Epoch ms of the last local mutation that syncs (§116): add,
+   *  price edit, rename. Last-writer-wins stamp, like Order. */
+  updatedAtMs?: number;
 }
 
 export interface Settings {

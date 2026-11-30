@@ -19,13 +19,53 @@ export async function seedState(page: Page, state: unknown) {
   // is visible to every spec.
   await page.goto("/?role=front");
   await expect
-    .poll(() => page.evaluate((key: string) => localStorage.getItem(key), LS_KEY))
+    .poll(() => page.evaluate((key: string) => localStorage.getItem(key), LS_KEY), {
+      // §116: under parallel load the first persist flush can take
+      // seconds (hydration p90 ~3.5 s); the 5 s default is too tight.
+      timeout: 15000,
+    })
     .not.toBeNull();
   await page.evaluate(
     ([key, s]: [string, string]) => localStorage.setItem(key, s),
     [LS_KEY, JSON.stringify(state)] as [string, string]
   );
   await page.reload();
+  // §116 seed race (proven by write-logging, see DESIGN.md): the
+  // reload returns at the load event, before React has hydrated, and
+  // the first load's RoleRouter effect re-persists the pre-seed empty
+  // state AFTER the seed write (the second empty persist, 250–870 ms
+  // after the first flush) — whichever lands last wins, so the seed
+  // was silently clobbered in ~1 of 5 loaded runs. Two guards:
+  // (1) wait for the store to report hydrated before returning, so a
+  // spec never types/clicks against pre-seed state; (2) verify the
+  // seed survived the reload, and if the old page's late persist did
+  // clobber it, write it again — the reloaded page's memory is the
+  // seed (or its role effect has already fired), so a repair write
+  // cannot be clobbered the same way. Fail loudly here if it still
+  // has not stuck after 3 repairs, instead of letting every later
+  // assert fail mysteriously.
+  await waitHydrated(page);
+  const expectedOrders = (state as { orders?: unknown[] }).orders?.length;
+  if (typeof expectedOrders === "number") {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const n = await page.evaluate((key: string) => {
+        try {
+          const raw = localStorage.getItem(key);
+          return raw ? (JSON.parse(raw).orders?.length ?? -1) : -1;
+        } catch {
+          return -2;
+        }
+      }, LS_KEY);
+      if (n === expectedOrders) return;
+      await page.evaluate(
+        ([key, s]: [string, string]) => localStorage.setItem(key, s),
+        [LS_KEY, JSON.stringify(state)] as [string, string]
+      );
+      await page.reload();
+      await waitHydrated(page);
+    }
+    throw new Error(`seedState: seeded orders did not survive reload (expected ${expectedOrders})`);
+  }
 }
 
 // Real weigh capture through the live store (§50.5 fiber finder): walk
@@ -48,8 +88,13 @@ export function driveWeigh([customerNumber, lines]: [
     if (!f || seen.has(f)) continue;
     seen.add(f);
     let h = f.memoizedState as { memoizedState: unknown; next: unknown } | null;
+    // §116.14: the Store-value useMemo sits at hook index 44 (measured
+    // live: 54 hooks on the provider), so the old guard of 40 never
+    // reached it — every waitHydrated/driveWeigh call failed. 80 leaves
+    // headroom for future provider hooks; the walk still stops at the
+    // first match, so a larger guard costs nothing when it hits early.
     let guard = 0;
-    while (h && guard++ < 40) {
+    while (h && guard++ < 80) {
       const v = h.memoizedState;
       const val = Array.isArray(v) ? v[0] : v;
       if (val && typeof val === "object" && "addOrder" in val && "receiveWeighResult" in val) {
@@ -79,8 +124,10 @@ function hydratedNow() {
     if (!f || seen.has(f)) continue;
     seen.add(f);
     let h = f.memoizedState as { memoizedState: unknown; next: unknown } | null;
+    // §116.14: same guard as driveWeigh above — the Store-value useMemo
+    // is at hook index 44 (measured live), past the old guard of 40.
     let guard = 0;
-    while (h && guard++ < 40) {
+    while (h && guard++ < 80) {
       const v = h.memoizedState;
       const val = Array.isArray(v) ? v[0] : v;
       if (val && typeof val === "object" && "addOrder" in val && "receiveWeighResult" in val) {
@@ -96,9 +143,11 @@ function hydratedNow() {
 
 /** Wait for the store to hydrate before driving anything through it:
  *  a weigh driven before hydration is wiped when the hydration effect
- *  loads the persisted (pre-weigh) notifications over it. */
+ *  loads the persisted (pre-weigh) notifications over it. The 15 s
+ *  timeout (§116) covers hydration under parallel load (p90 ~3.5 s);
+ *  the poll returns as soon as hydration reports true. */
 export async function waitHydrated(page: Page) {
-  await expect.poll(() => page.evaluate(hydratedNow)).toBe(true);
+  await expect.poll(() => page.evaluate(hydratedNow), { timeout: 15000 }).toBe(true);
 }
 
 /** Drive a weigh capture into the live store on the current page. */
