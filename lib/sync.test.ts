@@ -21,6 +21,12 @@ import {
   captureToRemoteRow,
   weighInLinesToRemoteRows,
   enqueueOrderSync,
+  enqueueOrderHeal,
+  orderLineId,
+  deterministicUuid,
+  deleteTestRowsRemote,
+  isTestSyncEntry,
+  purgeTestOutboxEntries,
   enqueueOrderDelete,
   enqueueCaptureSync,
   enqueueWeighInSync,
@@ -48,7 +54,7 @@ import {
   type RemoteWeighInRow,
   type RemoteWeighInLineRow,
 } from "./sync";
-import { loadOutbox } from "./backend";
+import { loadOutbox, saveOutbox, createSyncEntry } from "./backend";
 import type { Order, FeedLine, Customer, SaleRecord } from "./data";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -275,8 +281,12 @@ describe("enqueue helpers", () => {
     expect(outbox[1]).toMatchObject({ table: "orders", op: "upsert", dedupeKey: "order-ord-16-1" });
     expect(outbox[1].row).toMatchObject({ id: remoteId, customer_number: 16 });
     expect(outbox[2]).toMatchObject({ table: "order_lines", op: "delete", deleteKey: { column: "order_id", value: remoteId } });
-    expect(outbox[2].dedupeKey).toBeUndefined();
+    // §117.1: the delete is dedupe-keyed so repeated enqueues coalesce
+    // to one delete, and the line row id is deterministic from
+    // (order, feed) — a heal re-enqueue upserts the same row.
+    expect(outbox[2].dedupeKey).toBe(`order-lines-delete-${remoteId}`);
     expect(outbox[3]).toMatchObject({ table: "order_lines", op: "upsert", dedupeKey: `order-line-${remoteId}-7` });
+    expect(outbox[3].row).toMatchObject({ id: orderLineId(remoteId!, 7) });
   });
 
   it("enqueueOrderDelete returns false with no map entry and enqueues nothing", () => {
@@ -1031,6 +1041,41 @@ describe("§117 feeds-first + heal/reconcile", () => {
     expect(result.orders[0].lines).toHaveLength(1);
   });
 
+  it("mergeOrders: an adopted order (identity id-map entry) is never missing-remote-healed, but a locally-created uuid-id order is", () => {
+    const now = Date.now();
+    // Adopted shape: the local id IS the remote uuid, recorded as an
+    // identity entry when the row was adopted — it landed once, so its
+    // absence now means deleted elsewhere, not stranded. Healing it
+    // would resurrect the delete on every pull.
+    const adopted = testOrder({
+      id: REMOTE_UUID,
+      updatedAtMs: now,
+      createdAtMs: now,
+    });
+    const adoptedResult = mergeOrders(
+      [adopted],
+      [],
+      [],
+      [],
+      { [REMOTE_UUID]: REMOTE_UUID },
+      [],
+      lookup
+    );
+    expect(adoptedResult.missingRemoteWins).toHaveLength(0);
+
+    // Locally-created shape: the New order form mints bare-uuid ids
+    // too, but the map entry points at a DIFFERENT remote uuid (or
+    // there is none) — the heal must still fire for stranded orders.
+    const localUuid = "99999999-9999-4999-8999-999999999999";
+    const created = testOrder({ id: localUuid, updatedAtMs: now, createdAtMs: now });
+    const createdResult = mergeOrders([created], [], [], [], { [localUuid]: REMOTE_UUID }, [], lookup);
+    expect(createdResult.missingRemoteWins).toHaveLength(1);
+    expect(createdResult.missingRemoteWins[0].id).toBe(localUuid);
+    const neverSynced = testOrder({ id: localUuid, updatedAtMs: now, createdAtMs: now });
+    const neverSyncedResult = mergeOrders([neverSynced], [], [], [], {}, [], lookup);
+    expect(neverSyncedResult.missingRemoteWins).toHaveLength(1);
+  });
+
   it("mergeOrders: a recent local order with no remote row is a missing-remote win; an old one is not", () => {
     const now = Date.now();
     const recent = testOrder({ updatedAtMs: now, createdAtMs: now });
@@ -1192,5 +1237,250 @@ describe("§117 feeds-first + heal/reconcile", () => {
     expect(pulled).not.toBeNull();
     expect(pulled!.localLineWins).toHaveLength(1);
     expect(pulled!.localOrderWins).toHaveLength(0);
+  });
+});
+
+describe("§117.1 heal loop — deterministic line ids, no-delete heal, delete-before-lines", () => {
+  it("orderLineId is deterministic, a valid uuid, distinct per feed and order, and never collides with a capture id", () => {
+    const a = orderLineId(REMOTE_UUID, 7);
+    expect(a).toBe(orderLineId(REMOTE_UUID, 7));
+    expect(isUuid(a)).toBe(true);
+    expect(orderLineId(REMOTE_UUID, 8)).not.toBe(a);
+    expect(orderLineId(REMOTE_UUID_2, 7)).not.toBe(a);
+    expect(orderLineId(REMOTE_UUID, 7)).not.toBe(healCaptureId(REMOTE_UUID, 7));
+    // healCaptureId is unchanged by the shared-helper refactor.
+    expect(healCaptureId(REMOTE_UUID, 9)).toBe(deterministicUuid(`capture-heal:${REMOTE_UUID}:9`));
+  });
+
+  it("orderLinesToRemoteRows mints the same row id on every call for the same (order, feed)", () => {
+    const order = testOrder({
+      lines: [
+        { feedNumber: 7, feedName: "Cracked Corn", qtyLb: 130, pricePerLb: 0.32 },
+        { feedNumber: 8, feedName: "Barley", qtyLb: 145, pricePerLb: 0.28 },
+      ],
+    });
+    const first = orderLinesToRemoteRows(order, REMOTE_UUID, STAMP);
+    const second = orderLinesToRemoteRows(order, REMOTE_UUID, STAMP);
+    expect(first).toEqual(second);
+    expect(first[0].id).toBe(orderLineId(REMOTE_UUID, 7));
+    expect(first[1].id).toBe(orderLineId(REMOTE_UUID, 8));
+  });
+
+  it("enqueueOrderHeal enqueues feeds + order + lines with NO delete, and a repeated heal reuses the same line ids without growing the queue", () => {
+    const order = testOrder({
+      lines: [
+        { feedNumber: 7, feedName: "Cracked Corn", qtyLb: 130, pricePerLb: 0.32 },
+        { feedNumber: 8, feedName: "Barley", qtyLb: 145, pricePerLb: 0.28 },
+      ],
+    });
+    const remoteId = enqueueOrderHeal(order, STAMP);
+    expect(remoteId).not.toBeNull();
+    const first = loadOutbox();
+    expect(first).toHaveLength(5);
+    expect(first[0]).toMatchObject({ table: "feeds", op: "upsert", dedupeKey: "feed-7" });
+    expect(first[1]).toMatchObject({ table: "feeds", op: "upsert", dedupeKey: "feed-8" });
+    expect(first[2]).toMatchObject({ table: "orders", op: "upsert", dedupeKey: "order-ord-16-1" });
+    expect(first.some((e) => e.op === "delete")).toBe(false);
+    expect(first[3]).toMatchObject({ table: "order_lines", op: "upsert", dedupeKey: `order-line-${remoteId}-7` });
+    expect(first[3].row).toMatchObject({ id: orderLineId(remoteId!, 7) });
+    expect(first[4]).toMatchObject({ table: "order_lines", op: "upsert", dedupeKey: `order-line-${remoteId}-8` });
+    expect(first[4].row).toMatchObject({ id: orderLineId(remoteId!, 8) });
+
+    // The loop's fuel was a heal that re-minted fresh line uuids and
+    // re-appended a delete on every pull. A second heal now coalesces
+    // onto the same entries with the same row ids.
+    enqueueOrderHeal(order, STAMP);
+    const second = loadOutbox();
+    expect(second).toHaveLength(5);
+    expect(second).toEqual(first);
+  });
+
+  it("enqueueOrderSync still carries the delete (mutation path), dedupe-keyed so repeats coalesce", () => {
+    const order = testOrder();
+    enqueueOrderSync(order, STAMP);
+    enqueueOrderSync(order, STAMP);
+    const outbox = loadOutbox();
+    expect(outbox.filter((e) => e.op === "delete")).toHaveLength(1);
+    expect(outbox).toHaveLength(4);
+  });
+
+  it("mergeOrders: once the healed lines have landed, the tie no longer reports a line win (heals converge)", () => {    const local = [
+      testOrder({
+        updatedAtMs: Date.parse(STAMP),
+        lines: [
+          { feedNumber: 7, feedName: "Cracked Corn", qtyLb: 130, pricePerLb: 0.32 },
+          { feedNumber: 8, feedName: "Barley", qtyLb: 145, pricePerLb: 0.28 },
+        ],
+      }),
+    ];
+    const idMap = { "ord-16-1": REMOTE_UUID };
+    const before = mergeOrders(local, [remoteOrderRow({ updated_at: STAMP })], [remoteLineRow()], [], idMap, [], lookup);
+    expect(before.lineWins).toHaveLength(1);
+    const after = mergeOrders(
+      local,
+      [remoteOrderRow({ updated_at: STAMP })],
+      [remoteLineRow(), remoteLineRow({ id: "44444444-4444-4444-8444-444444444444", feed_number: 8, qty_lb: 145, price_per_lb: 0.28 })],
+      [],
+      idMap,
+      [],
+      lookup
+    );
+    expect(after.lineWins).toHaveLength(0);
+    expect(after.localWins).toHaveLength(0);
+  });
+});
+
+describe("§117.1 test clear — direct deletes + outbox purge", () => {
+  const STRANDED_901 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
+  const REAL_901 = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2";
+  const KNOWN_902 = "cccccccc-cccc-4ccc-8ccc-ccccccccccc3";
+
+  function fakeClearClient(
+    rows: Record<string, { id: string; order_id?: string | null }[]>,
+    failTables: Set<string> = new Set()
+  ) {
+    const deletes: { table: string; column: string; ids: unknown[] }[] = [];
+    const client = {
+      from: (table: string) => ({
+        select: (_cols: string) => ({
+          in: async (_col: string, _vals: unknown[]) => ({ data: rows[table] ?? [], error: null }),
+        }),
+        delete: () => ({
+          in: async (column: string, ids: unknown[]) => {
+            deletes.push({ table, column, ids });
+            if (failTables.has(table)) return { error: { message: `boom ${table}` } };
+            return { error: null };
+          },
+        }),
+      }),
+    } as unknown as SupabaseClient;
+    return { client, deletes };
+  }
+
+  it("deletes in FK-safe order, finds a stranded order by customer number, and keeps a real order sharing customer 901", async () => {
+    const { client, deletes } = fakeClearClient({
+      orders: [
+        { id: STRANDED_901 },
+        { id: REAL_901 },
+        { id: KNOWN_902 },
+      ],
+      sales: [
+        { id: "sale-test-901", order_id: STRANDED_901 },
+        { id: "sale-real", order_id: REAL_901 },
+      ],
+      weigh_ins: [
+        { id: "wi-test", order_id: KNOWN_902 },
+        { id: "wi-real", order_id: REAL_901 },
+      ],
+      captures: [
+        { id: "cap-test", order_id: KNOWN_902 },
+        { id: "cap-real", order_id: REAL_901 },
+        { id: "cap-null", order_id: null },
+      ],
+    });
+    const result = await deleteTestRowsRemote(client, {
+      testOrderRemoteIds: [KNOWN_902],
+      keepOrderRemoteIds: [REAL_901],
+      removeCustomerNumbers: [901, 902, 903],
+      removeFeedNumbers: [7, 8, 9],
+    });
+    expect(result.errors).toEqual([]);
+    // Children before parents, feeds last; the real 901 order and
+    // everything linked to it survives; the stranded 901 (never in
+    // this device's id map) is found by customer number.
+    expect(deletes).toEqual([
+      { table: "sale_lines", column: "sale_id", ids: ["sale-test-901"] },
+      { table: "sales", column: "id", ids: ["sale-test-901"] },
+      { table: "weigh_in_lines", column: "weigh_in_id", ids: ["wi-test"] },
+      { table: "weigh_ins", column: "id", ids: ["wi-test"] },
+      { table: "captures", column: "id", ids: ["cap-test", "cap-null"] },
+      { table: "order_lines", column: "order_id", ids: [KNOWN_902, STRANDED_901] },
+      { table: "orders", column: "id", ids: [KNOWN_902, STRANDED_901] },
+      { table: "customers", column: "customer_number", ids: [901, 902, 903] },
+      { table: "feeds", column: "feed_number", ids: [7, 8, 9] },
+    ]);
+  });
+
+  it("one failing table is recorded and the rest still run; an empty project issues no deletes", async () => {
+    const { client, deletes } = fakeClearClient(
+      {
+        orders: [{ id: KNOWN_902 }],
+        sales: [{ id: "sale-test-902", order_id: KNOWN_902 }],
+        weigh_ins: [],
+        captures: [],
+      },
+      new Set(["sales"])
+    );
+    const result = await deleteTestRowsRemote(client, {
+      testOrderRemoteIds: [KNOWN_902],
+      keepOrderRemoteIds: [],
+      removeCustomerNumbers: [902],
+      removeFeedNumbers: [9],
+    });
+    expect(result.errors).toHaveLength(1);
+    expect(result.errors[0]).toContain("sales");
+    expect(deletes.map((d) => d.table)).toEqual([
+      "sale_lines",
+      "sales",
+      "order_lines",
+      "orders",
+      "customers",
+      "feeds",
+    ]);
+
+    const empty = fakeClearClient({});
+    const emptyResult = await deleteTestRowsRemote(empty.client, {
+      testOrderRemoteIds: [],
+      keepOrderRemoteIds: [],
+      removeCustomerNumbers: [901, 902, 903],
+      removeFeedNumbers: [7, 8, 9],
+    });
+    expect(emptyResult.errors).toEqual([]);
+    expect(empty.deletes).toEqual([
+      { table: "customers", column: "customer_number", ids: [901, 902, 903] },
+      { table: "feeds", column: "feed_number", ids: [7, 8, 9] },
+    ]);
+  });
+
+  it("purgeTestOutboxEntries removes test upserts, keeps deletes and real rows", () => {
+    const ctx = {
+      testOrderRemoteIds: new Set([STRANDED_901]),
+      testCustomerNumbers: [902, 903],
+      removedFeedNumbers: [7, 8, 9],
+      testSaleIds: new Set(["sale-test-901"]),
+      testWeighInIds: new Set(["test-notif-903"]),
+    };
+    const upsert = (table: string, row: Record<string, unknown>, id: string) =>
+      createSyncEntry(table, row, { dedupeKey: id, id });
+    saveOutbox([
+      upsert("orders", { id: STRANDED_901 }, "u-order-test"),
+      upsert("order_lines", { order_id: STRANDED_901, feed_number: 7 }, "u-line-test"),
+      upsert("orders", { id: REAL_901 }, "u-order-real"),
+      upsert("customers", { customer_number: 903 }, "u-cust-903"),
+      upsert("customers", { customer_number: 42 }, "u-cust-42"),
+      upsert("feeds", { feed_number: 7 }, "u-feed-7"),
+      upsert("feeds", { feed_number: 10 }, "u-feed-10"),
+      upsert("sales", { id: "sale-test-901", customer_number: 901 }, "u-sale-test"),
+      upsert("captures", { customer_number: 903, order_id: null }, "u-cap-903"),
+      upsert("captures", { customer_number: 901, order_id: REAL_901 }, "u-cap-real"),
+      upsert("weigh_in_lines", { weigh_in_id: "test-notif-903" }, "u-wil-test"),
+      createSyncEntry("orders", {}, { op: "delete", deleteKey: { column: "id", value: STRANDED_901 }, id: "u-del-test" }),
+    ]);
+    const removed = purgeTestOutboxEntries(ctx);
+    expect(removed).toBe(7);
+    expect(loadOutbox().map((e) => e.id)).toEqual([
+      "u-order-real",
+      "u-cust-42",
+      "u-feed-10",
+      "u-cap-real",
+      "u-del-test",
+    ]);
+    // The predicate itself never matches a delete entry.
+    expect(
+      isTestSyncEntry(
+        createSyncEntry("orders", { id: STRANDED_901 }, { op: "delete", id: "x" }),
+        ctx
+      )
+    ).toBe(false);
   });
 });

@@ -78,7 +78,51 @@ export function createSyncEntry(
 /** Pure queue helpers (no storage, no network — the unit-tested part).
  *  queueAdd replaces an existing upsert for the same table +
  *  dedupeKey instead of appending a second one; a delete never
- *  coalesces with an upsert. */
+ *  coalesces with an upsert.
+ *
+ *  §117.1 delete-before-lines invariant: for one order, a
+ *  delete-lines entry must always precede that order's line upserts
+ *  in the queue. Without it, a re-enqueue landing mid-flush-pass
+ *  inverts the pair — the line's dedupe-replace lands in the OLD
+ *  line's slot while the new delete is APPENDED after it — and the
+ *  next pass sends the line first and the delete second, deleting
+ *  the line it just sent (transient zero, and a front closed
+ *  mid-churn strands the order lineless). Every queueAdd therefore
+ *  normalizes: any line upsert for an order that sits BEFORE that
+ *  order's pending delete is moved to just after the delete, in
+ *  relative order. Lines for other orders are never moved. */
+function isOrderLinesDelete(entry: SyncEntry): boolean {
+  return (
+    entry.table === "order_lines" &&
+    entry.op === "delete" &&
+    entry.deleteKey?.column === "order_id"
+  );
+}
+
+function isOrderLineUpsertFor(entry: SyncEntry, orderRemoteId: string | number): boolean {
+  return (
+    entry.table === "order_lines" &&
+    entry.op === "upsert" &&
+    (entry.row as Record<string, unknown>).order_id === orderRemoteId
+  );
+}
+
+function enforceDeleteBeforeLines(queue: SyncEntry[]): SyncEntry[] {
+  let next = [...queue];
+  for (const del of next.filter(isOrderLinesDelete)) {
+    const value = del.deleteKey?.value;
+    if (value === undefined) continue;
+    const delIdx = next.findIndex((e) => e.id === del.id);
+    if (delIdx < 0) continue;
+    const before = next.filter((e, i) => i < delIdx && isOrderLineUpsertFor(e, value));
+    if (before.length === 0) continue;
+    const rest = next.filter((e) => !before.some((b) => b.id === e.id));
+    const newDelIdx = rest.findIndex((e) => e.id === del.id);
+    next = [...rest.slice(0, newDelIdx + 1), ...before, ...rest.slice(newDelIdx + 1)];
+  }
+  return next;
+}
+
 export function queueAdd(queue: SyncEntry[], entry: SyncEntry): SyncEntry[] {
   if (entry.dedupeKey) {
     const idx = queue.findIndex(
@@ -87,14 +131,32 @@ export function queueAdd(queue: SyncEntry[], entry: SyncEntry): SyncEntry[] {
     if (idx >= 0) {
       const next = [...queue];
       next[idx] = { ...entry, id: queue[idx].id, enqueuedAt: queue[idx].enqueuedAt };
-      return next;
+      return enforceDeleteBeforeLines(next);
     }
   }
-  return [...queue, entry];
+  return enforceDeleteBeforeLines([...queue, entry]);
 }
 
 export function queueRemove(queue: SyncEntry[], id: string): SyncEntry[] {
   return queue.filter((e) => e.id !== id);
+}
+
+/**
+ * Remove every outbox entry the predicate matches and persist the
+ * rest. Returns the number removed. §117.1 test clear: the clear's
+ * direct deletes supersede the queued upserts for test data, so a
+ * stale test upsert left in the queue must not resurrect a row the
+ * clear just deleted — and a poisoned head that IS a test upsert
+ * must not keep blocking the queue after the clear. Delete entries
+ * are never purged by the clear's predicate (they are the fallback
+ * that re-deletes if a direct delete failed); upserts are.
+ */
+export function purgeOutboxEntries(predicate: (entry: SyncEntry) => boolean): number {
+  const queue = loadOutbox();
+  const kept = queue.filter((entry) => !predicate(entry));
+  const removed = queue.length - kept.length;
+  if (removed > 0) saveOutbox(kept);
+  return removed;
 }
 
 /** Pure request builder: the exact fetch a flush would make for one

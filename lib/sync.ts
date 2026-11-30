@@ -9,7 +9,8 @@
 
 import type { Customer, FeedItem, FeedLine, Order, SaleRecord } from "./data";
 import { feedName } from "./data";
-import { enqueueSync, flushSync, feedSyncRow } from "./backend";
+import { enqueueSync, flushSync, feedSyncRow, purgeOutboxEntries, type SyncEntry } from "./backend";
+import { TEST_CUSTOMER_NUMBERS } from "./testMode";
 import { getSupabaseClient } from "./supabaseClient";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -235,7 +236,10 @@ export function orderLinesToRemoteRows(
   updatedAtIso: string,
 ): Record<string, unknown>[] {
   return order.lines.map((line) => ({
-    id: freshUuid(),
+    // §117.1 deterministic id: a heal re-enqueue upserts the SAME row
+    // instead of minting a fresh uuid per re-enqueue (the old
+    // freshUuid() here is what let a heal duplicate lines remotely).
+    id: orderLineId(remoteId, line.feedNumber),
     order_id: remoteId,
     feed_number: line.feedNumber,
     qty_lb: line.qtyLb,
@@ -319,6 +323,31 @@ export function enqueueFeedUpserts(lines: FeedLineRef[]): void {
 }
 
 export function enqueueOrderSync(order: Order, updatedAtIso?: string): string | null {
+  return enqueueOrderRows(order, updatedAtIso, true);
+}
+
+/**
+ * §117.1 heal path: feeds-first + order upsert + line upserts, with NO
+ * delete-lines entry. A heal re-enqueues an order whose remote lines
+ * are a SUBSET of the local lines (line win) or absent entirely
+ * (missing-remote win), so there is nothing to delete — and the delete
+ * is the corruption vector: queueAdd's dedupe-replace puts a
+ * re-enqueued line in the OLD line's slot while the new delete is
+ * APPENDED after it, so a heal landing mid-flush-pass leaves the
+ * surviving queue [line, delete] — inverted. The next pass then sends
+ * the line first (transient duplicate with fresh uuids) and the delete
+ * second (transient zero), and the tie never advances, so the next
+ * pull heals again: a self-sustaining loop (verified live, §117.1).
+ * With deterministic line ids (orderLineId) the re-enqueue upserts
+ * the same rows, and without the delete there is no delete→re-post
+ * gap to manufacture new deficits. Callers: applyPulled for
+ * localOrderWins / localLineWins / localMissingRemoteWins.
+ */
+export function enqueueOrderHeal(order: Order, updatedAtIso?: string): string | null {
+  return enqueueOrderRows(order, updatedAtIso, false);
+}
+
+function enqueueOrderRows(order: Order, updatedAtIso: string | undefined, includeDelete: boolean): string | null {
   try {
     const remoteId = ensureRemoteId(order.id);
     const stamp = updatedAtIso ?? new Date().toISOString();
@@ -332,10 +361,22 @@ export function enqueueOrderSync(order: Order, updatedAtIso?: string): string | 
     });
     if (!orderEntry) return null;
 
-    enqueueSync("order_lines", {}, {
-      op: "delete",
-      deleteKey: { column: "order_id", value: remoteId },
-    });
+    if (includeDelete) {
+      // Mutation path only (initial send / status / weigh re-enqueue):
+      // the delete is what removes a line dropped by a line edit, and
+      // no caller today ever shrinks an order's lines (every
+      // re-enqueue carries the identical line set), so it is
+      // belt-and-braces for a future editor, not a live need. It
+      // carries a dedupeKey so repeated enqueues coalesce to one
+      // delete instead of accumulating, and queueAdd (§117.1) enforces
+      // delete-before-lines for the order, so a re-enqueue landing
+      // mid-flush-pass can never invert it into [line, delete].
+      enqueueSync("order_lines", {}, {
+        op: "delete",
+        dedupeKey: `order-lines-delete-${remoteId}`,
+        deleteKey: { column: "order_id", value: remoteId },
+      });
+    }
 
     const lineRows = orderLinesToRemoteRows(order, remoteId, stamp);
     for (const row of lineRows) {
@@ -468,6 +509,202 @@ export function enqueueFeedDeleteSync(feedNumber: number): void {
   } catch (error) {
     console.warn("enqueueFeedDeleteSync failed", error);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Test clear (§117.1, Westin 2026-11-29): remove EVERYTHING test from
+// Supabase in one action. Direct deletes through the Supabase client,
+// NOT the outbox: the old clear enqueued its deletes into the same
+// outbox, so a poisoned head stranded them too and they never landed.
+// Direct deletes land even with a stuck queue. The outbox deletes are
+// still enqueued (the fallback if a direct delete fails), but the
+// queued UPSERTS for test data are purged first, so a stale upsert
+// can never resurrect a row the clear just deleted — and a poisoned
+// head that IS a test upsert stops blocking the queue.
+// ---------------------------------------------------------------------------
+
+export interface TestClearRemoteInput {
+  /** Remote uuids of test orders known on this device (id map). */
+  testOrderRemoteIds: string[];
+  /** Remote uuids of remaining REAL orders. A real order can share a
+   *  test customer number (per-day sequence, or sent from the filled
+   *  test form), so rows linked to these ids are kept even when the
+   *  customer number matches. */
+  keepOrderRemoteIds: string[];
+  /** Test customer numbers whose customer rows go (caller's guard:
+   *  only those with no remaining real order). */
+  removeCustomerNumbers: number[];
+  /** Test feed numbers to remove (caller's guard: not in use by any
+   *  remaining order, any status — a feed delete fails the FK while
+   *  any order line references it). */
+  removeFeedNumbers: number[];
+}
+
+export interface TestClearRemoteResult {
+  deleted: Record<string, number>;
+  errors: string[];
+}
+
+interface TestRowRef {
+  id: string;
+  order_id?: string | null;
+  customer_number?: number;
+}
+
+async function fetchTestRefs(
+  client: SupabaseClient,
+  table: string,
+  columns: string,
+  errors: string[],
+): Promise<TestRowRef[]> {
+  try {
+    const { data, error } = await client
+      .from(table)
+      .select(columns)
+      .in("customer_number", [...TEST_CUSTOMER_NUMBERS]);
+    if (error) {
+      errors.push(`${table} fetch: ${error.message}`);
+      return [];
+    }
+    return Array.isArray(data) ? (data as unknown as TestRowRef[]) : [];
+  } catch (err) {
+    errors.push(`${table} fetch threw: ${err instanceof Error ? err.message : String(err)}`);
+    return [];
+  }
+}
+
+async function deleteByIds(
+  client: SupabaseClient,
+  table: string,
+  column: string,
+  ids: (string | number)[],
+  deleted: Record<string, number>,
+  errors: string[],
+): Promise<void> {
+  if (ids.length === 0) return;
+  try {
+    const { error } = await client.from(table).delete().in(column, ids);
+    if (error) {
+      errors.push(`${table} delete: ${error.message}`);
+      return;
+    }
+    deleted[table] = (deleted[table] ?? 0) + ids.length;
+  } catch (err) {
+    errors.push(`${table} delete threw: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+/**
+ * Deletes every test row from Supabase, in FK-safe order (verified
+ * live 2026-11-29: order_lines / sale_lines / weigh_in_lines cascade,
+ * captures do NOT — order delete SET NULLs them — and feed deletes
+ * fail while any line references the feed, so lines, sales and
+ * captures go before feeds). Best-effort per table: one table's
+ * failure is recorded and the rest still run. Never throws.
+ *
+ * Discovery keys off customer numbers 901-903 (the test reservation),
+ * NOT just the local id map: a test order stranded by another device
+ * (Westin's 901, whose remote uuid this device never saw) is still
+ * found and removed. The keep-set is what protects a real order that
+ * shares a test customer number.
+ */
+export async function deleteTestRowsRemote(
+  client: SupabaseClient,
+  input: TestClearRemoteInput,
+): Promise<TestClearRemoteResult> {
+  const deleted: Record<string, number> = {};
+  const errors: string[] = [];
+  try {
+    const keep = new Set(input.keepOrderRemoteIds);
+
+    const orderRefs = await fetchTestRefs(client, "orders", "id", errors);
+    const testOrderIds = [...new Set([
+      ...input.testOrderRemoteIds,
+      ...orderRefs.map((r) => r.id),
+    ])].filter((id) => !keep.has(id));
+
+    const saleRefs = await fetchTestRefs(client, "sales", "id,order_id", errors);
+    const testSaleIds = saleRefs
+      .filter((r) => !(typeof r.order_id === "string" && keep.has(r.order_id)))
+      .map((r) => r.id);
+
+    const weighInRefs = await fetchTestRefs(client, "weigh_ins", "id,order_id", errors);
+    const testWeighInIds = weighInRefs
+      .filter((r) => !(typeof r.order_id === "string" && keep.has(r.order_id)))
+      .map((r) => r.id);
+
+    const captureRefs = await fetchTestRefs(client, "captures", "id,order_id", errors);
+    const testCaptureIds = captureRefs
+      .filter((r) => !(typeof r.order_id === "string" && keep.has(r.order_id)))
+      .map((r) => r.id);
+
+    // FK-safe order: children before parents, feeds last.
+    await deleteByIds(client, "sale_lines", "sale_id", testSaleIds, deleted, errors);
+    await deleteByIds(client, "sales", "id", testSaleIds, deleted, errors);
+    await deleteByIds(client, "weigh_in_lines", "weigh_in_id", testWeighInIds, deleted, errors);
+    await deleteByIds(client, "weigh_ins", "id", testWeighInIds, deleted, errors);
+    await deleteByIds(client, "captures", "id", testCaptureIds, deleted, errors);
+    await deleteByIds(client, "order_lines", "order_id", testOrderIds, deleted, errors);
+    await deleteByIds(client, "orders", "id", testOrderIds, deleted, errors);
+    await deleteByIds(client, "customers", "customer_number", input.removeCustomerNumbers, deleted, errors);
+    await deleteByIds(client, "feeds", "feed_number", input.removeFeedNumbers, deleted, errors);
+  } catch (err) {
+    errors.push(`clear threw: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  return { deleted, errors };
+}
+
+export interface TestPurgeContext {
+  testOrderRemoteIds: ReadonlySet<string>;
+  testCustomerNumbers: readonly number[];
+  removedFeedNumbers: readonly number[];
+  testSaleIds: ReadonlySet<string>;
+  testWeighInIds: ReadonlySet<string>;
+}
+
+/**
+ * True for a queued UPSERT that would re-create test data the clear
+ * just deleted. Deletes are never purged: they are the fallback that
+ * re-deletes if a direct delete failed. A real order sharing a test
+ * customer number is safe: its order upsert carries its own remote
+ * uuid (not in testOrderRemoteIds) and its sale carries its own id.
+ */
+export function isTestSyncEntry(entry: SyncEntry, ctx: TestPurgeContext): boolean {
+  if (entry.op !== "upsert") return false;
+  const row = entry.row as Record<string, unknown>;
+  switch (entry.table) {
+    case "orders":
+      return typeof row.id === "string" && ctx.testOrderRemoteIds.has(row.id);
+    case "order_lines":
+      return typeof row.order_id === "string" && ctx.testOrderRemoteIds.has(row.order_id);
+    case "captures":
+    case "weigh_ins":
+    case "customers":
+      return (
+        typeof row.customer_number === "number" &&
+        ctx.testCustomerNumbers.includes(row.customer_number)
+      );
+    case "weigh_in_lines":
+      return typeof row.weigh_in_id === "string" && ctx.testWeighInIds.has(row.weigh_in_id);
+    case "feeds":
+      return (
+        typeof row.feed_number === "number" && ctx.removedFeedNumbers.includes(row.feed_number)
+      );
+    case "sales":
+      return (
+        (typeof row.id === "string" && ctx.testSaleIds.has(row.id)) ||
+        (typeof row.customer_number === "number" &&
+          ctx.testCustomerNumbers.includes(row.customer_number))
+      );
+    case "sale_lines":
+      return typeof row.sale_id === "string" && ctx.testSaleIds.has(row.sale_id);
+    default:
+      return false;
+  }
+}
+
+export function purgeTestOutboxEntries(ctx: TestPurgeContext): number {
+  return purgeOutboxEntries((entry) => isTestSyncEntry(entry, ctx));
 }
 
 
@@ -750,10 +987,9 @@ function healHash32(input: string, seed: number): number {
   return h >>> 0;
 }
 
-// Deterministic uuid for a healed capture row. Repeated heals before the
-// capture lands must upsert the SAME row id, not mint duplicate capture rows.
-export function healCaptureId(orderRemoteId: string, feedNumber: number): string {
-  const source = `capture-heal:${orderRemoteId}:${feedNumber}`;
+// Deterministic uuid from a namespaced source string. Repeated heals
+// must upsert the SAME row id, not mint duplicate rows.
+export function deterministicUuid(source: string): string {
   let hex = [
     healHash32(source, 0x811c9dc5),
     healHash32(source, 0x9e3779b9),
@@ -765,6 +1001,23 @@ export function healCaptureId(orderRemoteId: string, feedNumber: number): string
 
   hex = `${hex.slice(0, 12)}4${hex.slice(13, 16)}8${hex.slice(17)}`;
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+// Deterministic uuid for a healed capture row. Repeated heals before the
+// capture lands must upsert the SAME row id, not mint duplicate capture rows.
+export function healCaptureId(orderRemoteId: string, feedNumber: number): string {
+  return deterministicUuid(`capture-heal:${orderRemoteId}:${feedNumber}`);
+}
+
+// §117.1 deterministic uuid for an order line row, from (order, feed).
+// The line heal re-enqueues the same (order, feed) pair on every pull
+// while the tie holds, so the row id must be stable across re-enqueues:
+// a re-enqueue UPDATES the same row (merge-duplicates) instead of
+// delete + reinsert with a fresh uuid, which is what let the old heal
+// loop transiently duplicate lines. Distinct namespace from
+// healCaptureId, so a line id can never collide with a capture id.
+export function orderLineId(orderRemoteId: string, feedNumber: number): string {
+  return deterministicUuid(`order-line:${orderRemoteId}:${feedNumber}`);
 }
 export function mergeOrders(
   local: Order[],
@@ -893,11 +1146,24 @@ export function mergeOrders(
   // Missing-remote detection: a recent local order with no remote row was
   // stranded by a lost outbox entry. An order that was never synced has no
   // mapped id and is healed when recent, which restores stranded orders.
+  // §117.1: an ADOPTED order is never healed. An adopted order's local
+  // id IS its remote uuid (remoteOrderToLocal), recorded in the id map
+  // as an identity entry (map[id] === id) — so it landed remotely at
+  // least once, and its absence now means it was DELETED elsewhere
+  // (a clear from another device), not stranded. Healing it would
+  // resurrect the delete on every pull (seen live: a fresh profile
+  // adopted Westin's stranded 901, and its heal would have re-created
+  // the row the clear just deleted). A locally-created order has a
+  // different mapped id (or none) and is still healed: the creating
+  // device's own clear removes the local copy too, so it cannot heal
+  // its own delete. Note the id alone cannot distinguish: the New
+  // order form mints bare-uuid ids for real orders as well.
   const remoteIds = new Set(remoteOrders.map((r) => r.id));
   for (const order of local) {
     const mappedId = nextIdMap[order.id];
     if (mappedId !== undefined && remoteIds.has(mappedId)) continue;
     if (mappedId !== undefined && tombstonedIn(tombstones, "orders", mappedId)) continue;
+    if (mappedId === order.id) continue;
     if (Date.now() - (order.updatedAtMs ?? order.createdAtMs ?? 0) > MISSING_REMOTE_HEAL_WINDOW_MS) continue;
     missingRemoteWins.push(order);
   }

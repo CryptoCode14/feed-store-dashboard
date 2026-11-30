@@ -26,10 +26,13 @@ import {
   enqueueFeedDeleteSync,
   enqueueFeedUpserts,
   enqueueOrderDelete,
+  enqueueOrderHeal,
   enqueueOrderSync,
   enqueueWeighInSync,
+  deleteTestRowsRemote,
   healCaptureId,
   iso,
+  purgeTestOutboxEntries,
   recordTombstone,
   remoteIdFor,
   startBoardSync,
@@ -46,10 +49,12 @@ import {
 } from "./auth";
 import {
   TEST_CUSTOMER_NUMBERS,
+  TEST_FEED_NUMBERS,
   TEST_FEED_VALUES,
   buildTestNotification,
   buildTestOrders,
   isTestNotificationId,
+  isTestOrder,
   isTestOrderId,
   testFeedsToAdd,
   testOrderId,
@@ -593,11 +598,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         notificationsRef.current = notes;
         setNotifications(notes);
         // Heal the remote copy: local rows that won the merge get
-        // re-enqueued with a fresh stamp, so the next flush carries
-        // the newer local values up. A fresh stamp (not the stored
-        // one) is what makes the remote row adopt them.
+        // re-enqueued, so the next flush carries the newer local
+        // values up. A fresh stamp (not the stored one) is what makes
+        // the remote row adopt them.
         const stamp = iso(Date.now());
-        for (const order of pulled.localOrderWins) enqueueOrderSync(order, stamp);
+        for (const order of pulled.localOrderWins) enqueueOrderHeal(order, stamp);
         for (const feed of pulled.localFeedWins) {
           enqueueSync("feeds", feedSyncRow({ ...feed, updatedAtMs: Date.now() }), {
             dedupeKey: `feed-${feed.feedNumber}`,
@@ -606,14 +611,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         // §117 heal: lines-missing and missing-remote orders are
         // re-enqueued with the order's EXISTING stamp, never a fresh
         // one — a fresh stamp here would re-introduce the §116.17
-        // ratchet. enqueueOrderSync re-enqueues the feeds first, so a
-        // remotely-absent feed heals as a side effect of healing the
-        // order that references it.
+        // ratchet. enqueueOrderHeal (§117.1) re-enqueues the feeds
+        // first, so a remotely-absent feed heals as a side effect of
+        // healing the order that references it, and it enqueues NO
+        // delete-lines entry: the heal's remote lines are a subset of
+        // the local lines, so there is nothing to delete, and the
+        // delete was the loop's corruption vector (see sync.ts).
         const existingStamp = (order: Order) =>
           iso(order.updatedAtMs ?? order.createdAtMs ?? Date.now());
-        for (const order of pulled.localLineWins) enqueueOrderSync(order, existingStamp(order));
+        for (const order of pulled.localLineWins) enqueueOrderHeal(order, existingStamp(order));
         for (const order of pulled.localMissingRemoteWins)
-          enqueueOrderSync(order, existingStamp(order));
+          enqueueOrderHeal(order, existingStamp(order));
         for (const heal of pulled.localCaptureWins) {
           const remoteId = remoteIdFor(heal.orderLocalId);
           if (!remoteId) continue;
@@ -1387,24 +1395,54 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       // order (sales are matched by orderId). lastDone pointing at a
       // test order is cleared so the Undo button never resurrects one.
       clearTestOrders: () => {
-        const hasTestOrders = ordersRef.current.some((o) => isTestOrderId(o.id));
+        // isTestOrder (not just the test- prefix): a test order
+        // adopted from another device has a bare-uuid id, so the
+        // prefix alone misses it — and a missed adopted order then
+        // protects its customer AND shields its remote row from the
+        // direct deletes via the keep-set, so the clear can never
+        // empty the database (proven live, run 5).
+        const removedTestOrders = ordersRef.current.filter((o) => isTestOrder(o));
+        const hasTestOrders = removedTestOrders.length > 0;
         const hasTestScheduled = scheduledRef.current.some((s) => isTestOrderId(s.id));
-        const hasTestSales = salesRef.current.some((s) => isTestOrderId(s.orderId));
-        const hasTestNotifications = notificationsRef.current.some((n) => isTestNotificationId(n.id));
-        const hasTestFeeds = testFeedNumbersRef.current.length > 0;
-        if (!hasTestOrders && !hasTestScheduled && !hasTestSales && !hasTestNotifications && !hasTestFeeds) {
+        const hasTestSales = salesRef.current.some((s) =>
+          removedTestOrders.some((o) => o.id === s.orderId)
+        );
+        const hasTestNotifications = notificationsRef.current.some(
+          (n) => isTestNotificationId(n.id) || TEST_CUSTOMER_NUMBERS.includes(n.customerNumber as 901 | 902 | 903)
+        );
+        // Test feeds are 7/8/9 whether or not load tracked them:
+        // Westin's list was non-empty when he loaded, so
+        // testFeedsToAdd returned [] and nothing was tracked, yet
+        // feeds 7/8/9 still went remote. The clear removes them by
+        // number now, not by tracking.
+        const hasTestFeeds =
+          testFeedNumbersRef.current.length > 0 ||
+          feedsRef.current.some((f) => TEST_FEED_NUMBERS.includes(f.feedNumber as 7 | 8 | 9));
+        const hasTestCustomers = customersRef.current.some((c) =>
+          TEST_CUSTOMER_NUMBERS.includes(c.customerNumber as 901 | 902 | 903)
+        );
+        if (!hasTestOrders && !hasTestScheduled && !hasTestSales && !hasTestNotifications && !hasTestFeeds && !hasTestCustomers) {
           return "No test orders to clear.";
         }
-        // Sync (§116): test orders go remotely too — order deletes
-        // (tombstone + map drop inside enqueueOrderDelete), so a pull
-        // cannot resurrect them on this device or re-adopt them on
-        // another. Captures and weigh-ins for test customers are NOT
-        // deleted remotely: a live weigh that arrived during practice
-        // survives a clear locally too, so its remote rows stay as
-        // the weigh record (their order_id goes null when the order
-        // row is deleted).
-        const removedTestOrders = ordersRef.current.filter((o) => isTestOrderId(o.id));
-        const remainingOrders = ordersRef.current.filter((o) => !isTestOrderId(o.id));
+        // Sync (§116/§117.1): test orders go remotely too — order
+        // deletes (tombstone + map drop inside enqueueOrderDelete), so
+        // a pull cannot resurrect them on this device or re-adopt them
+        // on another. Captures and weigh-ins for test customers ARE
+        // deleted remotely too: Westin asked 2026-11-29 for EVERYTHING
+        // test out of the database when he is done playing around,
+        // reversing the old rule (a live weigh during practice used
+        // to survive a clear). The direct deletes in
+        // deleteTestRowsRemote do that work; the outbox deletes below
+        // are the fallback if a direct delete fails.
+        const removedTestOrderRemoteIds = new Set(
+          removedTestOrders.map((o) => remoteIdFor(o.id)).filter((id): id is string => typeof id === "string")
+        );
+        // Collected as each section runs, for the purge + direct
+        // deletes at the end of the clear.
+        let removedTestSaleIds: string[] = [];
+        let removedTestFeedNumbers: number[] = [];
+        let removedTestWeighInIds: string[] = [];
+        const remainingOrders = ordersRef.current.filter((o) => !isTestOrder(o));
         ordersRef.current = remainingOrders;
         setOrders(remainingOrders);
         for (const order of removedTestOrders) {
@@ -1416,10 +1454,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           setScheduled(remainingScheduled);
         }
         if (hasTestSales) {
-          const removedTestSales = salesRef.current.filter((s) => isTestOrderId(s.orderId));
-          const remainingSales = salesRef.current.filter((s) => !isTestOrderId(s.orderId));
+          const removedTestSales = salesRef.current.filter((s) =>
+            removedTestOrders.some((o) => o.id === s.orderId)
+          );
+          const remainingSales = salesRef.current.filter(
+            (s) => !removedTestOrders.some((o) => o.id === s.orderId)
+          );
           salesRef.current = remainingSales;
           setSales(remainingSales);
+          removedTestSaleIds = removedTestSales.map((s) => s.id);
           for (const sale of removedTestSales) {
             recordTombstone("sales", sale.id);
             enqueueSync("sales", { id: sale.id }, { op: "delete", deleteKey: { column: "id", value: sale.id } });
@@ -1434,13 +1477,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             !TEST_CUSTOMER_NUMBERS.includes(c.customerNumber as 901 | 902 | 903) ||
             remainingOrders.some((o) => o.customerNumber === c.customerNumber)
         );
-        // Sync (§116): removed test customers go remotely too, so a
-        // pull cannot re-adopt them after the clear.
         const removedTestCustomers = customersRef.current.filter(
           (c) =>
             TEST_CUSTOMER_NUMBERS.includes(c.customerNumber as 901 | 902 | 903) &&
             !remainingOrders.some((o) => o.customerNumber === c.customerNumber)
         );
+        const removedTestCustomerNumbers = removedTestCustomers.map((c) => c.customerNumber);
         for (const customer of removedTestCustomers) {
           recordTombstone("customers", String(customer.customerNumber));
           enqueueSync(
@@ -1448,30 +1490,69 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             {},
             { op: "delete", deleteKey: { column: "customer_number", value: customer.customerNumber } }
           );
+          // Captures and weigh-ins for a removed test customer go
+          // through the outbox too, not just the direct deletes:
+          // the direct deletes are fire-and-forget and a reload or
+          // navigation can cut them short mid-flight (proven live:
+          // the test's post-clear reload aborted them and the
+          // captures survived, because nothing else deletes them).
+          // These deletes are the fallback that survives the reload.
+          // Weigh-in lines cascade from their weigh-in, and captures
+          // have no dependents, so no further deletes are needed.
+          enqueueSync(
+            "captures",
+            {},
+            { op: "delete", deleteKey: { column: "customer_number", value: customer.customerNumber } }
+          );
+          enqueueSync(
+            "weigh_ins",
+            {},
+            { op: "delete", deleteKey: { column: "customer_number", value: customer.customerNumber } }
+          );
         }
         customersRef.current = remainingCustomers;
         setCustomers(remainingCustomers);
         if (hasTestNotifications) {
-          const remainingNotes = notificationsRef.current.filter((n) => !isTestNotificationId(n.id));
+          // Weigh-in notifications for test customers go too (Westin
+          // 2026-11-29 reversal): a live weigh during practice is
+          // test data now, not a record to keep. Scoped to customers
+          // the clear actually removes: a real order sharing customer
+          // 901 keeps its weigh notification, same guard as the
+          // customer row itself.
+          const removedNotes = notificationsRef.current.filter(
+            (n) =>
+              isTestNotificationId(n.id) ||
+              removedTestCustomerNumbers.includes(n.customerNumber)
+          );
+          removedTestWeighInIds = removedNotes.map((n) => n.id);
+          const remainingNotes = notificationsRef.current.filter(
+            (n) =>
+              !isTestNotificationId(n.id) &&
+              !removedTestCustomerNumbers.includes(n.customerNumber)
+          );
           notificationsRef.current = remainingNotes;
           setNotifications(remainingNotes);
         }
-        // Tracked test feeds go only when no remaining OPEN order
-        // uses them — the same rule as removeFeed. A feed still in
-        // use stays on the list AND stays tracked, so a later clear
-        // (once the order is done) still removes it.
-        if (testFeedNumbersRef.current.length > 0) {
+        // Test feeds 7/8/9 go whether load tracked them or not (see
+        // the gate above). A feed stays only when a remaining order
+        // uses it — ANY status, not just open: a feed delete fails
+        // the FK while any order line references it, done or not. A
+        // feed still in use stays on the list AND stays tracked, so a
+        // later clear (once the order is gone) still removes it.
+        {
+          const candidates = [...new Set([...testFeedNumbersRef.current, ...TEST_FEED_NUMBERS])];
           const stillTracked: number[] = [];
           let nextFeeds = feedsRef.current;
-          for (const feedNumber of testFeedNumbersRef.current) {
-            const inUse = remainingOrders.some(
-              (o) => o.status !== "done" && o.lines.some((l) => l.feedNumber === feedNumber)
+          for (const feedNumber of candidates) {
+            const inUse = remainingOrders.some((o) =>
+              o.lines.some((l) => l.feedNumber === feedNumber)
             );
             if (inUse) {
-              stillTracked.push(feedNumber);
+              if (testFeedNumbersRef.current.includes(feedNumber)) stillTracked.push(feedNumber);
               continue;
             }
             nextFeeds = nextFeeds.filter((f) => f.feedNumber !== feedNumber);
+            removedTestFeedNumbers.push(feedNumber);
             enqueueSync(
               "feeds",
               { feed_number: feedNumber },
@@ -1484,11 +1565,56 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           setTestFeedNumbers(stillTracked);
           void flushSync();
         }
-        if (lastDoneRef.current && isTestOrderId(lastDoneRef.current.id)) {
+        if (lastDoneRef.current && isTestOrder(lastDoneRef.current)) {
           lastDoneRef.current = null;
           lastDoneStatusRef.current = null;
           setLastDone(null);
           setLastDoneStatus(null);
+        }
+        // §117.1: purge the queued UPSERTS for test data before the
+        // direct deletes land. A stale upsert left in the queue would
+        // re-create a row the clear just deleted (customer and feed
+        // upserts have no FK to stop them), and a poisoned head that
+        // IS a test upsert would keep blocking the queue after the
+        // clear. The enqueued deletes above stay: they are the
+        // fallback that re-deletes if a direct delete failed.
+        purgeTestOutboxEntries({
+          testOrderRemoteIds: removedTestOrderRemoteIds,
+          testCustomerNumbers: removedTestCustomerNumbers,
+          removedFeedNumbers: removedTestFeedNumbers,
+          testSaleIds: new Set(removedTestSaleIds),
+          testWeighInIds: new Set(removedTestWeighInIds),
+        });
+        // §117.1: the remote half of the clear goes DIRECT, not
+        // through the outbox — a poisoned head cannot strand it.
+        // Fire-and-forget: the button already returned by the time
+        // this resolves, and the enqueued deletes above are the
+        // fallback. A failure is logged, never thrown, and never
+        // blocks the local clear.
+        const clearClient = getSupabaseClient();
+        if (clearClient) {
+          const keepOrderRemoteIds = remainingOrders
+            .map((o) => remoteIdFor(o.id))
+            .filter((id): id is string => typeof id === "string");
+          void deleteTestRowsRemote(clearClient, {
+            testOrderRemoteIds: [...removedTestOrderRemoteIds],
+            keepOrderRemoteIds,
+            removeCustomerNumbers: removedTestCustomerNumbers,
+            removeFeedNumbers: removedTestFeedNumbers,
+          }).then((result) => {
+            // Always logged, not just on error: a hung or silently
+            // empty remote clear is otherwise invisible (the local
+            // clear reports success either way).
+            console.log("clearTestOrders: remote clear deleted", result.deleted, "errors", result.errors);
+            if (result.errors.length > 0) {
+              console.warn("clearTestOrders: remote clear had errors", result.errors, result.deleted);
+            }
+          });
+        } else {
+          // Captures and weigh-ins have no outbox fallback (only the
+          // direct deletes remove them), so a missing client here
+          // means they survive the clear — say so loudly.
+          console.warn("clearTestOrders: no Supabase client, remote clear skipped (captures and weigh-ins will survive)");
         }
         // One flush for all the deletes above (orders, sales,
         // customers, feeds) — the feeds block flushes too when it

@@ -15,6 +15,7 @@ import {
   loadOutbox,
   saveOutbox,
   loadDeadLetter,
+  purgeOutboxEntries,
   isPermanentFailure,
   SYNC_OUTBOX_KEY,
   type BackendConfig,
@@ -111,6 +112,74 @@ describe("queueAdd / queueRemove (pure)", () => {
     const a = entry("feeds", "a");
     const b = entry("feeds", "b");
     expect(queueRemove([a, b], a.id)).toEqual([b]);
+  });
+
+  it("purgeOutboxEntries removes only matching entries and reports the count", () => {
+    saveOutbox([entry("feeds", "feed-7"), entry("orders", "order-1"), entry("feeds", "feed-8")]);
+    expect(purgeOutboxEntries((e) => e.table === "feeds")).toBe(2);
+    expect(loadOutbox().map((e) => e.dedupeKey)).toEqual(["order-1"]);
+    expect(purgeOutboxEntries(() => true)).toBe(1);
+    expect(loadOutbox()).toEqual([]);
+  });
+});
+
+describe("§117.1 queueAdd — a delete-lines entry always precedes its order's line upserts", () => {
+  const ORDER = "11111111-1111-4111-8111-111111111111";
+  const OTHER = "22222222-2222-4222-8222-222222222222";
+  const line = (feed: number, orderId = ORDER, id = `line-${orderId}-${feed}`): SyncEntry =>
+    createSyncEntry("order_lines", { id: `row-${feed}`, order_id: orderId, feed_number: feed, qty_lb: 100 }, {
+      dedupeKey: `order-line-${orderId}-${feed}`,
+      id,
+    });
+  const del = (orderId = ORDER, id = `del-${orderId}`): SyncEntry =>
+    createSyncEntry("order_lines", {}, {
+      op: "delete",
+      dedupeKey: `order-lines-delete-${orderId}`,
+      deleteKey: { column: "order_id", value: orderId },
+      id,
+    });
+  const feedEntry = (feed: number): SyncEntry =>
+    createSyncEntry("feeds", { n: 1 }, { dedupeKey: `feed-${feed}`, id: `e-feeds-feed-${feed}` });
+
+  it("lines enqueued first, delete appended later: the delete moves before the lines", () => {
+    const q = queueAdd(queueAdd(queueAdd([], line(7)), line(8)), del());
+    expect(q.map((e) => e.id)).toEqual([`del-${ORDER}`, `line-${ORDER}-7`, `line-${ORDER}-8`]);
+  });
+
+  it("the verified-live inversion: a heal replacing a line in place while a delete sits after it puts the line back after the delete", () => {
+    // Pass 1's surviving queue, as the verify agent traced it: the
+    // new line entry in the OLD line's slot, the new delete appended
+    // after it. Any later queueAdd must repair that order.
+    const inverted = [line(7), del()];
+    const q = queueAdd(inverted, feedEntry(7));
+    expect(q.map((e) => e.id)).toEqual([`del-${ORDER}`, `line-${ORDER}-7`, "e-feeds-feed-7"]);
+  });
+
+  it("replacing a line upsert in place never moves it before its delete", () => {
+    const q0 = queueAdd(queueAdd([], del()), line(7));
+    const replaced = createSyncEntry(
+      "order_lines",
+      { id: "row-7-new", order_id: ORDER, feed_number: 7, qty_lb: 200 },
+      { dedupeKey: `order-line-${ORDER}-7`, id: "line-new" }
+    );
+    const q = queueAdd(q0, replaced);
+    expect(q.map((e) => e.id)).toEqual([`del-${ORDER}`, `line-${ORDER}-7`]);
+    expect(q[1].row).toMatchObject({ qty_lb: 200 });
+  });
+
+  it("repeated deletes for one order coalesce to a single delete, still before the lines", () => {
+    const q = queueAdd(queueAdd(queueAdd([], line(7)), del()), del());
+    expect(q.filter((e) => e.op === "delete")).toHaveLength(1);
+    expect(q.map((e) => e.id)).toEqual([`del-${ORDER}`, `line-${ORDER}-7`]);
+  });
+
+  it("a delete never moves lines belonging to another order", () => {
+    const q = queueAdd(queueAdd(queueAdd([], line(7, OTHER)), line(7)), del());
+    expect(q.map((e) => e.id)).toEqual([
+      `line-${OTHER}-7`,
+      `del-${ORDER}`,
+      `line-${ORDER}-7`,
+    ]);
   });
 });
 
