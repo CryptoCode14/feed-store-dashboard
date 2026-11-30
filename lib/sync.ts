@@ -723,8 +723,27 @@ export function mergeOrders(
       const remoteUpdatedAtMs = parseMs(row.updated_at) ?? 0;
       const localUpdatedAtMs = current.updatedAtMs ?? 0;
 
-      if (remoteUpdatedAtMs <= localUpdatedAtMs) {
+      if (remoteUpdatedAtMs < localUpdatedAtMs) {
         localWins.push(current);
+        continue;
+      }
+
+      if (remoteUpdatedAtMs === localUpdatedAtMs) {
+        // Tie: same version on both sides. The common case is this
+        // device's own echo, or a row this device already adopted —
+        // its local updatedAtMs IS the remote updated_at, so the next
+        // pull always ties. Treating a tie as a local win used to heal
+        // it with a FRESH stamp, which re-wrote the row with a newer
+        // timestamp; every other device then adopted the stale values
+        // and healed in turn, so the order's updated_at ratcheted up
+        // forever and a genuinely newer change from another device
+        // (a phone's mark-done) was out-stamped and reverted (§116.16
+        // probe: the done upsert landed, then "weighing" kept
+        // re-appearing with a newer updated_at). A tie now keeps the
+        // local copy and heals nothing: the local values are already
+        // on the remote row, so there is nothing to push up. Only a
+        // strictly newer local copy heals. Same-millisecond divergent
+        // writes stay split until one side writes a newer stamp.
         continue;
       }
 
@@ -784,8 +803,17 @@ export function mergeFeeds(
 
     const current = working[matchedIndex];
     const localUpdatedAtMs = current.updatedAtMs ?? 0;
-    if (remoteUpdatedAtMs <= localUpdatedAtMs) {
+    if (remoteUpdatedAtMs < localUpdatedAtMs) {
       localWins.push(current);
+      continue;
+    }
+
+    if (remoteUpdatedAtMs === localUpdatedAtMs) {
+      // Tie: same version on both sides — keep the local copy and
+      // heal nothing. See mergeOrders: healing a tie with a fresh
+      // stamp re-writes the row with a newer timestamp and every
+      // device heals in turn, ratcheting updated_at forever and
+      // out-stamping a genuinely newer change from another device.
       continue;
     }
 

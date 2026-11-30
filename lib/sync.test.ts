@@ -413,6 +413,59 @@ describe("mergeOrders", () => {
     expect(result.localWins[0].id).toBe("ord-16-1");
   });
 
+  it("equal timestamps are a tie: local kept, NO local win (no heal loop, §116.16)", () => {
+    // The probe proved the loop: a device adopts a remote row, so its
+    // local updatedAtMs EQUALS the remote updated_at; the next pull
+    // tied, and the old `<=` rule healed the tie with a fresh stamp,
+    // re-writing the row with a newer timestamp. Every device healed
+    // in turn, updated_at ratcheted up forever, and a phone's
+    // genuinely newer mark-done was out-stamped and reverted. A tie
+    // is the same version on both sides, so there is nothing to push
+    // up: keep the local copy and heal nothing.
+    const local = [testOrder({ status: "weighing", updatedAtMs: Date.parse(STAMP) })];
+    const result = mergeOrders(
+      local,
+      [remoteOrderRow({ status: "done", updated_at: STAMP })],
+      [remoteLineRow()],
+      [],
+      { "ord-16-1": REMOTE_UUID },
+      [],
+      lookup
+    );
+    expect(result.orders[0].status).toBe("weighing");
+    expect(result.localWins).toHaveLength(0);
+  });
+
+  it("adopt then re-merge the same row is stable: no local win on the second merge (§116.16)", () => {
+    // The loop in miniature: adopt a newer remote row, then merge the
+    // same row again (what the next pull sees). The adopted copy's
+    // updatedAtMs equals the remote updated_at, so the second merge
+    // ties — and must not report a win, or the store would heal it
+    // with a fresh stamp and start ratcheting updated_at.
+    const first = mergeOrders(
+      [testOrder({ updatedAtMs: Date.parse(OLDER) })],
+      [remoteOrderRow({ status: "done", updated_at: NEWER })],
+      [remoteLineRow()],
+      [],
+      { "ord-16-1": REMOTE_UUID },
+      [],
+      lookup
+    );
+    expect(first.orders[0].status).toBe("done");
+    expect(first.localWins).toHaveLength(0);
+    const second = mergeOrders(
+      first.orders,
+      [remoteOrderRow({ status: "done", updated_at: NEWER })],
+      [remoteLineRow()],
+      [],
+      first.idMap,
+      [],
+      lookup
+    );
+    expect(second.orders[0].status).toBe("done");
+    expect(second.localWins).toHaveLength(0);
+  });
+
   it("unmatched remote is adopted with local id = remote uuid, prepended, identity mapped", () => {
     const local = [testOrder()];
     const result = mergeOrders(
@@ -474,6 +527,19 @@ describe("mergeFeeds", () => {
     expect(result.feeds[1]).toMatchObject({ feedNumber: 8, feedName: "Barley" });
     expect(result.localWins).toHaveLength(1);
     expect(result.localWins[0].feedNumber).toBe(7);
+  });
+
+  it("equal timestamps are a tie: local kept, NO local win (no heal loop, §116.16)", () => {
+    // Same tie rule as mergeOrders: an adopted feed's updatedAtMs
+    // equals the remote updated_at, so the next pull ties — and must
+    // not heal with a fresh stamp, or the feed row ratchets forever.
+    const local = [{ feedNumber: 7, feedName: "Cracked Corn", pricePerLb: 0.32, updatedAtMs: Date.parse(STAMP) }];
+    const remote: RemoteFeedRow[] = [
+      { feed_number: 7, feed_name: "Cracked Corn", price_per_lb: 0.5, updated_at: STAMP },
+    ];
+    const result = mergeFeeds(local, remote, []);
+    expect(result.feeds[0].pricePerLb).toBe(0.32);
+    expect(result.localWins).toHaveLength(0);
   });
 
   it("tombstoned feed is skipped", () => {
