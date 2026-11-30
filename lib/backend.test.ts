@@ -22,6 +22,7 @@ import {
   type SyncEntry,
 } from "./backend";
 import { saleRecordForOrder, type Order } from "./data";
+import { loadSeenRemoteOrderIds, loadSeenRemoteWeighInIds } from "./seenRemote";
 
 const CONFIG: BackendConfig = { url: "https://example.supabase.co", anonKey: "anon-key" };
 
@@ -277,6 +278,29 @@ describe("outbox + flushSync (no network in tests: stub fetch)", () => {
     ]);
     expect(authHeaders).toEqual(["Bearer session-token", "Bearer session-token"]);
     expect(loadOutbox()).toEqual([]);
+  });
+
+  it("flushSync marks a 2xx orders/weigh_ins upsert seen (§117.2) and never marks a failure", async () => {
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "anon-key";
+    enqueueSync("orders", { id: "11111111-1111-4111-8111-111111111111" }, { op: "upsert", dedupeKey: "order-1" });
+    enqueueSync("weigh_ins", { id: "22222222-2222-4222-8222-222222222222" }, { op: "upsert", dedupeKey: "weigh-in-1" });
+    enqueueSync("feeds", { feed_number: 7 }, { dedupeKey: "feed-7" });
+    const fetchStub = vi.fn(async () => ({ ok: true, status: 201 }));
+    const result = await flushSync(fetchStub, sessionToken);
+    expect(result).toEqual({ flushed: 3, remaining: 0 });
+    expect(loadSeenRemoteOrderIds()).toEqual(new Set(["11111111-1111-4111-8111-111111111111"]));
+    expect(loadSeenRemoteWeighInIds()).toEqual(new Set(["22222222-2222-4222-8222-222222222222"]));
+  });
+
+  it("flushSync never marks seen when the upsert fails", async () => {
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "anon-key";
+    enqueueSync("orders", { id: "11111111-1111-4111-8111-111111111111" }, { op: "upsert", dedupeKey: "order-1" });
+    const fetchStub = vi.fn(async () => ({ ok: false, status: 500 }));
+    const result = await flushSync(fetchStub, sessionToken);
+    expect(result).toEqual({ flushed: 0, remaining: 1 });
+    expect(loadSeenRemoteOrderIds().size).toBe(0);
   });
 
   it("flushSync stops at the first failure and keeps the rest queued", async () => {

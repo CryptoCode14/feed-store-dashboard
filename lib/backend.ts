@@ -12,6 +12,7 @@
 //   NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY
 
 import type { Customer, FeedItem, SaleRecord } from "./data";
+import { markSeenRemoteOrderIds, markSeenRemoteWeighInIds } from "./seenRemote";
 
 export interface BackendConfig {
   url: string;
@@ -572,6 +573,16 @@ async function flushSyncPasses(
         failedRowJson = rowJson;
         failedAttempts = entry.attempts + 1;
         break;
+      }
+
+      // §117.2: a 2xx upsert is proof the row exists remotely. Mark
+      // its id seen, so a later pull that finds it absent knows it
+      // was DELETED elsewhere (drop) instead of never landed (heal).
+      // Only on res.ok — a failure or a dead-letter never marks.
+      // Deletes never mark: a deleted row must not become "seen".
+      if (entry.op === "upsert" && entry.row && typeof entry.row.id === "string") {
+        if (entry.table === "orders") markSeenRemoteOrderIds([entry.row.id]);
+        else if (entry.table === "weigh_ins") markSeenRemoteWeighInIds([entry.row.id]);
       }
 
       settled.push({ id: entry.id, rowJson });

@@ -55,6 +55,12 @@ import {
   type RemoteWeighInLineRow,
 } from "./sync";
 import { loadOutbox, saveOutbox, createSyncEntry } from "./backend";
+import {
+  loadSeenRemoteOrderIds,
+  loadSeenRemoteWeighInIds,
+  markSeenRemoteOrderIds,
+  markSeenRemoteWeighInIds,
+} from "./seenRemote";
 import type { Order, FeedLine, Customer, SaleRecord } from "./data";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -1482,5 +1488,199 @@ describe("§117.1 test clear — direct deletes + outbox purge", () => {
         ctx
       )
     ).toBe(false);
+  });
+});
+
+describe("§117.2 drop path — a clear must actually clear the other device", () => {
+  it("mergeOrders: an adopted order absent remotely DROPS (and its id-map entry goes), never heals", () => {
+    // The live 2026-11-30 probe: front cleared, TV still showed all 3
+    // test tickets after 60 s with no reload. The adopted order was
+    // never healed (§117.1) but never dropped either — the merge had
+    // no drop path, so it stayed local forever.
+    const local = [testOrder({ id: REMOTE_UUID, customerNumber: 901, customerName: "TEST - Patel" })];
+    const result = mergeOrders(local, [], [], [], { [REMOTE_UUID]: REMOTE_UUID }, [], lookup);
+    expect(result.orders).toHaveLength(0);
+    expect(result.droppedIds).toEqual([REMOTE_UUID]);
+    expect(result.missingRemoteWins).toHaveLength(0);
+    expect(result.localWins).toHaveLength(0);
+    expect(result.idMap[REMOTE_UUID]).toBeUndefined();
+  });
+
+  it("mergeOrders: a locally-created order whose mapped id was never seen HEALS (the §117 random-order case)", () => {
+    const local = [testOrder({ updatedAtMs: Date.now() })];
+    const result = mergeOrders(local, [], [], [], { "ord-16-1": REMOTE_UUID }, [], lookup);
+    expect(result.orders).toHaveLength(1);
+    expect(result.droppedIds).toHaveLength(0);
+    expect(result.missingRemoteWins).toHaveLength(1);
+    expect(result.missingRemoteWins[0].id).toBe("ord-16-1");
+  });
+
+  it("mergeOrders: a locally-created order whose mapped id WAS seen remotely DROPS and never heals", () => {
+    // The resurrection case: device B created the order, its flush
+    // landed (or a pull saw it), device A cleared it. B must not
+    // heal it back on the next pull.
+    const local = [testOrder({ updatedAtMs: Date.now() })];
+    const result = mergeOrders(
+      local,
+      [],
+      [],
+      [],
+      { "ord-16-1": REMOTE_UUID },
+      [],
+      lookup,
+      new Set([REMOTE_UUID])
+    );
+    expect(result.orders).toHaveLength(0);
+    expect(result.droppedIds).toEqual(["ord-16-1"]);
+    expect(result.missingRemoteWins).toHaveLength(0);
+    expect(result.idMap["ord-16-1"]).toBeUndefined();
+  });
+
+  it("mergeOrders: a real order present remotely is never dropped", () => {
+    const local = [testOrder({ updatedAtMs: Date.parse(OLDER) })];
+    const result = mergeOrders(
+      local,
+      [remoteOrderRow({ status: "incoming", updated_at: STAMP })],
+      [remoteLineRow()],
+      [],
+      { "ord-16-1": REMOTE_UUID },
+      [],
+      lookup,
+      new Set([REMOTE_UUID])
+    );
+    expect(result.orders).toHaveLength(1);
+    expect(result.droppedIds).toHaveLength(0);
+    expect(result.orders[0].id).toBe("ord-16-1");
+  });
+
+  it("mergeOrders: a stale never-seen local order is kept (not dropped, not healed)", () => {
+    const staleMs = Date.now() - MISSING_REMOTE_HEAL_WINDOW_MS - 1000;
+    const local = [testOrder({ updatedAtMs: staleMs, createdAtMs: staleMs })];
+    const result = mergeOrders(local, [], [], [], { "ord-16-1": REMOTE_UUID }, [], lookup);
+    expect(result.orders).toHaveLength(1);
+    expect(result.droppedIds).toHaveLength(0);
+    expect(result.missingRemoteWins).toHaveLength(0);
+  });
+
+  it("mergeNotifications: a seen weigh-in absent remotely drops; an unseen one is kept", () => {
+    const seenNote = {
+      id: "weighin-seen",
+      customerNumber: 16,
+      lines: [{ feedNumber: 7, fullWeightLb: 230, netLb: 130 }],
+      receivedAt: Date.parse(STAMP),
+    };
+    const unseenNote = {
+      id: "weighin-local",
+      customerNumber: 16,
+      lines: [{ feedNumber: 7, fullWeightLb: 230, netLb: 130 }],
+      receivedAt: Date.parse(STAMP),
+    };
+    const merged = mergeNotifications(
+      [seenNote, unseenNote],
+      [],
+      [],
+      {},
+      new Set(["weighin-seen"])
+    );
+    expect(merged.map((n) => n.id)).toEqual(["weighin-local"]);
+  });
+
+  function fakeClient1172(rowsFor: (table: string) => unknown[] | { error: string }): SupabaseClient {
+    return {
+      from: (table: string) => ({
+        select: async () => {
+          const rows = rowsFor(table);
+          if (rows && typeof rows === "object" && !Array.isArray(rows) && "error" in rows) {
+            return { data: null, error: { message: (rows as { error: string }).error } };
+          }
+          return { data: rows as unknown[], error: null };
+        },
+      }),
+    } as unknown as SupabaseClient;
+  }
+
+  it("pullBoard: an adopted order absent remotely drops and is reported in droppedOrderIds", async () => {
+    saveIdMap({ [REMOTE_UUID]: REMOTE_UUID });
+    const client = fakeClient1172(() => []);
+    const pulled = await pullBoard(
+      client,
+      () => ({
+        orders: [testOrder({ id: REMOTE_UUID, customerNumber: 901, customerName: "TEST - Patel" })],
+        feeds: [],
+        customers: [],
+        sales: [],
+        notifications: [],
+      }),
+      lookup
+    );
+    expect(pulled).not.toBeNull();
+    expect(pulled!.orders).toHaveLength(0);
+    expect(pulled!.droppedOrderIds).toEqual([REMOTE_UUID]);
+    // The pruned id map is persisted, so the next pull cannot re-adopt it.
+    expect(loadIdMap()[REMOTE_UUID]).toBeUndefined();
+  });
+
+  it("pullBoard: a seen locally-created order drops; a never-seen one heals", async () => {
+    const localOrder = testOrder({ updatedAtMs: Date.now() });
+    const snapshot = () => ({
+      orders: [localOrder],
+      feeds: [],
+      customers: [],
+      sales: [],
+      notifications: [],
+    });
+    const emptyClient = fakeClient1172(() => []);
+    saveIdMap({ "ord-16-1": REMOTE_UUID });
+
+    const healed = await pullBoard(emptyClient, snapshot, lookup);
+    expect(healed).not.toBeNull();
+    expect(healed!.orders).toHaveLength(1);
+    expect(healed!.droppedOrderIds).toHaveLength(0);
+    expect(healed!.localMissingRemoteWins).toHaveLength(1);
+
+    markSeenRemoteOrderIds([REMOTE_UUID]);
+    const dropped = await pullBoard(emptyClient, snapshot, lookup);
+    expect(dropped).not.toBeNull();
+    expect(dropped!.orders).toHaveLength(0);
+    expect(dropped!.droppedOrderIds).toEqual(["ord-16-1"]);
+    expect(dropped!.localMissingRemoteWins).toHaveLength(0);
+  });
+
+  it("pullBoard: a successful pull marks its remote ids seen; a failed pull marks nothing and drops nothing", async () => {
+    const okClient = fakeClient1172((table) => {
+      if (table === "orders") return [remoteOrderRow()];
+      if (table === "order_lines") return [remoteLineRow()];
+      return [];
+    });
+    const pulled = await pullBoard(okClient, () => ({ orders: [], feeds: [], customers: [], sales: [], notifications: [] }), lookup);
+    expect(pulled).not.toBeNull();
+    expect(loadSeenRemoteOrderIds().has(REMOTE_UUID)).toBe(true);
+
+    localStorage.clear();
+    const badClient = fakeClient1172((table) => {
+      if (table === "orders") return { error: "boom" };
+      return [];
+    });
+    const failed = await pullBoard(
+      badClient,
+      () => ({
+        orders: [testOrder({ id: REMOTE_UUID, customerNumber: 901, customerName: "TEST - Patel" })],
+        feeds: [],
+        customers: [],
+        sales: [],
+        notifications: [],
+      }),
+      lookup
+    );
+    expect(failed).toBeNull();
+    expect(loadSeenRemoteOrderIds().size).toBe(0);
+  });
+
+  it("seen-remote sets: mark/load round-trips and dedupes", () => {
+    markSeenRemoteOrderIds([REMOTE_UUID, REMOTE_UUID, REMOTE_UUID_2]);
+    expect(loadSeenRemoteOrderIds()).toEqual(new Set([REMOTE_UUID, REMOTE_UUID_2]));
+    markSeenRemoteWeighInIds(["w-1"]);
+    expect(loadSeenRemoteWeighInIds()).toEqual(new Set(["w-1"]));
+    expect(loadSeenRemoteOrderIds().has("w-1")).toBe(false);
   });
 });

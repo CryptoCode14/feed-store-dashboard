@@ -14,13 +14,18 @@
 #     written, nothing can reach the live project. The grep excludes
 #     the live specs (§116 auth/cross-device AND the §117 empty-feeds
 #     spec, which needs .env.local + STORE_TEST_PASSWORD and throws
-#     in a backend-less run); the §117 spec runs separately, live.
-#   Pass 2 — the 4 live tests (auth.spec.ts + cross-device-sync.spec.ts),
-#     normal build, store-user session via STORE_TEST_PASSWORD. The two
-#     files run as SEPARATE invocations, not in parallel: both fronts
-#     auto-assign customer #1 on a fresh profile and customers has
-#     customer_number as its primary key, so parallel runs would fight
-#     over the same customer row and each other's cleanup-by-number.
+#     in a backend-less run, AND the §117.1 test-clear + §117.2
+#     test-clear-1172 specs, which need the live project too); the
+#     §117 empty-feeds spec runs separately, live.
+#   Pass 2 — the 5 live tests (auth.spec.ts + cross-device-sync.spec.ts
+#     + test-clear-1172.spec.ts), normal build, store-user session via
+#     STORE_TEST_PASSWORD. The three files run as SEPARATE invocations,
+#     not in parallel: both fronts auto-assign customer #1 on a fresh
+#     profile and customers has customer_number as its primary key, so
+#     parallel runs would fight over the same customer row and each
+#     other's cleanup-by-number. Order matters: test-clear-1172 runs
+#     LAST because it needs the project empty at start and leaves it
+#     empty (the cross-device spec's guard requires the same).
 # Both passes must be green; the exit code is non-zero if either fails.
 # .env.local is always restored, even on failure (trap).
 set -u
@@ -55,6 +60,7 @@ if [ -z "${STORE_TEST_PASSWORD:-}" ]; then
 fi
 npx playwright test e2e/auth.spec.ts || PASS2_RC=$?
 npx playwright test e2e/cross-device-sync.spec.ts || PASS2_RC=$?
+npx playwright test e2e/test-clear-1172.spec.ts || PASS2_RC=$?
 
 echo "=== pass 1 (board, local-only) rc=$PASS1_RC | pass 2 (live) rc=$PASS2_RC ==="
 if [ "$PASS1_RC" -ne 0 ] || [ "$PASS2_RC" -ne 0 ]; then exit 1; fi

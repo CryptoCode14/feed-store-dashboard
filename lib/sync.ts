@@ -6,10 +6,25 @@
 // v1 limit: a remote DELETE only reaches devices subscribed when it happens.
 // Pull-absence alone never deletes locally; a device that was offline keeps
 // the stale row until it next mutates it.
+//
+// §117.2 qualifies that: pull-absence DOES drop a local order when the
+// absence is authoritative — the pull completed (pullBoard returns null
+// on ANY query error, so a merge only ever runs on a complete pull) and
+// the order is either adopted (its local id IS its remote uuid, so it
+// landed remotely at least once) or its mapped remote id is in the
+// seen-remote set (this device confirmed the row existed). A local
+// order whose mapped id was never seen is still healed when recent:
+// absence there means "never landed", not "deleted elsewhere".
 
 import type { Customer, FeedItem, FeedLine, Order, SaleRecord } from "./data";
 import { feedName } from "./data";
 import { enqueueSync, flushSync, feedSyncRow, purgeOutboxEntries, type SyncEntry } from "./backend";
+import {
+  loadSeenRemoteOrderIds,
+  loadSeenRemoteWeighInIds,
+  markSeenRemoteOrderIds,
+  markSeenRemoteWeighInIds,
+} from "./seenRemote";
 import { TEST_CUSTOMER_NUMBERS } from "./testMode";
 import { getSupabaseClient } from "./supabaseClient";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -1026,7 +1041,8 @@ export function mergeOrders(
   remoteCaptures: RemoteCaptureRow[],
   idMap: Record<string, string>,
   tombstones: SyncTombstone[],
-  priceLookup: PriceLookup
+  priceLookup: PriceLookup,
+  seenRemoteOrderIds: Set<string> = new Set()
 ): {
   orders: Order[];
   idMap: Record<string, string>;
@@ -1034,6 +1050,7 @@ export function mergeOrders(
   lineWins: Order[];
   missingRemoteWins: Order[];
   captureWins: CaptureHealInput[];
+  droppedIds: string[];
 } {
   const nextIdMap: Record<string, string> = { ...idMap };
   const working: Order[] = local.slice();
@@ -1158,25 +1175,60 @@ export function mergeOrders(
   // device's own clear removes the local copy too, so it cannot heal
   // its own delete. Note the id alone cannot distinguish: the New
   // order form mints bare-uuid ids for real orders as well.
+  //
+  // §117.2: "never healed" was not enough — the adopted order was
+  // KEPT locally forever, because this loop only ever decided heal
+  // vs keep, and the merge has no drop path (proven live 2026-11-30:
+  // front cleared, TV still showed all 3 test tickets after 60 s
+  // with no reload, realtime DELETEs arriving and pulls finishing).
+  // An adopted order absent remotely after a complete pull is now
+  // DROPPED: removed from the merged list and its id-map entry
+  // deleted, so the store (which replaces state with the merged
+  // list) drops it with no reload. Same for a locally-created order
+  // whose mapped remote id is in the seen-remote set: this device
+  // confirmed the row existed, so its absence means another device
+  // deleted it, and healing it would resurrect that delete on every
+  // pull. A mapped id NEVER seen is still healed when recent — the
+  // row may never have landed, which is the §117 heal case (Westin's
+  // random order). The drop only ever runs inside mergeOrders, which
+  // pullBoard calls only after ALL nine SELECTs succeed, so a failed
+  // or partial pull can never drop anything.
   const remoteIds = new Set(remoteOrders.map((r) => r.id));
+  const droppedIds: string[] = [];
   for (const order of local) {
     const mappedId = nextIdMap[order.id];
     if (mappedId !== undefined && remoteIds.has(mappedId)) continue;
     if (mappedId !== undefined && tombstonedIn(tombstones, "orders", mappedId)) continue;
-    if (mappedId === order.id) continue;
+    if (mappedId === order.id) {
+      // Adopted: the row landed remotely at least once and is gone now.
+      droppedIds.push(order.id);
+      delete nextIdMap[order.id];
+      continue;
+    }
+    if (mappedId !== undefined && seenRemoteOrderIds.has(mappedId)) {
+      // Locally created, but this device confirmed the row existed
+      // remotely (flush 2xx or an earlier pull saw it) and it is gone
+      // now: deleted elsewhere. Drop, never heal — healing would
+      // resurrect the other device's clear on every pull.
+      droppedIds.push(order.id);
+      delete nextIdMap[order.id];
+      continue;
+    }
     if (Date.now() - (order.updatedAtMs ?? order.createdAtMs ?? 0) > MISSING_REMOTE_HEAL_WINDOW_MS) continue;
     missingRemoteWins.push(order);
   }
 
   adopted.sort((a, b) => b.createdAtMs - a.createdAtMs);
 
+  const dropped = new Set(droppedIds);
   return {
-    orders: [...adopted.map((entry) => entry.order), ...working],
+    orders: [...adopted.map((entry) => entry.order), ...working.filter((order) => !dropped.has(order.id))],
     idMap: nextIdMap,
     localWins,
     lineWins,
     missingRemoteWins,
     captureWins,
+    droppedIds,
   };
 }
 export function mergeFeeds(
@@ -1372,13 +1424,22 @@ export function mergeSales(
  * received time. Pruning (today / last 20) is the store's job after applying,
  * never the merge's. `_idMap` is accepted only to keep the merge signatures
  * uniform; it is intentionally unused here.
+ *
+ * §117.2: a notification whose weigh-in id is in the seen-remote set and
+ * is absent remotely is dropped — the weigh-in existed and was deleted
+ * elsewhere (a test clear deletes weigh-ins), so a TV that showed the
+ * banner must lose it with no reload, same as its orders. A notification
+ * never seen remotely is kept: it may be a local weigh-in whose upsert
+ * has not landed yet, and dropping it would eat a fresh weigh-in.
  */
 export function mergeNotifications(
   local: WeighNotification[],
   remoteWeighIns: RemoteWeighInRow[],
   remoteLines: RemoteWeighInLineRow[],
   _idMap: Record<string, string>,
+  seenRemoteWeighInIds: Set<string> = new Set()
 ): WeighNotification[] {
+  const remoteIds = new Set<string>((remoteWeighIns ?? []).map((row) => String(row.id)));
   const knownIds = new Set<string>(local.map((notification) => notification.id));
 
   const linesByWeighIn = new Map<string, RemoteWeighInLineRow[]>();
@@ -1389,7 +1450,11 @@ export function mergeNotifications(
     else linesByWeighIn.set(key, [line]);
   }
 
-  const out: WeighNotification[] = [...local];
+  const out: WeighNotification[] = [];
+  for (const notification of local) {
+    if (seenRemoteWeighInIds.has(notification.id) && !remoteIds.has(notification.id)) continue;
+    out.push(notification);
+  }
 
   for (const row of remoteWeighIns ?? []) {
     if (knownIds.has(row.id)) continue;
@@ -1434,6 +1499,11 @@ export interface PulledState {
   localMissingRemoteWins: Order[];
   localCaptureWins: CaptureHealInput[];
   localFeedWins: FeedItem[];
+  /** Local order ids the merge dropped (§117.2): adopted or seen-remote
+   *  orders absent remotely after a complete pull. The store replaces
+   *  state with `orders`, which already excludes them; this list is
+   *  for logging / tests. */
+  droppedOrderIds: string[];
 }
 export interface SyncHost {
   getSnapshot: () => SyncSnapshot;
@@ -1530,6 +1600,13 @@ export async function pullBoard(
 
     const idMap = loadIdMap() ?? {};
     const tombstones = loadTombstones();
+    // §117.2 seen sets: loaded BEFORE the merge (the merge decides
+    // drop-vs-heal against what this device had confirmed BEFORE this
+    // pull), then extended with this pull's remote ids and saved —
+    // only here, after all nine SELECTs succeeded, so a failed or
+    // partial pull neither drops nor marks anything seen.
+    const seenOrderIds = loadSeenRemoteOrderIds();
+    const seenWeighInIds = loadSeenRemoteWeighInIds();
 
     // Snapshot local state HERE, after the fetch — see the doc comment
     // above. Anything added locally during the round trip is in this
@@ -1554,6 +1631,7 @@ export async function pullBoard(
       idMap,
       tombstones,
       mergedFeedLookup,
+      seenOrderIds,
     );
 
     const customers = mergeCustomers(local.customers, remoteCustomers, tombstones);
@@ -1563,7 +1641,19 @@ export async function pullBoard(
       remoteWeighIns,
       remoteWeighInLines,
       orderMerge.idMap,
+      seenWeighInIds,
     );
+
+    // §117.2: this pull completed, so every remote id in it is now
+    // confirmed to exist. Mark them seen for the NEXT pull's
+    // drop-vs-heal decision. (The merge above already ran against
+    // the pre-pull sets.)
+    try {
+      markSeenRemoteOrderIds(remoteOrders.map((row) => row.id));
+      markSeenRemoteWeighInIds(remoteWeighIns.map((row) => row.id));
+    } catch (err) {
+      console.warn("board sync: could not persist seen-remote sets after pull", err);
+    }
 
     try {
       saveIdMap(orderMerge.idMap);
@@ -1582,6 +1672,7 @@ return {
       localMissingRemoteWins: orderMerge.missingRemoteWins,
       localCaptureWins: orderMerge.captureWins,
       localFeedWins: feedMerge.localWins,
+      droppedOrderIds: orderMerge.droppedIds,
     };
   } catch (err) {
     console.warn("board sync: pull failed", err);
