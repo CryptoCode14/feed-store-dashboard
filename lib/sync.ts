@@ -9,7 +9,7 @@
 
 import type { Customer, FeedItem, FeedLine, Order, SaleRecord } from "./data";
 import { feedName } from "./data";
-import { enqueueSync, flushSync } from "./backend";
+import { enqueueSync, flushSync, feedSyncRow } from "./backend";
 import { getSupabaseClient } from "./supabaseClient";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
@@ -300,10 +300,31 @@ export function weighInLinesToRemoteRows(
   }));
 }
 
+export interface FeedLineRef { feedNumber: number; feedName: string; pricePerLb: number; }
+export function enqueueFeedUpserts(lines: FeedLineRef[]): void {
+  try {
+    const seen = new Set<number>();
+    for (const line of lines) {
+      if (seen.has(line.feedNumber)) continue;
+      seen.add(line.feedNumber);
+      enqueueSync("feeds", feedSyncRow(line), {
+        op: "upsert",
+        dedupeKey: `feed-${line.feedNumber}`,
+        onConflict: "ignore",
+      });
+    }
+  } catch (error) {
+    console.warn("enqueueFeedUpserts failed", error);
+  }
+}
+
 export function enqueueOrderSync(order: Order, updatedAtIso?: string): string | null {
   try {
     const remoteId = ensureRemoteId(order.id);
     const stamp = updatedAtIso ?? new Date().toISOString();
+
+    // feeds first so the line upserts never hit the feed FK
+    enqueueFeedUpserts(order.lines);
 
     const orderEntry = enqueueSync("orders", orderToRemoteRow(order, remoteId, stamp), {
       op: "upsert",
@@ -330,7 +351,6 @@ export function enqueueOrderSync(order: Order, updatedAtIso?: string): string | 
     return null;
   }
 }
-
 export function enqueueOrderDelete(localId: string): boolean {
   try {
     const remoteId = remoteIdFor(localId);
@@ -359,9 +379,16 @@ export function enqueueCaptureSync(input: {
   orderLocalId: string | null;
   createdAtMs: number;
   updatedAtIso: string;
+  feedName?: string;
+  pricePerLb?: number;
 }): void {
   try {
     const orderRemoteId = input.orderLocalId ? remoteIdFor(input.orderLocalId) ?? null : null;
+
+    if (input.feedName !== undefined && input.pricePerLb !== undefined) {
+      enqueueFeedUpserts([{ feedNumber: input.feedNumber, feedName: input.feedName, pricePerLb: input.pricePerLb }]);
+    }
+
     enqueueSync(
       "captures",
       captureToRemoteRow({
@@ -384,7 +411,6 @@ export function enqueueCaptureSync(input: {
     console.warn("enqueueCaptureSync failed", error);
   }
 }
-
 export function enqueueWeighInSync(input: {
   id: string;
   customerNumber: number;
@@ -397,6 +423,11 @@ export function enqueueWeighInSync(input: {
     if (!isUuid(input.id)) return;
 
     const orderRemoteId = input.orderLocalId ? remoteIdFor(input.orderLocalId) ?? null : null;
+
+    // Feeds first. The live schema has no FK on weigh_in_lines.feed_number
+    // (verified 2026-11-29 via pg_constraint), but feeds-first is kept so the
+    // invariant holds uniformly: a writer never references a feed it did not enqueue.
+    enqueueFeedUpserts(input.lines);
 
     enqueueSync(
       "weigh_ins",
@@ -427,7 +458,6 @@ export function enqueueWeighInSync(input: {
     console.warn("enqueueWeighInSync failed", error);
   }
 }
-
 export function enqueueFeedDeleteSync(feedNumber: number): void {
   try {
     recordTombstone("feeds", String(feedNumber));
@@ -686,6 +716,56 @@ export function remoteOrderToLocal(
   };
 }
 
+export interface CaptureHealInput {
+  orderLocalId: string;
+  customerNumber: number;
+  feedNumber: number;
+  tareLb: number | null;
+  fullWeightLb: number;
+  netLb: number;
+  createdAtMs: number;
+  updatedAtIso: string;
+}
+
+// A local order with no remote row is healed only when it was created/modified
+// within this window; an older order absent remotely was most likely deleted by
+// another device, and healing it would resurrect a deleted order (pull-absence
+// alone never deletes locally, so a stale device keeps showing it locally anyway).
+export const MISSING_REMOTE_HEAL_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+function healHash32(input: string, seed: number): number {
+  let h = seed >>> 0;
+  for (let i = 0; i < input.length; i += 1) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+    h ^= h >>> 13;
+    h = Math.imul(h, 0x5bd1e995) >>> 0;
+    h ^= h >>> 15;
+  }
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x85ebca6b) >>> 0;
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35) >>> 0;
+  h ^= h >>> 16;
+  return h >>> 0;
+}
+
+// Deterministic uuid for a healed capture row. Repeated heals before the
+// capture lands must upsert the SAME row id, not mint duplicate capture rows.
+export function healCaptureId(orderRemoteId: string, feedNumber: number): string {
+  const source = `capture-heal:${orderRemoteId}:${feedNumber}`;
+  let hex = [
+    healHash32(source, 0x811c9dc5),
+    healHash32(source, 0x9e3779b9),
+    healHash32(source, 0x85ebca6b),
+    healHash32(source, 0xc2b2ae35),
+  ]
+    .map((part) => part.toString(16).padStart(8, "0"))
+    .join("");
+
+  hex = `${hex.slice(0, 12)}4${hex.slice(13, 16)}8${hex.slice(17)}`;
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
 export function mergeOrders(
   local: Order[],
   remoteOrders: RemoteOrderRow[],
@@ -694,7 +774,14 @@ export function mergeOrders(
   idMap: Record<string, string>,
   tombstones: SyncTombstone[],
   priceLookup: PriceLookup
-): { orders: Order[]; idMap: Record<string, string>; localWins: Order[] } {
+): {
+  orders: Order[];
+  idMap: Record<string, string>;
+  localWins: Order[];
+  lineWins: Order[];
+  missingRemoteWins: Order[];
+  captureWins: CaptureHealInput[];
+} {
   const nextIdMap: Record<string, string> = { ...idMap };
   const working: Order[] = local.slice();
   const linesByOrder = indexByKey(remoteLines, (line) => line.order_id);
@@ -706,6 +793,9 @@ export function mergeOrders(
   });
 
   const localWins: Order[] = [];
+  const lineWins: Order[] = [];
+  const missingRemoteWins: Order[] = [];
+  const captureWins: CaptureHealInput[] = [];
   const adopted: { order: Order; createdAtMs: number }[] = [];
 
   for (const row of remoteOrders) {
@@ -725,6 +815,23 @@ export function mergeOrders(
 
       if (remoteUpdatedAtMs < localUpdatedAtMs) {
         localWins.push(current);
+
+        // The local copy survives; heal a missing single-line capture only.
+        // The caller reuses the order's existing stamp, never a fresh one.
+        const captured = current.capturedLines;
+        if (captured?.length === 1 && captures.length === 0) {
+          captureWins.push({
+            orderLocalId: current.id,
+            customerNumber: current.customerNumber,
+            feedNumber: captured[0].feedNumber,
+            tareLb: current.tareLb ?? null,
+            fullWeightLb: current.fullWeightLb ?? 0,
+            netLb: captured[0].qtyLb,
+            createdAtMs: current.createdAtMs ?? Date.now(),
+            updatedAtIso: iso(current.updatedAtMs ?? current.createdAtMs ?? Date.now()),
+          });
+        }
+
         continue;
       }
 
@@ -740,10 +847,34 @@ export function mergeOrders(
         // (a phone's mark-done) was out-stamped and reverted (§116.16
         // probe: the done upsert landed, then "weighing" kept
         // re-appearing with a newer updated_at). A tie now keeps the
-        // local copy and heals nothing: the local values are already
-        // on the remote row, so there is nothing to push up. Only a
-        // strictly newer local copy heals. Same-millisecond divergent
-        // writes stay split until one side writes a newer stamp.
+        // local copy and never re-stamps the order row: the local
+        // values are already on the remote row. Missing LINES are the
+        // exception (§117 lineWins below): they are re-enqueued with
+        // the order's EXISTING stamp, which cannot ratchet. Only a
+        // strictly newer local copy re-enqueues the order row with a
+        // fresh stamp. Same-millisecond divergent writes stay split
+        // until one side writes a newer stamp.
+        if (lines.length < current.lines.length) {
+          // Tie-only line heal: when local is strictly newer, localWins
+          // already re-enqueues the order and its lines. The caller reuses
+          // the order's existing stamp, so this cannot ratchet.
+          lineWins.push(current);
+        }
+
+        const captured = current.capturedLines;
+        if (captured?.length === 1 && captures.length === 0) {
+          captureWins.push({
+            orderLocalId: current.id,
+            customerNumber: current.customerNumber,
+            feedNumber: captured[0].feedNumber,
+            tareLb: current.tareLb ?? null,
+            fullWeightLb: current.fullWeightLb ?? 0,
+            netLb: captured[0].qtyLb,
+            createdAtMs: current.createdAtMs ?? Date.now(),
+            updatedAtIso: iso(current.updatedAtMs ?? current.createdAtMs ?? Date.now()),
+          });
+        }
+
         continue;
       }
 
@@ -759,15 +890,29 @@ export function mergeOrders(
     adopted.push({ order: adoptedOrder, createdAtMs: parseMs(row.created_at) ?? 0 });
   }
 
+  // Missing-remote detection: a recent local order with no remote row was
+  // stranded by a lost outbox entry. An order that was never synced has no
+  // mapped id and is healed when recent, which restores stranded orders.
+  const remoteIds = new Set(remoteOrders.map((r) => r.id));
+  for (const order of local) {
+    const mappedId = nextIdMap[order.id];
+    if (mappedId !== undefined && remoteIds.has(mappedId)) continue;
+    if (mappedId !== undefined && tombstonedIn(tombstones, "orders", mappedId)) continue;
+    if (Date.now() - (order.updatedAtMs ?? order.createdAtMs ?? 0) > MISSING_REMOTE_HEAL_WINDOW_MS) continue;
+    missingRemoteWins.push(order);
+  }
+
   adopted.sort((a, b) => b.createdAtMs - a.createdAtMs);
 
   return {
     orders: [...adopted.map((entry) => entry.order), ...working],
     idMap: nextIdMap,
     localWins,
+    lineWins,
+    missingRemoteWins,
+    captureWins,
   };
 }
-
 export function mergeFeeds(
   local: FeedItem[],
   remote: RemoteFeedRow[],
@@ -1019,9 +1164,11 @@ export interface PulledState {
   sales: SaleRecord[];
   notifications: WeighNotification[];
   localOrderWins: Order[];
+  localLineWins: Order[];
+  localMissingRemoteWins: Order[];
+  localCaptureWins: CaptureHealInput[];
   localFeedWins: FeedItem[];
 }
-
 export interface SyncHost {
   getSnapshot: () => SyncSnapshot;
   priceLookup: PriceLookup;
@@ -1158,13 +1305,16 @@ export async function pullBoard(
       console.warn("board sync: could not persist id map after pull", err);
     }
 
-    return {
+return {
       orders: orderMerge.orders,
       feeds: feedMerge.feeds,
       customers,
       sales,
       notifications,
       localOrderWins: orderMerge.localWins,
+      localLineWins: orderMerge.lineWins,
+      localMissingRemoteWins: orderMerge.missingRemoteWins,
+      localCaptureWins: orderMerge.captureWins,
       localFeedWins: feedMerge.localWins,
     };
   } catch (err) {

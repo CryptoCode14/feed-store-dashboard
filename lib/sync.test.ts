@@ -3,6 +3,7 @@ import {
   SYNC_ID_MAP_KEY,
   SYNC_TOMBSTONE_KEY,
   loadIdMap,
+  saveIdMap,
   ensureRemoteId,
   adoptRemoteId,
   remoteIdFor,
@@ -23,6 +24,9 @@ import {
   enqueueOrderDelete,
   enqueueCaptureSync,
   enqueueWeighInSync,
+  enqueueFeedUpserts,
+  healCaptureId,
+  MISSING_REMOTE_HEAL_WINDOW_MS,
   capturedLinesFromCaptures,
   mergeOrders,
   mergeFeeds,
@@ -256,17 +260,23 @@ describe("mappers", () => {
 });
 
 describe("enqueue helpers", () => {
-  it("enqueueOrderSync writes order upsert + lines delete + line inserts, in order", () => {
+  it("enqueueOrderSync writes feeds first, then order upsert + lines delete + line inserts, in order", () => {
     const remoteId = enqueueOrderSync(testOrder(), STAMP);
     expect(remoteId).not.toBeNull();
     expect(isUuid(remoteId!)).toBe(true);
     const outbox = loadOutbox();
-    expect(outbox).toHaveLength(3);
-    expect(outbox[0]).toMatchObject({ table: "orders", op: "upsert", dedupeKey: "order-ord-16-1" });
-    expect(outbox[0].row).toMatchObject({ id: remoteId, customer_number: 16 });
-    expect(outbox[1]).toMatchObject({ table: "order_lines", op: "delete", deleteKey: { column: "order_id", value: remoteId } });
-    expect(outbox[1].dedupeKey).toBeUndefined();
-    expect(outbox[2]).toMatchObject({ table: "order_lines", op: "upsert", dedupeKey: `order-line-${remoteId}-7` });
+    // §117 feeds-first: the feed upsert precedes the rows that reference
+    // it (order_lines FK), and it is insert-only (ignore-duplicates) so
+    // a stale order line can never re-price or rename a real feed.
+    expect(outbox).toHaveLength(4);
+    expect(outbox[0]).toMatchObject({ table: "feeds", op: "upsert", dedupeKey: "feed-7" });
+    expect(outbox[0].onConflict).toBe("ignore");
+    expect(outbox[0].row).toEqual({ feed_number: 7, feed_name: "Cracked Corn", price_per_lb: 0.32 });
+    expect(outbox[1]).toMatchObject({ table: "orders", op: "upsert", dedupeKey: "order-ord-16-1" });
+    expect(outbox[1].row).toMatchObject({ id: remoteId, customer_number: 16 });
+    expect(outbox[2]).toMatchObject({ table: "order_lines", op: "delete", deleteKey: { column: "order_id", value: remoteId } });
+    expect(outbox[2].dedupeKey).toBeUndefined();
+    expect(outbox[3]).toMatchObject({ table: "order_lines", op: "upsert", dedupeKey: `order-line-${remoteId}-7` });
   });
 
   it("enqueueOrderDelete returns false with no map entry and enqueues nothing", () => {
@@ -334,9 +344,12 @@ describe("enqueue helpers", () => {
       lines: [{ feedNumber: 7, feedName: "Cracked Corn", fullWeightLb: 230, netLb: 130, pricePerLb: 0.32 }],
     });
     const outbox = loadOutbox();
-    expect(outbox).toHaveLength(2);
-    expect(outbox[0]).toMatchObject({ table: "weigh_ins", dedupeKey: `weigh-in-${weighInId}` });
-    expect(outbox[1]).toMatchObject({ table: "weigh_in_lines", dedupeKey: `weigh-in-line-${weighInId}-7` });
+    // §117 feeds-first: the feed upsert precedes the weigh-in rows.
+    expect(outbox).toHaveLength(3);
+    expect(outbox[0]).toMatchObject({ table: "feeds", op: "upsert", dedupeKey: "feed-7" });
+    expect(outbox[0].onConflict).toBe("ignore");
+    expect(outbox[1]).toMatchObject({ table: "weigh_ins", dedupeKey: `weigh-in-${weighInId}` });
+    expect(outbox[2]).toMatchObject({ table: "weigh_in_lines", dedupeKey: `weigh-in-line-${weighInId}-7` });
   });
 });
 
@@ -910,5 +923,274 @@ describe("startBoardSync subscribe watchdog (stub channel, fake timers)", () => 
     expect(calls.channel).toBe(2);
     expect(applied).toHaveLength(2);
     engine!.stop();
+  });
+});
+
+describe("§117 feeds-first + heal/reconcile", () => {
+  it("enqueueFeedUpserts dedupes by feed and is insert-only", () => {
+    enqueueFeedUpserts([
+      { feedNumber: 7, feedName: "Cracked Corn", pricePerLb: 0.32 },
+      { feedNumber: 7, feedName: "Cracked Corn", pricePerLb: 0.99 },
+      { feedNumber: 8, feedName: "Barley", pricePerLb: 0.28 },
+    ]);
+    const outbox = loadOutbox();
+    expect(outbox).toHaveLength(2);
+    // First occurrence wins; a later re-price of the same feed does not
+    // enqueue a second upsert for it.
+    expect(outbox[0].row).toEqual({ feed_number: 7, feed_name: "Cracked Corn", price_per_lb: 0.32 });
+    expect(outbox[0].onConflict).toBe("ignore");
+    expect(outbox[1]).toMatchObject({ dedupeKey: "feed-8", onConflict: "ignore" });
+  });
+
+  it("enqueueCaptureSync enqueues the feed first when name + price are known, and nothing when they are not", () => {
+    enqueueCaptureSync({
+      id: "44444444-4444-4444-8444-444444444444",
+      customerNumber: 16,
+      feedNumber: 7,
+      tareLb: 100,
+      fullWeightLb: 230,
+      netLb: 130,
+      orderLocalId: null,
+      createdAtMs: Date.parse(STAMP),
+      updatedAtIso: STAMP,
+      feedName: "Cracked Corn",
+      pricePerLb: 0.32,
+    });
+    const withFeed = loadOutbox();
+    expect(withFeed).toHaveLength(2);
+    expect(withFeed[0]).toMatchObject({ table: "feeds", dedupeKey: "feed-7", onConflict: "ignore" });
+    expect(withFeed[1]).toMatchObject({ table: "captures", dedupeKey: "capture-44444444-4444-4444-8444-444444444444" });
+
+    localStorage.clear();
+    enqueueCaptureSync({
+      id: "55555555-5555-4555-8555-555555555555",
+      customerNumber: 16,
+      feedNumber: 7,
+      tareLb: null,
+      fullWeightLb: 230,
+      netLb: 130,
+      orderLocalId: null,
+      createdAtMs: Date.parse(STAMP),
+      updatedAtIso: STAMP,
+    });
+    expect(loadOutbox()).toHaveLength(1);
+  });
+
+  it("healCaptureId is deterministic, a valid uuid, and distinct per feed and order", () => {
+    const a = healCaptureId(REMOTE_UUID, 9);
+    expect(a).toBe(healCaptureId(REMOTE_UUID, 9));
+    expect(isUuid(a)).toBe(true);
+    expect(healCaptureId(REMOTE_UUID, 7)).not.toBe(a);
+    expect(healCaptureId(REMOTE_UUID_2, 9)).not.toBe(a);
+  });
+
+  it("mergeOrders: a tie with fewer remote lines reports a line win, and no local win", () => {
+    const local = [
+      testOrder({
+        updatedAtMs: Date.parse(STAMP),
+        lines: [
+          { feedNumber: 7, feedName: "Cracked Corn", qtyLb: 130, pricePerLb: 0.32 },
+          { feedNumber: 8, feedName: "Barley", qtyLb: 145, pricePerLb: 0.28 },
+        ],
+      }),
+    ];
+    const result = mergeOrders(
+      local,
+      [remoteOrderRow({ updated_at: STAMP })],
+      [remoteLineRow()],
+      [],
+      { "ord-16-1": REMOTE_UUID },
+      [],
+      lookup
+    );
+    expect(result.localWins).toHaveLength(0);
+    expect(result.lineWins).toHaveLength(1);
+    expect(result.lineWins[0].id).toBe("ord-16-1");
+  });
+
+  it("mergeOrders: no line win when the remote copy is newer (remote is trusted)", () => {
+    const local = [
+      testOrder({
+        updatedAtMs: Date.parse(OLDER),
+        lines: [
+          { feedNumber: 7, feedName: "Cracked Corn", qtyLb: 130, pricePerLb: 0.32 },
+          { feedNumber: 8, feedName: "Barley", qtyLb: 145, pricePerLb: 0.28 },
+        ],
+      }),
+    ];
+    const result = mergeOrders(
+      local,
+      [remoteOrderRow({ updated_at: NEWER })],
+      [remoteLineRow()],
+      [],
+      { "ord-16-1": REMOTE_UUID },
+      [],
+      lookup
+    );
+    expect(result.lineWins).toHaveLength(0);
+    expect(result.orders[0].lines).toHaveLength(1);
+  });
+
+  it("mergeOrders: a recent local order with no remote row is a missing-remote win; an old one is not", () => {
+    const now = Date.now();
+    const recent = testOrder({ updatedAtMs: now, createdAtMs: now });
+    const old = testOrder({
+      id: "ord-old",
+      updatedAtMs: now - MISSING_REMOTE_HEAL_WINDOW_MS - 1000,
+      createdAtMs: now - MISSING_REMOTE_HEAL_WINDOW_MS - 1000,
+    });
+    const result = mergeOrders([recent, old], [], [], [], {}, [], lookup);
+    expect(result.missingRemoteWins).toHaveLength(1);
+    expect(result.missingRemoteWins[0].id).toBe("ord-16-1");
+  });
+
+  it("mergeOrders: a tombstoned missing-remote order is not healed", () => {
+    const now = Date.now();
+    const local = [testOrder({ updatedAtMs: now, createdAtMs: now })];
+    const result = mergeOrders(
+      local,
+      [],
+      [],
+      [],
+      { "ord-16-1": REMOTE_UUID },
+      [{ table: "orders", remoteId: REMOTE_UUID, deletedAtMs: now }],
+      lookup
+    );
+    expect(result.missingRemoteWins).toHaveLength(0);
+  });
+
+  it("mergeOrders: a tie with a single captured line and no remote captures reports a capture win", () => {
+    const local = [
+      testOrder({
+        updatedAtMs: Date.parse(STAMP),
+        status: "weighing",
+        lines: [{ feedNumber: 9, feedName: "Layer Pellets", qtyLb: 125, pricePerLb: 0.41 }],
+        capturedLines: [{ feedNumber: 9, feedName: "Layer Pellets", qtyLb: 110, pricePerLb: 0.41 }],
+        tareLb: 100,
+        fullWeightLb: 210,
+        netLb: 110,
+      }),
+    ];
+    const result = mergeOrders(
+      local,
+      [remoteOrderRow({ updated_at: STAMP })],
+      [remoteLineRow({ feed_number: 9, qty_lb: 125, price_per_lb: 0.41 })],
+      [],
+      { "ord-16-1": REMOTE_UUID },
+      [],
+      lookup
+    );
+    expect(result.localWins).toHaveLength(0);
+    expect(result.captureWins).toHaveLength(1);
+    expect(result.captureWins[0]).toMatchObject({
+      orderLocalId: "ord-16-1",
+      customerNumber: 16,
+      feedNumber: 9,
+      tareLb: 100,
+      fullWeightLb: 210,
+      netLb: 110,
+    });
+  });
+
+  it("mergeOrders: no capture win when remote captures exist, or when the remote copy is newer", () => {
+    const weighed = testOrder({
+      updatedAtMs: Date.parse(STAMP),
+      status: "weighing",
+      capturedLines: [{ feedNumber: 7, feedName: "Cracked Corn", qtyLb: 130, pricePerLb: 0.32 }],
+      tareLb: 100,
+      fullWeightLb: 230,
+      netLb: 130,
+    });
+    const withRemoteCapture = mergeOrders(
+      [weighed],
+      [remoteOrderRow({ updated_at: STAMP })],
+      [remoteLineRow()],
+      [
+        {
+          id: "88888888-8888-4888-8888-888888888888",
+          customer_number: 16,
+          feed_number: 7,
+          tare_lb: 100,
+          full_weight_lb: 230,
+          net_lb: 130,
+          created_at: STAMP,
+          order_id: REMOTE_UUID,
+          updated_at: STAMP,
+        },
+      ],
+      { "ord-16-1": REMOTE_UUID },
+      [],
+      lookup
+    );
+    expect(withRemoteCapture.captureWins).toHaveLength(0);
+    const remoteNewer = mergeOrders(
+      [testOrder({ updatedAtMs: Date.parse(OLDER), status: "weighing" })],
+      [remoteOrderRow({ updated_at: NEWER })],
+      [remoteLineRow()],
+      [],
+      { "ord-16-1": REMOTE_UUID },
+      [],
+      lookup
+    );
+    expect(remoteNewer.captureWins).toHaveLength(0);
+  });
+
+  it("pullBoard: a recent local order with no remote row comes back as a missing-remote win", async () => {
+    const client = {
+      from: () => ({ select: async () => ({ data: [], error: null }) }),
+    } as unknown as SupabaseClient;
+    const now = Date.now();
+    const pulled = await pullBoard(
+      client,
+      () => ({
+        orders: [testOrder({ updatedAtMs: now, createdAtMs: now })],
+        feeds: [],
+        customers: [],
+        sales: [],
+        notifications: [],
+      }),
+      lookup
+    );
+    expect(pulled).not.toBeNull();
+    expect(pulled!.localMissingRemoteWins).toHaveLength(1);
+    expect(pulled!.localLineWins).toHaveLength(0);
+    expect(pulled!.localCaptureWins).toHaveLength(0);
+  });
+
+  it("pullBoard: a tie with missing remote lines comes back as a line win", async () => {
+    // The tie needs the id map: without it the remote row looks
+    // unmatched and is adopted instead of matched to the local order.
+    saveIdMap({ "ord-16-1": REMOTE_UUID });
+    const client = {
+      from: (table: string) => ({
+        select: async () => {
+          if (table === "orders") return { data: [remoteOrderRow({ updated_at: STAMP })], error: null };
+          if (table === "order_lines") return { data: [remoteLineRow()], error: null };
+          return { data: [], error: null };
+        },
+      }),
+    } as unknown as SupabaseClient;
+    const pulled = await pullBoard(
+      client,
+      () => ({
+        orders: [
+          testOrder({
+            updatedAtMs: Date.parse(STAMP),
+            lines: [
+              { feedNumber: 7, feedName: "Cracked Corn", qtyLb: 130, pricePerLb: 0.32 },
+              { feedNumber: 8, feedName: "Barley", qtyLb: 145, pricePerLb: 0.28 },
+            ],
+          }),
+        ],
+        feeds: [],
+        customers: [],
+        sales: [],
+        notifications: [],
+      }),
+      lookup
+    );
+    expect(pulled).not.toBeNull();
+    expect(pulled!.localLineWins).toHaveLength(1);
+    expect(pulled!.localOrderWins).toHaveLength(0);
   });
 });

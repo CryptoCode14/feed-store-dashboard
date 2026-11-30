@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
 import { renderHook, act, type RenderHookResult } from "@testing-library/react";
 import { StoreProvider, useStore, LS_KEY, ROLE_KEY, TAB_ROLE_KEY, type Store } from "./store";
+import { loadOutbox } from "./backend";
 import { orderCost, localDay, perFeedAmounts } from "./data";
 import { TEST_ORDERS as INITIAL_ORDERS, fixtureState } from "../tests/fixtures";
 
@@ -902,5 +903,45 @@ describe("§115: per-day customer-number sequence", () => {
     localStorage.setItem(LS_KEY, JSON.stringify({ ...saved, orders: [] }));
     const { result: reloaded } = renderHook(() => useStore(), { wrapper });
     expect(reloaded.current.peekNextCustomerNumber()).toBe(3);
+  });
+});
+
+describe("§117 feeds-first: loadTestOrders always enqueues the test feeds, and a sale enqueues its feeds first", () => {
+  it("loadTestOrders enqueues test feeds 7/8/9 (insert-only) even when the local feed list is non-empty", () => {
+    // The fixture feed list is non-empty (feeds 7-11), which is exactly
+    // the shape of Westin's 2026-11-29 load: the old code enqueued no
+    // feeds at all, and the first line upsert failed the remote feed
+    // FK. The new code always enqueues the test feeds, insert-only.
+    expect(getStore().feeds.length).toBeGreaterThan(0);
+    let message = "";
+    act(() => {
+      message = getStore().loadTestOrders();
+    });
+    expect(message).toBe("3 test orders loaded.");
+    const outbox = loadOutbox();
+    const feedEntries = outbox.filter((e) => e.table === "feeds");
+    expect(feedEntries.map((e) => e.dedupeKey).sort()).toEqual(["feed-7", "feed-8", "feed-9"]);
+    for (const entry of feedEntries) expect(entry.onConflict).toBe("ignore");
+    // The three test orders themselves are queued too: 3 order rows,
+    // 3 delete-lines entries, and 4 line upserts (2 + 1 + 1).
+    expect(outbox.filter((e) => e.table === "orders")).toHaveLength(3);
+    expect(outbox.filter((e) => e.table === "order_lines" && e.op === "delete")).toHaveLength(3);
+    expect(outbox.filter((e) => e.table === "order_lines" && e.op === "upsert")).toHaveLength(4);
+  });
+
+  it("marking done enqueues the sale's feeds before the sale row", () => {
+    const store = getStore();
+    const order = INITIAL_ORDERS[0]; // weighing, captured lines on feeds 7/8/9
+    act(() => store.setStatus(order.id, "done"));
+    expect(getStore().sales).toHaveLength(1);
+    const outbox = loadOutbox();
+    const saleIdx = outbox.findIndex((e) => e.table === "sales");
+    expect(saleIdx).toBeGreaterThan(0);
+    for (const feed of [7, 8, 9]) {
+      const feedIdx = outbox.findIndex((e) => e.table === "feeds" && e.dedupeKey === `feed-${feed}`);
+      expect(feedIdx).toBeGreaterThanOrEqual(0);
+      expect(feedIdx).toBeLessThan(saleIdx);
+    }
+    expect(outbox.filter((e) => e.table === "sale_lines")).toHaveLength(3);
   });
 });

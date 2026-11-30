@@ -24,9 +24,11 @@ import {
 import {
   enqueueCaptureSync,
   enqueueFeedDeleteSync,
+  enqueueFeedUpserts,
   enqueueOrderDelete,
   enqueueOrderSync,
   enqueueWeighInSync,
+  healCaptureId,
   iso,
   recordTombstone,
   remoteIdFor,
@@ -44,6 +46,7 @@ import {
 } from "./auth";
 import {
   TEST_CUSTOMER_NUMBERS,
+  TEST_FEED_VALUES,
   buildTestNotification,
   buildTestOrders,
   isTestNotificationId,
@@ -600,7 +603,50 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             dedupeKey: `feed-${feed.feedNumber}`,
           });
         }
-        if (pulled.localOrderWins.length > 0 || pulled.localFeedWins.length > 0) void flushSync();
+        // §117 heal: lines-missing and missing-remote orders are
+        // re-enqueued with the order's EXISTING stamp, never a fresh
+        // one — a fresh stamp here would re-introduce the §116.17
+        // ratchet. enqueueOrderSync re-enqueues the feeds first, so a
+        // remotely-absent feed heals as a side effect of healing the
+        // order that references it.
+        const existingStamp = (order: Order) =>
+          iso(order.updatedAtMs ?? order.createdAtMs ?? Date.now());
+        for (const order of pulled.localLineWins) enqueueOrderSync(order, existingStamp(order));
+        for (const order of pulled.localMissingRemoteWins)
+          enqueueOrderSync(order, existingStamp(order));
+        for (const heal of pulled.localCaptureWins) {
+          const remoteId = remoteIdFor(heal.orderLocalId);
+          if (!remoteId) continue;
+          const healedOrder = pulled.orders.find((o) => o.id === heal.orderLocalId);
+          const healedLine =
+            healedOrder?.capturedLines?.find((l) => l.feedNumber === heal.feedNumber) ??
+            healedOrder?.lines.find((l) => l.feedNumber === heal.feedNumber);
+          enqueueCaptureSync({
+            // Deterministic id: repeated heals before the capture lands
+            // upsert the SAME row instead of minting duplicates (the
+            // merge sums net_lb across captures).
+            id: healCaptureId(remoteId, heal.feedNumber),
+            customerNumber: heal.customerNumber,
+            feedNumber: heal.feedNumber,
+            tareLb: heal.tareLb,
+            fullWeightLb: heal.fullWeightLb,
+            netLb: heal.netLb,
+            orderLocalId: heal.orderLocalId,
+            createdAtMs: heal.createdAtMs,
+            updatedAtIso: heal.updatedAtIso,
+            ...(healedLine
+              ? { feedName: healedLine.feedName, pricePerLb: healedLine.pricePerLb }
+              : {}),
+          });
+        }
+        if (
+          pulled.localOrderWins.length > 0 ||
+          pulled.localFeedWins.length > 0 ||
+          pulled.localLineWins.length > 0 ||
+          pulled.localMissingRemoteWins.length > 0 ||
+          pulled.localCaptureWins.length > 0
+        )
+          void flushSync();
       },
       isActive: () => hydratedRef.current && syncMountedRef.current,
     };
@@ -737,6 +783,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       const remoteOrderId =
         remoteIdFor(order.id) ?? enqueueOrderSync(order, iso(rungUpAtMs)) ?? undefined;
       const { sale: saleRow, lines } = saleSyncRows(sale, remoteOrderId);
+      // §117 feeds-first: sale_lines carry the feed FK, so the feeds
+      // go before the sale row, after the order row above.
+      enqueueFeedUpserts(sale.lines);
       enqueueSync("sales", saleRow, { dedupeKey: `sale-${sale.orderId}` });
       for (const line of lines) {
         enqueueSync("sale_lines", line, {
@@ -1164,6 +1213,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             enqueueOrderSync(updatedTarget, stamp);
           }
           for (const c of lines) {
+            // §117: the capture carries its feed's name/price so the
+            // feed upsert goes first (captures carry the feed FK).
+            const weighFeed = feedsRef.current.find((f) => f.feedNumber === c.feedNumber);
             enqueueCaptureSync({
               id: crypto.randomUUID(),
               customerNumber,
@@ -1174,6 +1226,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
               orderLocalId: target ? target.id : null,
               createdAtMs: now,
               updatedAtIso: stamp,
+              feedName: weighFeed?.feedName ?? feedName(c.feedNumber),
+              pricePerLb: weighFeed?.pricePerLb ?? feedPrice(c.feedNumber),
             });
           }
           const pricedLines = (capturedLines ?? lines.map((c) => ({
@@ -1234,6 +1288,16 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         const now = Date.now();
         const existingIds = new Set(ordersRef.current.map((o) => o.id));
         const newOrders = buildTestOrders(now, feedsRef.current, existingIds);
+        // §117: ALWAYS enqueue the test feeds (insert-only), even when
+        // the local list is non-empty. A non-empty local list never
+        // proved the feeds exist remotely: Westin's 2026-11-29 load had
+        // a full local list, empty remote feeds, and the first line
+        // upsert failed the feed FK and stranded the whole queue.
+        // onConflict "ignore" means this can never re-price or rename
+        // a real feed — an existing remote row is left untouched — and
+        // it self-heals a first load whose feed entries were lost.
+        enqueueFeedUpserts(TEST_FEED_VALUES);
+        void flushSync();
         // Feeds: only when the list is empty. The numbers added are
         // tracked (testFeedNumbers) so clear can remove exactly them.
         const feedsToAdd = testFeedsToAdd(feedsRef.current);
@@ -1286,6 +1350,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
                 orderLocalId: order.id,
                 createdAtMs: now,
                 updatedAtIso: iso(now),
+                feedName: line.feedName,
+                pricePerLb: line.pricePerLb,
               });
             }
             upsertCustomer({
