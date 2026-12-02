@@ -1,0 +1,16 @@
+[Unit]
+Description=Feed store scale serial reader + local API (West Slope Farm & Ranch)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/opt/feedstore/pi
+EnvironmentFile=/etc/feedstore.env
+ExecStart=/opt/feedstore/venv/bin/python /opt/feedstore/pi/local_api.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

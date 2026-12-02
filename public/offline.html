@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Offline — West Slope Feed Board</title>
+    <style>
+      /* Pass 24 (§39): White Marble and Oxblood A2 — the same palette as
+         the board. The old page sat on the cream Pass 9 killed everywhere
+         else; it escaped that pass because the grep only covered
+         app/components/lib, not public/. Self-contained: no external
+         fonts, this page must render with no network at all. */
+      body { font-family: system-ui, sans-serif; background: #ffffff; color: #1a1714; margin: 0; padding: 48px 24px; min-height: 100vh; box-sizing: border-box; display: flex; flex-direction: column; }
+      .brand { font-size: 15px; font-weight: 600; color: #7a1f2b; margin: 0 0 12px; }
+      h1 { font-family: Georgia, serif; font-size: 28px; margin: 0 0 12px; }
+      p { font-size: 18px; color: #4a443e; max-width: 560px; }
+      a.retry { display: inline-block; margin-top: 12px; padding: 14px 24px; border-radius: 8px; background: #7a1f2b; color: #ffffff; font-size: 18px; font-weight: 600; text-decoration: none; }
+      /* Pass 88 (§102): the footer is plain text, no rule — the
+         same line the TV, front, and phone screens carry. */
+      .foot { margin-top: auto; padding-top: 48px; font-size: 15px; color: #4a443e; }
+    </style>
+  </head>
+  <body>
+    <!-- Pass 88 (§102): the logo the app headers carry. It is in
+         the service-worker precache, so it renders with no network;
+         if the cache ever misses, the image removes itself instead
+         of showing a broken icon, and the brand line below still
+         carries the identity. -->
+    <img src="/brand-logo.png" alt="West Slope Farm &amp; Ranch" width="160" height="89" onerror="this.remove()" style="display: block; height: auto; margin-bottom: 16px;" />
+    <p class="brand">West Slope Farm &amp; Ranch Delta</p>
+    <h1>You are offline</h1>
+    <p>The board could not load. Check the store Wi-Fi, then reload.</p>
+    <p><a class="retry" href="/">Try loading the board again</a></p>
+    <p class="foot">(970) 874-7689 · 551 W 5th St, Delta, CO · © 2026 West Slope Farm &amp; Ranch Delta · Developed by Kropf Technologies</p>
+  </body>
+</html>

@@ -1,0 +1,41 @@
+{
+  "dependencies": {
+    "@serwist/next": "^9.5.15",
+    "@supabase/supabase-js": "^2.119.2",
+    "boardui": "^0.5.9",
+    "border-beam": "^1.4.1",
+    "lucide-react": "^0.469.0",
+    "metal-fx": "^2.0.11",
+    "motion": "^14.14.0",
+    "next": "^15.1.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "thinking-orbs": "^0.3.2"
+  },
+  "description": "West Slope Farm & Ranch Delta — order board + scale capture dashboard (Next.js, local-first, backend-ready)",
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@tailwindcss/postcss": "^4.0.0",
+    "@testing-library/jest-dom": "^8.0.0",
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^22.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "jsdom": "^31.0.1",
+    "tailwindcss": "^4.0.0",
+    "typescript": "^5.7.0",
+    "vitest": "^5.1.1"
+  },
+  "name": "feed-store-dashboard-v2",
+  "private": true,
+  "scripts": {
+    "build": "next build",
+    "dev": "next dev",
+    "lint": "next lint",
+    "start": "python3 -m http.server 4173 -d out",
+    "test:e2e": "playwright test",
+    "test": "vitest run"
+  },
+  "version": "0.1.0"
+}
